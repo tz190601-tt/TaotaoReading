@@ -1,0 +1,268 @@
+package com.taotao.reading.glass;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.res.Resources;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+
+import com.taotao.reading.glass.blur.BlurController;
+import com.taotao.reading.glass.blur.BlurTarget;
+import com.taotao.reading.glass.blur.BlurView;
+import com.taotao.reading.glass.blur.BlurViewFacade;
+
+/**
+ * 液态玻璃材质工具类。
+ *
+ * <p>数值全部来自 docs/coolapk-glass-research.md 第五节定版参数：
+ * 模糊半径 20f、tint 浅色 #FAFAFA@40% / 深色 #121212@45%、
+ * 描边 0.7dp 白色渐变（顶部 0.55 → 两侧 0.18 → 底部 0.08）、
+ * 顶部高光白色渐变 alpha 0.22 → 0（高约 45%）。</p>
+ */
+public final class GlassHelper {
+
+    /** 定版模糊半径。 */
+    public static final float BLUR_RADIUS = 20f;
+
+    /** 浅色 tint / overlay：#FAFAFA，alpha 40%。 */
+    public static final int TINT_LIGHT = 0x66FAFAFA;
+    /** 深色 tint / overlay：#121212，alpha 45%（0x73 ≈ 45%）。 */
+    public static final int TINT_DARK = 0x73121212;
+
+    /** 描边宽度（dp）。 */
+    public static final float BORDER_WIDTH_DP = 0.7f;
+
+    private GlassHelper() {
+    }
+
+    /** 按明暗返回定版 overlay / tint 颜色。 */
+    public static int overlayColor(boolean darkMode) {
+        return darkMode ? TINT_DARK : TINT_LIGHT;
+    }
+
+    /**
+     * 按定版参数配置一个 BlurView。
+     *
+     * @param blurView    目标 BlurView（为 null 时直接返回 null）
+     * @param target      被模糊的内容层；为 null 时不重新 setup，仅在现有 controller 上改参数
+     * @param darkMode    是否深色模式（决定 overlay 颜色）
+     * @param blurEnabled 是否启用实时模糊。false 时调用 setBlurEnabled(false)：
+     *                    注意 RenderNode 后端下禁用后 BlurView 不再绘制模糊与 overlay，
+     *                    调用方应配合 {@link #glassBackground(boolean, float)} 呈现半透明 tint
+     *                    （GlassTabBar / GlassBar 已内建该兜底）
+     * @return 配置用的 facade；blurView 为 null 或配置异常时返回 null
+     */
+    public static BlurViewFacade setupBlur(BlurView blurView, BlurTarget target,
+                                           boolean darkMode, boolean blurEnabled) {
+        if (blurView == null) {
+            return null;
+        }
+        try {
+            int overlay = overlayColor(darkMode);
+            BlurViewFacade facade;
+            if (target != null) {
+                // 定版：API 31+ scaleFactor 取 2 保边缘锐利；低版本取库默认 4（降采样软件/GL 路径）
+                float scaleFactor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ? 2f : BlurController.DEFAULT_SCALE_FACTOR;
+                facade = blurView.setupWith(target, scaleFactor, true);
+            } else {
+                // 没有 target 时退到 BlurView 自身的便捷 setter（未 setup 时走 NoOpController，不崩溃）
+                facade = blurView.setOverlayColor(overlay);
+            }
+            if (facade == null) {
+                return null;
+            }
+            facade.setFrameClearDrawable(resolveFrameClearDrawable(blurView));
+            facade.setOverlayColor(overlay);
+            facade.setBlurRadius(BLUR_RADIUS);
+            facade.setBlurEnabled(blurEnabled);
+            return facade;
+        } catch (Throwable t) {
+            // 配置失败不让 UI 崩溃，调用方仍可用 glassBackground 兜底
+            return null;
+        }
+    }
+
+    /**
+     * frameClearDrawable：优先用窗口背景（根布局透明区域多时防发灰），拿不到时用透明。
+     */
+    private static Drawable resolveFrameClearDrawable(BlurView blurView) {
+        try {
+            Context ctx = blurView.getContext();
+            if (ctx instanceof Activity) {
+                Activity activity = (Activity) ctx;
+                if (activity.getWindow() != null
+                        && activity.getWindow().getDecorView() != null) {
+                    Drawable bg = activity.getWindow().getDecorView().getBackground();
+                    if (bg != null) {
+                        return bg;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // 落到透明兜底
+        }
+        return new ColorDrawable(Color.TRANSPARENT);
+    }
+
+    /**
+     * 完整的玻璃材质背景（自绘 Drawable）：tint 填充 + 顶部高光 + 渐变描边。
+     * 用作「半透明材质」档与 BlurView 关闭模糊时的兜底外观。
+     *
+     * @param darkMode       是否深色模式
+     * @param cornerRadiusPx 圆角半径（像素）
+     */
+    public static Drawable glassBackground(boolean darkMode, float cornerRadiusPx) {
+        return new GlassDrawable(darkMode, cornerRadiusPx, false);
+    }
+
+    /**
+     * 仅高光 + 描边的前景覆盖层（填充透明），可叠加在 BlurView 之上作玻璃边缘。
+     *
+     * @param radiusPx 圆角半径（像素）
+     */
+    public static Drawable glassBorderOverlay(float radiusPx) {
+        return new GlassDrawable(false, radiusPx, true);
+    }
+
+    /** dp → px（用系统密度，Drawable 等无 Context 场景使用）。 */
+    static float systemDp(float dp) {
+        return dp * Resources.getSystem().getDisplayMetrics().density;
+    }
+
+    /** dp → px（有 Context 时优先用它）。 */
+    public static int dp(Context context, float dp) {
+        if (context == null) {
+            return Math.round(systemDp(dp));
+        }
+        return Math.round(dp * context.getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 自绘玻璃 Drawable。绘制顺序：
+     * 1) 半透明 tint 圆角填充（borderOnly 时跳过）
+     * 2) 内侧顶部高光：白色渐变 alpha 0.22 → 0，高约 45%
+     * 3) 0.7dp 白色渐变描边：顶部 0.55 → 两侧 0.18 → 底部 0.08
+     */
+    private static final class GlassDrawable extends Drawable {
+
+        // 描边渐变色（白，alpha 0.55 / 0.18 / 0.08）
+        private static final int BORDER_TOP = 0x8CFFFFFF;
+        private static final int BORDER_MID = 0x2EFFFFFF;
+        private static final int BORDER_BOTTOM = 0x14FFFFFF;
+        // 高光渐变色（白，alpha 0.22 → 0）
+        private static final int HIGHLIGHT_TOP = 0x38FFFFFF;
+        private static final int HIGHLIGHT_BOTTOM = 0x00FFFFFF;
+
+        private final boolean darkMode;
+        private final boolean borderOnly;
+        private float cornerRadiusPx;
+
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final Path clipPath = new Path();
+
+        // shader 以绝对画布坐标定义，依赖 bounds 的 top 与高度，变化时重建
+        private int shaderTop = Integer.MIN_VALUE;
+        private int shaderHeight = -1;
+
+        GlassDrawable(boolean darkMode, float cornerRadiusPx, boolean borderOnly) {
+            this.darkMode = darkMode;
+            this.borderOnly = borderOnly;
+            this.cornerRadiusPx = Math.max(0f, cornerRadiusPx);
+            fillPaint.setStyle(Paint.Style.FILL);
+            fillPaint.setColor(darkMode ? TINT_DARK : TINT_LIGHT);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(Math.max(1f, systemDp(BORDER_WIDTH_DP)));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            ensureShaders(bounds.top, h);
+            rect.set(bounds);
+
+            int save = canvas.save();
+            clipPath.reset();
+            clipPath.addRoundRect(rect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW);
+            canvas.clipPath(clipPath);
+
+            // 1) tint 填充
+            if (!borderOnly) {
+                canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, fillPaint);
+            }
+            // 2) 顶部高光（上 45% 区域内的白色渐变）
+            float highlightBottom = bounds.top + h * 0.45f;
+            canvas.drawRect(bounds.left, bounds.top, bounds.right, highlightBottom, highlightPaint);
+            canvas.restoreToCount(save);
+
+            // 3) 渐变描边：内缩半个线宽，保证描边完整落在 bounds 内
+            float half = borderPaint.getStrokeWidth() / 2f;
+            RectF strokeRect = new RectF(bounds.left + half, bounds.top + half,
+                    bounds.right - half, bounds.bottom - half);
+            float r = Math.max(0f, cornerRadiusPx - half);
+            canvas.drawRoundRect(strokeRect, r, r, borderPaint);
+        }
+
+        private void ensureShaders(int top, int height) {
+            if (top == shaderTop && height == shaderHeight) {
+                return;
+            }
+            shaderTop = top;
+            shaderHeight = height;
+            highlightPaint.setShader(new LinearGradient(
+                    0f, top, 0f, top + height * 0.45f,
+                    HIGHLIGHT_TOP, HIGHLIGHT_BOTTOM, Shader.TileMode.CLAMP));
+            borderPaint.setShader(new LinearGradient(
+                    0f, top, 0f, top + height,
+                    new int[]{BORDER_TOP, BORDER_MID, BORDER_BOTTOM},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            fillPaint.setAlpha(alpha);
+            highlightPaint.setAlpha(alpha);
+            borderPaint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            fillPaint.setColorFilter(colorFilter);
+            highlightPaint.setColorFilter(colorFilter);
+            borderPaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            super.onBoundsChange(bounds);
+            shaderTop = Integer.MIN_VALUE; // 位置/尺寸变了，下一帧重建渐变
+            shaderHeight = -1;
+        }
+    }
+}

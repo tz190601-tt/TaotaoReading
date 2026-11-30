@@ -1,0 +1,261 @@
+package com.taotao.reading.util;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.Charset;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * 基于 HttpURLConnection 的轻量 HTTP 工具。
+ *
+ * 行为约定：
+ * <ul>
+ *   <li>非 2xx 不抛异常，照常返回 Response（body 读 error stream）。</li>
+ *   <li>仅网络层错误（连接失败、超时等）抛 IOException。</li>
+ *   <li>GET 依赖 HttpURLConnection 自动跟随重定向；POST 等带 body 的请求手动处理
+ *       301/302/303（转 GET、丢弃 body），最多跟随 5 次。</li>
+ *   <li>解码优先级：charset 参数 &gt; Content-Type 的 charset &gt; body 前 4KB 内
+ *       meta charset 嗅探 &gt; UTF-8。GB2312 统一映射为 GBK 解码。</li>
+ * </ul>
+ * 本类会阻塞线程，请在后台线程调用。
+ */
+public final class Http {
+
+    /** 常见安卓 Chrome UA。 */
+    public static final String DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
+    private static final int MAX_REDIRECTS = 5;
+    private static final int SNIFF_BYTES = 4096;
+
+    private static final Pattern META_CHARSET = Pattern.compile(
+            "<meta[^>]+charset\\s*=\\s*[\"']?\\s*([A-Za-z0-9_\\-]+)", Pattern.CASE_INSENSITIVE);
+
+    private Http() {
+    }
+
+    /** HTTP 响应结果。 */
+    public static class Response {
+        public int code;
+        public String body;
+        /** 跟随重定向后的最终 URL。 */
+        public String finalUrl;
+    }
+
+    /** GET 请求便捷方法。 */
+    public static Response get(String url, Map<String, String> headers, int timeoutMs)
+            throws IOException {
+        return request(url, "GET", headers, null, null, timeoutMs);
+    }
+
+    /**
+     * 通用请求。
+     *
+     * @param url       请求地址
+     * @param method    HTTP 方法（GET/POST/...），null 按 GET
+     * @param headers   附加请求头，可为 null；含 User-Agent 时覆盖默认 UA
+     * @param postBody  请求体，可为 null；非空时以 UTF-8 字节写出
+     * @param charset   强制解码字符集，可为 null（走自动探测）
+     * @param timeoutMs 连接与读取超时（毫秒），&lt;=0 按 15 秒
+     */
+    public static Response request(String url, String method, Map<String, String> headers,
+                                   String postBody, String charset, int timeoutMs)
+            throws IOException {
+        if (timeoutMs <= 0) {
+            timeoutMs = 15000;
+        }
+        String curUrl = url;
+        String curMethod = (method == null || method.length() == 0) ? "GET" : method;
+        String curBody = postBody;
+        boolean autoFollow = "GET".equalsIgnoreCase(curMethod) || "HEAD".equalsIgnoreCase(curMethod);
+
+        for (int hop = 0; ; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
+                conn.setInstanceFollowRedirects(autoFollow);
+                conn.setRequestMethod(curMethod);
+                conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                conn.setRequestProperty("Accept-Encoding", "gzip");
+                if (headers != null) {
+                    for (Map.Entry<String, String> e : headers.entrySet()) {
+                        if (e.getKey() != null && e.getValue() != null) {
+                            conn.setRequestProperty(e.getKey(), e.getValue());
+                        }
+                    }
+                }
+                if (curBody != null) {
+                    byte[] bytes = curBody.getBytes("UTF-8");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
+                    OutputStream os = conn.getOutputStream();
+                    try {
+                        os.write(bytes);
+                        os.flush();
+                    } finally {
+                        os.close();
+                    }
+                }
+
+                int code = conn.getResponseCode();
+
+                // 手动处理带 body 请求的重定向：301/302/303 转 GET
+                if (!autoFollow && (code == 301 || code == 302 || code == 303)) {
+                    String location = conn.getHeaderField("Location");
+                    if (location != null && hop < MAX_REDIRECTS) {
+                        curUrl = new URL(new URL(curUrl), location).toExternalForm();
+                        curMethod = "GET";
+                        curBody = null;
+                        autoFollow = true;
+                        continue;
+                    }
+                }
+
+                byte[] raw = readBody(conn, code);
+                Response resp = new Response();
+                resp.code = code;
+                resp.finalUrl = conn.getURL().toExternalForm();
+                resp.body = decode(raw, charset, conn.getContentType());
+                return resp;
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+    }
+
+    /** 读取响应字节：2xx/3xx 读 input stream，其余读 error stream；处理 gzip。 */
+    private static byte[] readBody(HttpURLConnection conn, int code) throws IOException {
+        InputStream in = null;
+        try {
+            if (code >= 200 && code < 400) {
+                in = conn.getInputStream();
+            } else {
+                in = conn.getErrorStream();
+                if (in == null) {
+                    // 某些错误响应没有 error stream，退回 input stream 尝试
+                    try {
+                        in = conn.getInputStream();
+                    } catch (IOException ignored) {
+                        return new byte[0];
+                    }
+                }
+            }
+            if (in == null) {
+                return new byte[0];
+            }
+            String encoding = conn.getContentEncoding();
+            if (encoding != null && encoding.toLowerCase().contains("gzip")) {
+                in = new GZIPInputStream(in);
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            return baos.toByteArray();
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                    // 忽略关闭异常
+                }
+            }
+        }
+    }
+
+    /** 按优先级决定字符集并解码；解码失败时退回 UTF-8 宽容解码，永不抛异常。 */
+    private static String decode(byte[] raw, String charsetParam, String contentType) {
+        String cs = charsetParam;
+        if (cs == null || cs.trim().length() == 0) {
+            cs = charsetFromContentType(contentType);
+        }
+        if (cs == null) {
+            cs = sniffMetaCharset(raw);
+        }
+        if (cs == null) {
+            cs = "UTF-8";
+        }
+        cs = normalize(cs);
+        try {
+            return new String(raw, cs);
+        } catch (Exception e) {
+            // 字符集不受支持等情况：退回 UTF-8
+            try {
+                return new String(raw, "UTF-8");
+            } catch (Exception e2) {
+                return new String(raw);
+            }
+        }
+    }
+
+    /** GB2312 映射为 GBK（GBK 是其超集，解码更全）。 */
+    private static String normalize(String cs) {
+        String t = cs.trim();
+        if ("GB2312".equalsIgnoreCase(t) || "GB_2312-80".equalsIgnoreCase(t)
+                || "x-gbk".equalsIgnoreCase(t)) {
+            return "GBK";
+        }
+        return t;
+    }
+
+    private static String charsetFromContentType(String contentType) {
+        if (contentType == null) {
+            return null;
+        }
+        for (String part : contentType.split(";")) {
+            String p = part.trim();
+            if (p.toLowerCase().startsWith("charset=")) {
+                String v = p.substring("charset=".length()).trim();
+                if (v.startsWith("\"") && v.endsWith("\"") && v.length() >= 2) {
+                    v = v.substring(1, v.length() - 1);
+                }
+                return v.length() == 0 ? null : v;
+            }
+        }
+        return null;
+    }
+
+    /** 在 body 前 4KB 内嗅探 HTML meta charset（先按 ISO-8859-1 读字节再匹配）。 */
+    private static String sniffMetaCharset(byte[] raw) {
+        if (raw == null || raw.length == 0) {
+            return null;
+        }
+        try {
+            int len = Math.min(raw.length, SNIFF_BYTES);
+            String head = new String(raw, 0, len, "ISO-8859-1");
+            Matcher m = META_CHARSET.matcher(head);
+            if (m.find()) {
+                return m.group(1);
+            }
+        } catch (Exception ignored) {
+            // 嗅探失败不影响主流程
+        }
+        return null;
+    }
+
+    /** 供其它类复用的字符集归一化（如书源声明的 charset）。 */
+    public static Charset charsetOf(String name, Charset def) {
+        if (name == null) {
+            return def;
+        }
+        try {
+            return Charset.forName(normalize(name));
+        } catch (Exception e) {
+            return def;
+        }
+    }
+}

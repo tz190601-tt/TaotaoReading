@@ -19,12 +19,13 @@ aapt2 compile --dir app/src/main/res -o "$OUT/res.zip"
 aapt2 link -o "$OUT/base.apk" -I "$JAR" \
   --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen" "$OUT/res.zip"
 
-# 2) 编译 Java
+# 2) 编译 Java（classpath 含 app/libs 下的 vendor jar，如 jsoup）
+LIBS=$(ls app/libs/*.jar 2>/dev/null | tr '\n' ':' || true)
 find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
-javac -source 17 -target 17 -cp "$JAR" -d "$OUT/classes" @"$OUT/sources.txt"
+javac -source 17 -target 17 -cp "$JAR:$LIBS" -d "$OUT/classes" @"$OUT/sources.txt"
 
-# 3) 转 DEX
-d8 --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class')
+# 3) 转 DEX（libs jar 一并打入）
+d8 --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class') app/libs/*.jar
 
 # 4) 合并 dex、zipalign、签名
 cp "$OUT/base.apk" "$OUT/unsigned.apk"

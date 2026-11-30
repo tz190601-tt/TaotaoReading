@@ -1,0 +1,145 @@
+package com.taotao.reading.source;
+
+import com.taotao.reading.util.Json;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Legado 书源数据模型。
+ *
+ * <p>对应 Legado 书源 JSON 对象：基本信息 + 请求配置 + 五组规则
+ * （ruleSearch / ruleExplore / ruleBookInfo / ruleToc / ruleContent）。
+ * 规则组在解析时展平为 {@code Map<String,String>}，便于规则引擎按 key 取用。</p>
+ */
+public class BookSource {
+
+    /** 书源唯一标识（站点根 URL）。 */
+    public String bookSourceUrl = "";
+    /** 书源名称。 */
+    public String bookSourceName = "";
+    /** 书源分组。 */
+    public String bookSourceGroup = "";
+    /** 搜索 URL 模板，可带 {@code ,{选项JSON}} 后缀。 */
+    public String searchUrl = "";
+    /** 发现 URL 模板。 */
+    public String exploreUrl = "";
+    /** 请求头 JSON 字符串（原样保留，请求时再解析）。 */
+    public String header = "";
+    /** 原始书源 JSON 文本（单对象解析时保留；数组导入的条目为空串）。 */
+    public String rawJson = "";
+
+    public boolean enabled = true;
+    public boolean enabledExplore = false;
+
+    public Map<String, String> ruleSearch = new LinkedHashMap<>();
+    public Map<String, String> ruleExplore = new LinkedHashMap<>();
+    public Map<String, String> ruleBookInfo = new LinkedHashMap<>();
+    public Map<String, String> ruleToc = new LinkedHashMap<>();
+    public Map<String, String> ruleContent = new LinkedHashMap<>();
+
+    /**
+     * 解析单个 Legado 书源 JSON 对象。
+     *
+     * @throws IllegalArgumentException JSON 非法或根节点不是对象时抛出，带失败原因
+     */
+    public static BookSource parse(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            throw new IllegalArgumentException("书源 JSON 为空");
+        }
+        Object root;
+        try {
+            root = Json.parse(json);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("书源 JSON 解析失败: " + e.getMessage(), e);
+        }
+        if (!(root instanceof Map)) {
+            throw new IllegalArgumentException("书源 JSON 根节点不是对象");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> map = (Map<String, Object>) root;
+        return fromMap(map, json);
+    }
+
+    /**
+     * 解析书源导入文本：可以是单个对象，也可以是对象数组。
+     * 数组中的坏条目会被跳过，不会让整体导入失败；整体文本非法时返回空列表。
+     */
+    public static List<BookSource> parseArray(String json) {
+        List<BookSource> out = new ArrayList<>();
+        if (json == null || json.trim().isEmpty()) {
+            return out;
+        }
+        Object root;
+        try {
+            root = Json.parse(json);
+        } catch (RuntimeException e) {
+            return out;
+        }
+        if (root instanceof Map) {
+            try {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> map = (Map<String, Object>) root;
+                out.add(fromMap(map, json));
+            } catch (Exception ignored) {
+                // 单对象坏条目：返回空列表
+            }
+            return out;
+        }
+        if (root instanceof List) {
+            for (Object item : (List<?>) root) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                try {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> map = (Map<String, Object>) item;
+                    // 用 util.Json.stringify 还原该条目的 JSON 文本，供入库存储（rawJson）
+                    out.add(fromMap(map, Json.stringify(map)));
+                } catch (Exception ignored) {
+                    // 跳过坏条目，继续解析其余书源
+                }
+            }
+        }
+        return out;
+    }
+
+    private static BookSource fromMap(Map<String, Object> map, String rawJson) {
+        BookSource src = new BookSource();
+        src.bookSourceUrl = Json.getString(map, "bookSourceUrl", "");
+        src.bookSourceName = Json.getString(map, "bookSourceName", "");
+        src.bookSourceGroup = Json.getString(map, "bookSourceGroup", "");
+        src.searchUrl = Json.getString(map, "searchUrl", "");
+        src.exploreUrl = Json.getString(map, "exploreUrl", "");
+        src.header = Json.getString(map, "header", "");
+        src.rawJson = rawJson == null ? "" : rawJson;
+        src.enabled = Json.getBool(map, "enabled", true);
+        src.enabledExplore = Json.getBool(map, "enabledExplore", false);
+        src.ruleSearch = flatten(map.get("ruleSearch"));
+        src.ruleExplore = flatten(map.get("ruleExplore"));
+        src.ruleBookInfo = flatten(map.get("ruleBookInfo"));
+        src.ruleToc = flatten(map.get("ruleToc"));
+        src.ruleContent = flatten(map.get("ruleContent"));
+        return src;
+    }
+
+    /** 把规则组对象展平为字符串 map；非对象输入返回空 map。 */
+    private static Map<String, String> flatten(Object ruleObj) {
+        Map<String, String> out = new LinkedHashMap<>();
+        Map<String, Object> obj = Json.asObject(ruleObj);
+        for (Map.Entry<String, Object> e : obj.entrySet()) {
+            if (e.getKey() == null) {
+                continue;
+            }
+            out.put(e.getKey(), Json.asString(e.getValue(), ""));
+        }
+        return out;
+    }
+
+    @Override
+    public String toString() {
+        return "BookSource{" + bookSourceName + " <" + bookSourceUrl + ">}";
+    }
+}

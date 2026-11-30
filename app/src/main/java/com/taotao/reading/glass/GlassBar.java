@@ -1,0 +1,140 @@
+package com.taotao.reading.glass;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Outline;
+import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.view.ViewOutlineProvider;
+
+import com.taotao.reading.glass.blur.BlurTarget;
+import com.taotao.reading.glass.blur.BlurView;
+import com.taotao.reading.glass.blur.BlurViewFacade;
+
+/**
+ * 通用玻璃条：给阅读器顶/底栏、设置 Sheet 等条形容器用。
+ *
+ * <p>直接继承 {@link BlurView}（本身是 FrameLayout）：内容用 addView 直接加进来，
+ * 会锐利地绘制在模糊背景之上；高光 + 渐变描边以
+ * {@link GlassHelper#glassBorderOverlay(float)} 在 dispatchDraw 末尾叠加绘制。</p>
+ *
+ * <p>材质两档：blur=true 实时模糊背后的 {@link BlurTarget} 内容；
+ * blur=false 关模糊，改用 {@link GlassHelper#glassBackground(boolean, float)}
+ * 自绘半透明背景兜底（注意：模糊开启时不能给本 View 设 background，
+ * 否则背景会盖住 BlurView 画好的模糊层，本类已内部管理，外部请勿 setBackground）。</p>
+ */
+public class GlassBar extends BlurView {
+
+    private boolean darkMode;
+    private boolean materialBlur = true;
+    private boolean setupDone;
+    private float cornerRadiusPx;
+    private BlurViewFacade facade;
+    private Drawable borderOverlay;
+
+    public GlassBar(Context context) {
+        super(context);
+        // 圆角轮廓：既给 BlurView 的模糊层裁剪形状，也给 elevation 投影定形
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadiusPx);
+            }
+        });
+        setClipToOutline(true);
+        borderOverlay = GlassHelper.glassBorderOverlay(0f);
+    }
+
+    /**
+     * 绑定模糊目标并应用材质。重复调用安全。
+     *
+     * @param target 被模糊的内容层（可为 null：此时只有半透明档外观可用）
+     * @param dark   是否深色模式
+     * @param blur   true=实时背景模糊；false=半透明材质
+     */
+    public void setup(BlurTarget target, boolean dark, boolean blur) {
+        this.darkMode = dark;
+        this.materialBlur = blur;
+        this.setupDone = true;
+        facade = GlassHelper.setupBlur(this, target, dark, blur);
+        applyMaterial();
+    }
+
+    /** 设置圆角半径（像素）。顶栏贴边使用时传 0 即为直角。 */
+    public void setCornerRadius(float px) {
+        float r = Math.max(0f, px);
+        if (r == cornerRadiusPx) {
+            return;
+        }
+        cornerRadiusPx = r;
+        borderOverlay = GlassHelper.glassBorderOverlay(r);
+        invalidateOutline();
+        applyMaterial(); // 半透明档的自绘背景圆角也要同步
+        invalidate();
+    }
+
+    /** 当前圆角半径（像素）。 */
+    public float getCornerRadius() {
+        return cornerRadiusPx;
+    }
+
+    /** 主题切换：更新 overlay 颜色与半透明档背景。 */
+    public void setDarkMode(boolean dark) {
+        if (darkMode == dark && setupDone) {
+            return;
+        }
+        darkMode = dark;
+        if (facade != null) {
+            try {
+                facade.setOverlayColor(GlassHelper.overlayColor(dark));
+            } catch (Throwable ignored) {
+                // controller 失效时忽略，半透明背景仍会刷新
+            }
+        } else if (setupDone) {
+            try {
+                setOverlayColor(GlassHelper.overlayColor(dark));
+            } catch (Throwable ignored) {
+                // 未 setup 时走 NoOp，忽略
+            }
+        }
+        applyMaterial();
+        invalidate();
+    }
+
+    /** 当前是否为实时模糊档。 */
+    public boolean isMaterialBlur() {
+        return materialBlur;
+    }
+
+    /**
+     * 按当前材质刷新背景：模糊档 background 必须为 null（否则会盖住模糊层）；
+     * 半透明档用自绘玻璃背景呈现 tint + 高光（描边另由 dispatchDraw 叠加）。
+     */
+    private void applyMaterial() {
+        if (!setupDone) {
+            return;
+        }
+        if (materialBlur) {
+            setBackground(null);
+        } else {
+            setBackground(GlassHelper.glassBackground(darkMode, cornerRadiusPx));
+        }
+        if (facade != null) {
+            try {
+                facade.setBlurEnabled(materialBlur);
+            } catch (Throwable ignored) {
+                // 忽略：外观由 background 兜底
+            }
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        // 最后叠加高光 + 渐变描边（填充透明，不影响内容）
+        if (borderOverlay != null && getWidth() > 0 && getHeight() > 0) {
+            borderOverlay.setBounds(0, 0, getWidth(), getHeight());
+            borderOverlay.draw(canvas);
+        }
+    }
+}
