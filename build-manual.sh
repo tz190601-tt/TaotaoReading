@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# 涛涛阅读 - 手动构建脚本（本 VM 里 Gradle 守护进程无法工作，固定用 SDK 工具链打包）
+# 用法: ./build-manual.sh  -> 产出 TaotaoReading.apk（debug 签名）
+set -euo pipefail
+cd "$(dirname "$0")"
+
+export JAVA_HOME="$HOME/tools/jdk"
+export ANDROID_HOME="$HOME/tools/android-sdk"
+BT="$ANDROID_HOME/build-tools/35.0.0"
+JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+export PATH="$JAVA_HOME/bin:$BT:$ANDROID_HOME/platform-tools:$PATH"
+
+OUT=build/manual
+rm -rf "$OUT"
+mkdir -p "$OUT/gen" "$OUT/classes"
+
+# 1) 资源链接 + 生成 R 类（当前无 res 目录，仅处理 manifest）
+aapt2 link -o "$OUT/base.apk" -I "$JAR" \
+  --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen"
+
+# 2) 编译 Java
+find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
+javac -source 17 -target 17 -cp "$JAR" -d "$OUT/classes" @"$OUT/sources.txt"
+
+# 3) 转 DEX
+d8 --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class')
+
+# 4) 合并 dex、zipalign、签名
+cp "$OUT/base.apk" "$OUT/unsigned.apk"
+(cd "$OUT" && zip -q unsigned.apk classes.dex)
+zipalign -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
+if [ ! -f "$OUT/debug.keystore" ]; then
+  keytool -genkeypair -keystore "$OUT/debug.keystore" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
+apksigner sign --ks "$OUT/debug.keystore" --ks-pass pass:android --key-pass pass:android \
+  --out TaotaoReading.apk "$OUT/aligned.apk"
+apksigner verify TaotaoReading.apk
+echo "BUILD OK -> TaotaoReading.apk"
