@@ -116,6 +116,9 @@ public class MainActivity extends Activity {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
+            // 必须先强制安装 DecorView：setupEdgeToEdge 在 setContentView 之前调用时
+            // PhoneWindow.mDecor 尚为 null，getInsetsController() 内部会直接抛 NPE（启动闪退根因）
+            w.getDecorView();
             if (w.getInsetsController() != null) {
                 int lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;

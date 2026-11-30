@@ -67,6 +67,9 @@ public class BookDetailActivity extends Activity {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
+            // 同 MainActivity：先强制安装 DecorView，避免 getInsetsController() 在
+            // setContentView 前因 PhoneWindow.mDecor==null 抛 NPE
+            w.getDecorView();
             if (w.getInsetsController() != null) {
                 int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;

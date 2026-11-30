@@ -31,12 +31,15 @@ d8 --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class') app/libs/
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT" && zip -q unsigned.apk classes.dex)
 zipalign -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
-if [ ! -f "$OUT/debug.keystore" ]; then
-  keytool -genkeypair -keystore "$OUT/debug.keystore" -storepass android -keypass android \
+# 签名 keystore 必须持久化（放在 ~/tools，不要放 build/ —— 每次构建会清空 build，
+# 若 keystore 在里面重建，每个 APK 签名都不同，用户无法覆盖升级）
+KS="$HOME/tools/taotao-debug.keystore"
+if [ ! -f "$KS" ]; then
+  keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
-apksigner sign --ks "$OUT/debug.keystore" --ks-pass pass:android --key-pass pass:android \
+apksigner sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --out TaotaoReading.apk "$OUT/aligned.apk"
 apksigner verify TaotaoReading.apk
 echo "BUILD OK -> TaotaoReading.apk"
