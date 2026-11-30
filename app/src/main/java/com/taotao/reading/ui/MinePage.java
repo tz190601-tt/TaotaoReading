@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.view.View;
@@ -82,7 +81,7 @@ public class MinePage extends PageView {
     private TextView sectionLabel(Context ctx, String s) {
         TextView t = Widgets.text(ctx, s, Design.TEXT_SUB, Design.textSecondary, true);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
-        t.setPadding(padH, Dimen.dp(ctx, 22), padH, Dimen.dp(ctx, 8));
+        t.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SECTION), padH, Dimen.dp(ctx, 8));
         return t;
     }
 
@@ -124,14 +123,13 @@ public class MinePage extends PageView {
         Context ctx = getContext();
         String[] items = {"跟随系统", "浅色", "深色"};
         int current = Prefs.getInt(ctx, Design.KEY_NIGHT_MODE, Design.NIGHT_FOLLOW);
-        new AlertDialog.Builder(ctx)
-                .setTitle("夜间模式")
-                .setSingleChoiceItems(items, current, (d, which) -> {
+        new GlassDialog.Builder(ctx)
+                .title("夜间模式")
+                .singleChoice(items, current, which -> {
                     Prefs.putInt(ctx, Design.KEY_NIGHT_MODE, which);
-                    d.dismiss();
                     if (ctx instanceof Activity) ((Activity) ctx).recreate();
                 })
-                .setNegativeButton("取消", null)
+                .negative("取消", null)
                 .show();
     }
 
@@ -139,14 +137,13 @@ public class MinePage extends PageView {
         Context ctx = getContext();
         String[] items = {"背景模糊（实时玻璃）", "半透明（更省电）"};
         int current = Design.materialBlur(ctx) ? 0 : 1;
-        new AlertDialog.Builder(ctx)
-                .setTitle("玻璃材质")
-                .setSingleChoiceItems(items, current, (d, which) -> {
+        new GlassDialog.Builder(ctx)
+                .title("玻璃材质")
+                .singleChoice(items, current, which -> {
                     Prefs.putInt(ctx, Design.KEY_MATERIAL, which);
-                    d.dismiss();
                     if (ctx instanceof Activity) ((Activity) ctx).recreate();
                 })
-                .setNegativeButton("取消", null)
+                .negative("取消", null)
                 .show();
     }
 
@@ -161,11 +158,9 @@ public class MinePage extends PageView {
 
     private void confirmClearCache() {
         Context ctx = getContext();
-        new AlertDialog.Builder(ctx)
-                .setTitle("清除缓存")
-                .setMessage("将删除全部在线书籍的正文缓存，下次阅读时会重新下载。确定清除吗？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("清除", (d, w) -> {
+        GlassDialog.confirm(ctx, "清除缓存",
+                "将删除全部在线书籍的正文缓存，下次阅读时会重新下载。确定清除吗？",
+                "清除", () -> {
                     App.io().execute(() -> {
                         cache.clear();
                         App.onMain(() -> {
@@ -173,8 +168,7 @@ public class MinePage extends PageView {
                             refreshCacheSize();
                         });
                     });
-                })
-                .show();
+                });
     }
 
     private void showAbout() {
@@ -184,11 +178,7 @@ public class MinePage extends PageView {
                 + "界面采用液态玻璃设计语言。\n\n"
                 + "说明：本应用不内置任何书源，也不提供任何书籍内容；"
                 + "书源由用户自行导入，内容版权归原作者与来源站点所有。";
-        new AlertDialog.Builder(ctx)
-                .setTitle("关于涛涛阅读")
-                .setMessage(msg)
-                .setPositiveButton("知道了", null)
-                .show();
+        GlassDialog.info(ctx, "关于涛涛阅读", msg);
     }
 
     private String versionName() {

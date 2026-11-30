@@ -2,10 +2,13 @@ package com.taotao.reading.reader;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,7 +23,6 @@ import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
@@ -32,6 +34,8 @@ import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.source.TocItem;
+import com.taotao.reading.ui.GlassDialog;
+import com.taotao.reading.ui.Widgets;
 import com.taotao.reading.util.App;
 
 import java.io.ByteArrayOutputStream;
@@ -61,6 +65,7 @@ public class ReaderActivity extends Activity {
     private ReaderView readerView;
     private GlassBar topBar, bottomBar;
     private TextView titleTv, chapterTv;
+    private TextView progressChapterTv, progressPercentTv;
     private SeekBar progressSeek;
     private ProgressBar loadingBar;
     private LinearLayout errorBox;
@@ -70,6 +75,24 @@ public class ReaderActivity extends Activity {
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
     private boolean alive() { return !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed()); }
+
+    /** 阅读主题主文字色：ReaderSettings 无 textColor 方法，用其主题文字色 fgColor()。 */
+    private int primaryColor() { return settings.fgColor(); }
+
+    /** 阅读主题次级文字色：主色降低透明度（约 67%）。 */
+    private int secondaryColor() {
+        int c = primaryColor();
+        return Color.argb(170, Color.red(c), Color.green(c), Color.blue(c));
+    }
+
+    /** 透明底圆角波纹按压反馈（不遮挡玻璃栏的模糊层，仅作 mask 限定波纹范围）。 */
+    private RippleDrawable pressFeedback() {
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(dp(8));
+        int ripple = settings.isDark() ? 0x33FFFFFF : 0x1A000000;
+        return new RippleDrawable(ColorStateList.valueOf(ripple), null, mask);
+    }
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -83,12 +106,12 @@ public class ReaderActivity extends Activity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
-        if (bookId < 0) { Toast.makeText(this, "书籍无效", Toast.LENGTH_SHORT).show(); finish(); return; }
+        if (bookId < 0) { Widgets.toast(this, "书籍无效"); finish(); return; }
         bookDao = new BookDao(this);
         contentCache = new ContentCache(this);
         settings = ReaderSettings.load(this);
         book = bookDao.get(bookId);
-        if (book == null) { Toast.makeText(this, "书籍不存在", Toast.LENGTH_SHORT).show(); finish(); return; }
+        if (book == null) { Widgets.toast(this, "书籍不存在"); finish(); return; }
 
         buildUi();
         hideSystemBars();
@@ -101,6 +124,8 @@ public class ReaderActivity extends Activity {
         t.setText(text); t.setTextSize(15); t.setGravity(Gravity.CENTER);
         t.setPadding(dp(10), dp(8), dp(10), dp(8));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
+        t.setClickable(true);
+        t.setBackground(pressFeedback());
         return t;
     }
     private TextView label(String text, float sp) {
@@ -142,7 +167,12 @@ public class ReaderActivity extends Activity {
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titleTv = label(book.name == null ? "" : book.name, 16);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(TextUtils.TruncateAt.END);
         chapterTv = label("", 12);
+        chapterTv.setTextColor(secondaryColor());
+        chapterTv.setSingleLine(true);
+        chapterTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(titleTv); titles.addView(chapterTv);
         topIn.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
@@ -155,6 +185,21 @@ public class ReaderActivity extends Activity {
         try { bottomBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
         LinearLayout botIn = new LinearLayout(this);
         botIn.setOrientation(LinearLayout.VERTICAL);
+        // 进度信息行：章节名左对齐、百分比右对齐，统一 12sp 次级色
+        LinearLayout progInfo = new LinearLayout(this);
+        progInfo.setOrientation(LinearLayout.HORIZONTAL);
+        progInfo.setGravity(Gravity.CENTER_VERTICAL);
+        progInfo.setPadding(dp(4), dp(2), dp(4), 0);
+        progressChapterTv = label("", 12);
+        progressChapterTv.setTextColor(secondaryColor());
+        progressChapterTv.setSingleLine(true);
+        progressChapterTv.setEllipsize(TextUtils.TruncateAt.END);
+        progInfo.addView(progressChapterTv, new LinearLayout.LayoutParams(0, -2, 1f));
+        progressPercentTv = label("", 12);
+        progressPercentTv.setTextColor(secondaryColor());
+        progressPercentTv.setGravity(Gravity.END);
+        progInfo.addView(progressPercentTv, new LinearLayout.LayoutParams(-2, -2));
+        botIn.addView(progInfo, new LinearLayout.LayoutParams(-1, -2));
         progressSeek = new SeekBar(this);
         progressSeek.setMax(1000);
         progressSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -383,13 +428,13 @@ public class ReaderActivity extends Activity {
 
     private void nextChapter() {
         if (chapterIndex + 1 < chapters.size()) loadChapter(chapterIndex + 1, 0);
-        else Toast.makeText(this, "已经是最后一章", Toast.LENGTH_SHORT).show();
+        else Widgets.toast(this, "已经是最后一章");
     }
     private void prevChapter(boolean toEnd) {
         if (chapterIndex - 1 >= 0) {
             // toEnd 时用大偏移定位末页（ReaderView 分页会钳到最后一页）
             loadChapter(chapterIndex - 1, toEnd ? Integer.MAX_VALUE / 2 : 0);
-        } else Toast.makeText(this, "已经是第一章", Toast.LENGTH_SHORT).show();
+        } else Widgets.toast(this, "已经是第一章");
     }
 
     private void updateProgressUi() {
@@ -397,6 +442,13 @@ public class ReaderActivity extends Activity {
         int pc = Math.max(1, readerView.getPageCount());
         double frac = (chapterIndex + (readerView.getCurrentPageIndex() + 1.0) / pc) / chapters.size();
         progressSeek.setProgress((int) Math.round(frac * 1000));
+        if (progressChapterTv != null) {
+            String t = chapters.get(chapterIndex).title;
+            progressChapterTv.setText(t == null ? "" : t);
+        }
+        if (progressPercentTv != null) {
+            progressPercentTv.setText(String.format("%.1f%%", frac * 100));
+        }
     }
 
     private void saveProgress() {
@@ -414,13 +466,6 @@ public class ReaderActivity extends Activity {
     // ---------- 目录 ----------
     private void showToc() {
         if (chapters.isEmpty()) return;
-        final Dialog d = new Dialog(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(settings.bgColor());
-        TextView head = label("目录（共" + chapters.size() + "章）", 16);
-        head.setPadding(dp(16), dp(12), dp(16), dp(8));
-        box.addView(head);
         ListView lv = new ListView(this);
         final List<String> titles = new ArrayList<String>();
         for (Chapter c : chapters) titles.add(c.title == null ? "" : c.title);
@@ -428,71 +473,104 @@ public class ReaderActivity extends Activity {
             @Override public View getView(int pos, View cv, ViewGroup parent) {
                 TextView t = (TextView) super.getView(pos, cv, parent);
                 boolean cur = pos == chapterIndex;
-                t.setTextColor(cur ? 0xFF2E7D32 : (settings.isDark() ? 0xFFEDEDED : 0xFF222222));
-                t.setBackgroundColor(settings.bgColor());
+                t.setTextSize(15);
+                t.setMinHeight(dp(48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setPadding(dp(16), dp(8), dp(16), dp(8));
+                t.setSingleLine(true);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setTextColor(cur ? 0xFF2E7D32 : primaryColor());
                 if (cur) t.setText("▶ " + titles.get(pos));
                 return t;
             }
         };
         lv.setAdapter(ad);
         lv.setSelection(chapterIndex);
+        // 组件 content 点击不自动关闭弹窗，用数组持有 Dialog 引用手动 dismiss
+        final Dialog[] dlg = new Dialog[1];
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) { d.dismiss(); loadChapter(pos, 0); }
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                loadChapter(pos, 0);
+            }
         });
-        box.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1f));
-        d.setContentView(box);
-        Window win = d.getWindow();
-        if (win != null) win.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.85), -1);
-        d.show();
+        dlg[0] = new GlassDialog.Builder(this)
+                .title("目录（共 " + chapters.size() + " 章）")
+                .content(lv)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), 0xFF2E7D32)
+                .build();
+        dlg[0].show();
     }
 
     // ---------- 设置面板 ----------
+    /** 设置组标题行：左标签（主色）+ 右当前值（次级色），value 为 null 时只有标签。 */
+    private LinearLayout settingHeader(String name, TextView value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(label(name, 14), new LinearLayout.LayoutParams(0, -2, 1f));
+        if (value != null) row.addView(value);
+        return row;
+    }
+
+    private TextView settingValue(String text) {
+        TextView t = label(text, 13);
+        t.setTextColor(secondaryColor());
+        t.setGravity(Gravity.END);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams headerParams(boolean first) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        if (!first) lp.topMargin = dp(14);
+        return lp;
+    }
+
     private void showSettings() {
-        final Dialog d = new Dialog(this);
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(12), dp(16), dp(16));
-        box.setBackgroundColor(settings.bgColor());
+        box.setPadding(dp(20), dp(16), dp(20), dp(16));
 
-        box.addView(label("字号 " + (int) settings.fontSizeSp + "sp", 14));
+        final TextView fontValue = settingValue((int) settings.fontSizeSp + "sp");
+        box.addView(settingHeader("字号", fontValue), headerParams(true));
         SeekBar fontSeek = new SeekBar(this);
         fontSeek.setMax(26 - 14); fontSeek.setProgress((int) settings.fontSizeSp - 14);
         box.addView(fontSeek);
-        box.addView(label("行距 " + String.format("%.1f", settings.lineSpacing), 14));
+        final TextView lineValue = settingValue(String.format("%.1f", settings.lineSpacing));
+        box.addView(settingHeader("行距", lineValue), headerParams(false));
         SeekBar lineSeek = new SeekBar(this);
         lineSeek.setMax(10); lineSeek.setProgress(Math.round((settings.lineSpacing - 1.2f) / 0.1f));
         box.addView(lineSeek);
-        box.addView(label("边距 " + settings.marginDp + "dp", 14));
+        final TextView marginValue = settingValue(settings.marginDp + "dp");
+        box.addView(settingHeader("边距", marginValue), headerParams(false));
         SeekBar marginSeek = new SeekBar(this);
         marginSeek.setMax(40 - 8); marginSeek.setProgress(settings.marginDp - 8);
         box.addView(marginSeek);
-        box.addView(label("主题", 14));
+        box.addView(settingHeader("主题", null), headerParams(false));
         final LinearLayout themeRow = new LinearLayout(this);
         themeRow.setOrientation(LinearLayout.HORIZONTAL);
         box.addView(themeRow);
 
         buildThemeRow(themeRow);
-        // 每条 SeekBar 独立监听，变更即时生效+保存
+        // 每条 SeekBar 独立监听，变更即时生效+保存，右侧数值同步实时更新
         fontSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.fontSizeSp = 14 + p; applySettingsChanged(); } }
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.fontSizeSp = 14 + p; applySettingsChanged(); fontValue.setText((int) settings.fontSizeSp + "sp"); } }
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         lineSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); } }
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); lineValue.setText(String.format("%.1f", settings.lineSpacing)); } }
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         marginSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.marginDp = 8 + p; applySettingsChanged(); } }
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.marginDp = 8 + p; applySettingsChanged(); marginValue.setText(settings.marginDp + "dp"); } }
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
 
-        d.setContentView(box);
-        Window win = d.getWindow();
-        if (win != null) {
-            win.setGravity(Gravity.BOTTOM);
-            win.setLayout(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.45));
-        }
-        d.show();
+        new GlassDialog.Builder(this)
+                .bottomSheet(true)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), 0xFF2E7D32)
+                .content(box)
+                .show();
     }
 
     /** 主题色块行：点击切换主题、选中描边，切换后重建以刷新描边。 */
@@ -506,7 +584,7 @@ public class ReaderActivity extends Activity {
             sw.setTextColor(ReaderSettings.THEME_COLORS[i][1]);
             GradientDrawable g = new GradientDrawable();
             g.setColor(ReaderSettings.THEME_COLORS[i][0]);
-            g.setCornerRadius(dp(8));
+            g.setCornerRadius(dp(10));
             if (i == settings.theme) g.setStroke(dp(2), 0xFF2E7D32);
             sw.setBackground(g);
             sw.setOnClickListener(new View.OnClickListener() {
@@ -524,6 +602,10 @@ public class ReaderActivity extends Activity {
     private void applySettingsChanged() {
         settings.save(this);
         readerView.applySettings(settings);
+        // 次级色文字随新主题刷新，避免换主题后仍是旧主题色
+        if (chapterTv != null) chapterTv.setTextColor(secondaryColor());
+        if (progressChapterTv != null) progressChapterTv.setTextColor(secondaryColor());
+        if (progressPercentTv != null) progressPercentTv.setTextColor(secondaryColor());
         try {
             topBar.setup(blurTarget, settings.isDark(), true);
             bottomBar.setup(blurTarget, settings.isDark(), true);

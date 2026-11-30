@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -78,7 +77,7 @@ public class SourcesPage extends PageView {
         list = new ListView(ctx);
         list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
         list.setDividerHeight(Dimen.dp(ctx, 10));
-        list.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, 24));
+        list.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         list.setClipToPadding(false);
         adapter = new SourceAdapter(ctx);
         list.setAdapter(adapter);
@@ -177,16 +176,12 @@ public class SourcesPage extends PageView {
         input.setTextColor(Design.textPrimary);
         input.setMinLines(6);
         input.setGravity(Gravity.TOP | Gravity.START);
-        int pad = Dimen.dp(ctx, 20);
-        LinearLayout box = new LinearLayout(ctx);
-        box.setPadding(pad, Dimen.dp(ctx, 8), pad, 0);
-        box.addView(input, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(ctx)
-                .setTitle("粘贴导入书源")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> {
+        // content 直接传输入框：GlassDialog 统一负责内容边距，不再套 box 重复加 padding
+        new GlassDialog.Builder(ctx)
+                .title("粘贴导入书源")
+                .content(input)
+                .negative("取消", null)
+                .positive("导入", () -> {
                     String text = input.getText() == null ? "" : input.getText().toString();
                     App.io().execute(() -> {
                         int count = importJson(text);
@@ -228,11 +223,9 @@ public class SourcesPage extends PageView {
 
     private void confirmDelete(SourceDao.SourceRow row) {
         Context ctx = getContext();
-        new AlertDialog.Builder(ctx)
-                .setTitle("删除书源")
-                .setMessage("确定要删除书源「" + (row.name == null ? row.url : row.name) + "」吗？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
+        GlassDialog.confirmDanger(ctx, "删除书源",
+                "确定要删除书源「" + (row.name == null ? row.url : row.name) + "」吗？",
+                "删除", () -> {
                     App.io().execute(() -> {
                         sourceDao.delete(row.url);
                         App.onMain(() -> {
@@ -240,8 +233,7 @@ public class SourcesPage extends PageView {
                             reload();
                         });
                     });
-                })
-                .show();
+                });
     }
 
     // ---------- 列表 ----------
@@ -265,7 +257,7 @@ public class SourcesPage extends PageView {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
-                int p = Dimen.dp(ctx, 12);
+                int p = Dimen.dp(ctx, Design.SPACE_ITEM);
                 row.setPadding(p, p, Dimen.dp(ctx, 8), p);
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -281,17 +273,20 @@ public class SourcesPage extends PageView {
                 url.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 url.setTag("url");
                 texts.addView(name);
-                texts.addView(url);
+                LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                ulp.topMargin = Dimen.dp(ctx, 2);
+                texts.addView(url, ulp);
                 row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                 toggle = new Switch(ctx);
                 toggle.setTag("toggle");
                 row.addView(toggle);
 
-                TextView del = Widgets.text(ctx, "", Design.TEXT_BODY, Design.danger, false);
-                del.setTag("del");
                 android.widget.ImageView delIcon = new android.widget.ImageView(ctx);
                 delIcon.setImageDrawable(Icons.of(ctx, Icons.TRASH, Design.danger, 20));
+                delIcon.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, 18));
+                delIcon.setClickable(true);
                 delIcon.setTag("delIcon");
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         Dimen.dp(ctx, 36), Dimen.dp(ctx, 36));

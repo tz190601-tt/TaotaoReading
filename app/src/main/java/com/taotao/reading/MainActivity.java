@@ -67,9 +67,9 @@ public class MainActivity extends Activity {
         tabBar = new GlassTabBar(this);
         FrameLayout.LayoutParams tabLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, Dimen.dp(this, GlassTabBar.HEIGHT_DP));
-        tabLp.leftMargin = Dimen.dp(this, 16);
-        tabLp.rightMargin = Dimen.dp(this, 16);
-        tabLp.bottomMargin = Dimen.dp(this, 12);
+        tabLp.leftMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        tabLp.rightMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        tabLp.bottomMargin = Dimen.dp(this, Design.SPACE_ITEM);
         tabLp.gravity = android.view.Gravity.BOTTOM;
         root.addView(tabBar, tabLp);
         tabBar.setup(contentTarget, Design.dark, Design.materialBlur(this));
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         // 分发窗口 insets：页面顶部避让状态栏，底栏与页面底部避让导航栏+底栏高度
-        final int tabReserve = Dimen.dp(this, GlassTabBar.HEIGHT_DP + 12 + 16);
+        final int tabReserve = Dimen.dp(this, GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_PAGE);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
                 bottom = insets.getSystemWindowInsetBottom();
             }
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
-            int wantBottom = Dimen.dp(this, 12) + bottom;
+            int wantBottom = Dimen.dp(this, Design.SPACE_ITEM) + bottom;
             if (lp.bottomMargin != wantBottom) {
                 lp.bottomMargin = wantBottom;
                 tabBar.setLayoutParams(lp);

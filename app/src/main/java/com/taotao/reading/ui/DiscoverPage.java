@@ -1,6 +1,5 @@
 package com.taotao.reading.ui;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -118,7 +117,7 @@ public class DiscoverPage extends PageView {
         resultList.setDivider(new android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT));
         resultList.setDividerHeight(Dimen.dp(ctx, 10));
-        resultList.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, 24));
+        resultList.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         resultList.setClipToPadding(false);
         adapter = new ResultAdapter(ctx);
         resultList.setAdapter(adapter);
@@ -188,11 +187,9 @@ public class DiscoverPage extends PageView {
             Widgets.toast(ctx, "该书源的分类浏览将在后续版本完善，可直接用上方搜索");
             return;
         }
-        new AlertDialog.Builder(ctx)
-                .setTitle(source.bookSourceName + " · 分类")
-                .setItems(titles.toArray(new String[0]), (d, w) ->
-                        Widgets.toast(ctx, "分类浏览将在后续版本完善，可先用搜索找书"))
-                .show();
+        GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
+                titles.toArray(new String[0]), w ->
+                        Widgets.toast(ctx, "分类浏览将在后续版本完善，可先用搜索找书"));
     }
 
     // ---------- 搜索 ----------
@@ -292,8 +289,9 @@ public class DiscoverPage extends PageView {
             if (convertView == null) {
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
-                int p = Dimen.dp(ctx, 12);
+                int p = Dimen.dp(ctx, Design.SPACE_ITEM);
                 row.setPadding(p, p, p, p);
                 AbsListViewMargin.wrap(row);
 
@@ -303,7 +301,7 @@ public class DiscoverPage extends PageView {
 
                 LinearLayout texts = new LinearLayout(ctx);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setPadding(Dimen.dp(ctx, 12), 0, 0, 0);
+                texts.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), 0, 0, 0);
                 name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
                 name.setMaxLines(1);
                 name.setEllipsize(TextUtils.TruncateAt.END);
@@ -317,8 +315,14 @@ public class DiscoverPage extends PageView {
                 last.setEllipsize(TextUtils.TruncateAt.END);
                 last.setTag("last");
                 texts.addView(name);
-                texts.addView(meta);
-                texts.addView(last);
+                LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                mlp2.topMargin = Dimen.dp(ctx, 2);
+                texts.addView(meta, mlp2);
+                LinearLayout.LayoutParams llp2 = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                llp2.topMargin = Dimen.dp(ctx, 2);
+                texts.addView(last, llp2);
                 row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             } else {
                 row = (LinearLayout) convertView;

@@ -109,12 +109,13 @@ public class BookDetailActivity extends Activity {
         back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
         int bp = Dimen.dp(this, 9);
         back.setPadding(bp, bp, bp, bp);
+        back.setClickable(true);
         back.setOnClickListener(v -> finish());
         topBar.addView(back, new LinearLayout.LayoutParams(Dimen.dp(this, 40), Dimen.dp(this, 40)));
         TextView title = Widgets.text(this, "书籍详情", Design.TEXT_HEADING, Design.textPrimary, true);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tlp.leftMargin = Dimen.dp(this, 12);
+        tlp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
         topBar.addView(title, tlp);
         FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -134,9 +135,10 @@ public class BookDetailActivity extends Activity {
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(Dimen.dp(this, 14), Dimen.dp(this, 2), 0, 0);
-        TextView nameTv = Widgets.text(this, name, 19, Design.textPrimary, true);
+        info.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 2), 0, 0);
+        TextView nameTv = Widgets.text(this, name, Design.TEXT_TITLE, Design.textPrimary, true);
         nameTv.setMaxLines(2);
+        nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         info.addView(nameTv);
         info.addView(infoLine("作者：" + (author.isEmpty() ? "佚名" : author)));
         if (!lastChapter.isEmpty()) info.addView(infoLine("最新章节：" + lastChapter));
@@ -147,7 +149,7 @@ public class BookDetailActivity extends Activity {
         TextView introTitle = Widgets.sectionTitle(this, "简介");
         LinearLayout.LayoutParams itlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        itlp.topMargin = Dimen.dp(this, 22);
+        itlp.topMargin = Dimen.dp(this, Design.SPACE_SECTION);
         content.addView(introTitle, itlp);
         introText = Widgets.text(this, intro.isEmpty() ? "正在加载详情…" : intro,
                 Design.TEXT_BODY, Design.textSecondary, false);
@@ -161,7 +163,7 @@ public class BookDetailActivity extends Activity {
         LinearLayout bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setBackgroundColor(Design.surface);
-        bottomBar.setPadding(padH, Dimen.dp(this, 12), padH, Dimen.dp(this, 12));
+        bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM));
         addBtn = Widgets.ghostButton(this, "加入书架");
         addBtn.setOnClickListener(v -> addToShelf(false));
         readBtn = Widgets.primaryButton(this, "开始阅读");
@@ -188,7 +190,7 @@ public class BookDetailActivity extends Activity {
             }
             topBar.setPadding(padH, top + Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
             content.setPadding(padH, top + Dimen.dp(this, 64), padH, Dimen.dp(this, 110));
-            bottomBar.setPadding(padH, Dimen.dp(this, 12), padH, Dimen.dp(this, 12) + bottom);
+            bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM) + bottom);
             return insets;
         });
         root.requestApplyInsets();

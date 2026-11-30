@@ -41,7 +41,7 @@ public final class Icons {
 
     public static Drawable of(Context ctx, int type, int color, float sizeDp) {
         int px = Dimen.dp(ctx, sizeDp);
-        LineIcon d = new LineIcon(ctx, type, color);
+        LineIcon d = new LineIcon(type, color, px);
         d.setBounds(0, 0, px, px);
         return d;
     }
@@ -49,11 +49,15 @@ public final class Icons {
     private static class LineIcon extends Drawable {
         private final int type;
         private int color;
+        /** 固有尺寸（px）：构造时确定，永不依赖 bounds——框架经 ConstantState 复制出的
+         *  新实例 bounds 为空，若 intrinsic 读 bounds 会得到 0，ImageView 直接跳过绘制。 */
+        private final int sizePx;
         private final Paint paint;
 
-        LineIcon(Context ctx, int type, int color) {
+        LineIcon(int type, int color, int sizePx) {
             this.type = type;
             this.color = color;
+            this.sizePx = sizePx;
             paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setColor(color);
             paint.setStyle(Paint.Style.STROKE);
@@ -76,28 +80,19 @@ public final class Icons {
 
         @Override
         public ConstantState getConstantState() {
+            // 捕获 type/color/sizePx 三者，newDrawable() 完整恢复（color 取调用时刻的当前值）
+            final int capturedType = type;
+            final int capturedColor = color;
+            final int capturedSize = sizePx;
             return new ConstantState() {
                 @Override
                 public Drawable newDrawable() {
-                    // 无 Context 时用默认密度近似（仅供框架复制场景）
-                    LineIcon d = new LineIcon(type, color);
-                    return d;
+                    return new LineIcon(capturedType, capturedColor, capturedSize);
                 }
 
                 @Override
                 public int getChangingConfigurations() { return 0; }
             };
-        }
-
-        /** 供 ConstantState 使用的无 Context 构造（描边宽度在 draw 时按网格计算，不依赖 dp）。 */
-        LineIcon(int type, int color) {
-            this.type = type;
-            this.color = color;
-            paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            paint.setColor(color);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
         @Override
@@ -110,18 +105,22 @@ public final class Icons {
         public int getOpacity() { return PixelFormat.TRANSLUCENT; }
 
         @Override
-        public int getIntrinsicWidth() { return getBounds().width(); }
+        public int getIntrinsicWidth() { return sizePx; }
 
         @Override
-        public int getIntrinsicHeight() { return getBounds().height(); }
+        public int getIntrinsicHeight() { return sizePx; }
 
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            if (b.width() <= 0) return;
-            float s = b.width() / 24f;
+            // bounds 为空（框架复制的新实例尚未布局）时回退到固有尺寸绘制
+            int w = b.width() > 0 ? b.width() : sizePx;
+            int left = b.width() > 0 ? b.left : 0;
+            int top = b.width() > 0 ? b.top : 0;
+            if (w <= 0) return;
+            float s = w / 24f;
             canvas.save();
-            canvas.translate(b.left, b.top);
+            canvas.translate(left, top);
             canvas.scale(s, s);
             // 在 24 网格内描边宽约 1.7 个网格单位（随图标尺寸等比缩放）
             paint.setStrokeWidth(1.7f);

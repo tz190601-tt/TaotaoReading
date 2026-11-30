@@ -1,11 +1,17 @@
 package com.taotao.reading.ui;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -139,11 +145,83 @@ public final class Widgets {
     }
 
     public static void toast(Context ctx, String msg) {
-        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
+        inAppToast(ctx, msg, 1800, Toast.LENGTH_SHORT);
     }
 
     public static void toastLong(Context ctx, String msg) {
-        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        inAppToast(ctx, msg, 3000, Toast.LENGTH_LONG);
+    }
+
+    private static final String IN_APP_TOAST_TAG = "widgets_in_app_toast";
+
+    /**
+     * App 内胶囊提示条：挂在 Activity 的 DecorView 底部中央，与当前主题反衬配色，
+     * 同一 Activity 同时只保留一个（新提示替换旧的）。非 Activity 上下文或任何异常回退系统 Toast。
+     */
+    private static void inAppToast(final Context ctx, final String msg,
+                                   final long stayMs, final int fallbackLength) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            new Handler(Looper.getMainLooper()).post(() -> inAppToast(ctx, msg, stayMs, fallbackLength));
+            return;
+        }
+        try {
+            Activity activity = findActivity(ctx);
+            if (activity == null || activity.isFinishing()) {
+                throw new IllegalStateException("no foreground activity");
+            }
+            View decor = activity.getWindow().getDecorView();
+            if (!(decor instanceof FrameLayout)) {
+                throw new IllegalStateException("decor view is not a FrameLayout");
+            }
+            final FrameLayout frame = (FrameLayout) decor;
+
+            View old = frame.findViewWithTag(IN_APP_TOAST_TAG);
+            if (old != null) {
+                old.animate().cancel();
+                frame.removeView(old);
+            }
+
+            final TextView tip = text(ctx, msg, Design.TEXT_SUB,
+                    Design.dark ? 0xFF16202E : 0xFFEDF2F7, false);
+            tip.setTag(IN_APP_TOAST_TAG);
+            tip.setGravity(Gravity.CENTER);
+            tip.setBackground(roundedBg(Design.dark ? 0xF2EDF2F7 : 0xF216202E, 20, ctx));
+            tip.setPadding(Dimen.dp(ctx, 16), Dimen.dp(ctx, 9), Dimen.dp(ctx, 16), Dimen.dp(ctx, 9));
+            tip.setMaxWidth(Math.round(ctx.getResources().getDisplayMetrics().widthPixels * 0.86f));
+
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.bottomMargin = Dimen.dp(ctx, 96); // 避开玻璃底栏
+            frame.addView(tip, lp);
+
+            tip.setAlpha(0f);
+            tip.setTranslationY(Dimen.dp(ctx, 12));
+            tip.animate().alpha(1f).translationY(0f)
+                    .setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
+            tip.postDelayed(() -> {
+                try {
+                    tip.animate().alpha(0f).setDuration(200)
+                            .withEndAction(() -> frame.removeView(tip)).start();
+                } catch (Throwable ignored) {
+                    frame.removeView(tip);
+                }
+            }, stayMs);
+        } catch (Throwable e) {
+            try {
+                Toast.makeText(ctx, msg, fallbackLength).show();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static Activity findActivity(Context ctx) {
+        Context c = ctx;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) return (Activity) c;
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
     }
 
     public static LinearLayout.LayoutParams matchWrap() {

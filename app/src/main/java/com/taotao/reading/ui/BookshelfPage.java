@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -75,9 +74,9 @@ public class BookshelfPage extends PageView {
 
         grid = new GridView(ctx);
         grid.setNumColumns(3);
-        grid.setHorizontalSpacing(Dimen.dp(ctx, 12));
-        grid.setVerticalSpacing(Dimen.dp(ctx, 16));
-        grid.setPadding(padH, Dimen.dp(ctx, 8), padH, Dimen.dp(ctx, 24));
+        grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_ITEM));
+        grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
+        grid.setPadding(padH, Dimen.dp(ctx, 8), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setClipToPadding(false);
         grid.setSelector(android.R.color.transparent);
         adapter = new ShelfAdapter(ctx);
@@ -166,14 +165,11 @@ public class BookshelfPage extends PageView {
     private void showBookMenu(Book b) {
         Context ctx = getContext();
         String[] items = {"开始阅读", "书籍信息", "删除书籍"};
-        new AlertDialog.Builder(ctx)
-                .setTitle(b.name)
-                .setItems(items, (d, which) -> {
-                    if (which == 0) openReader(b);
-                    else if (which == 1) showBookInfo(b);
-                    else if (which == 2) confirmDelete(b);
-                })
-                .show();
+        GlassDialog.menu(ctx, b.name, items, which -> {
+            if (which == 0) openReader(b);
+            else if (which == 1) showBookInfo(b);
+            else if (which == 2) confirmDelete(b);
+        });
     }
 
     private void showBookInfo(Book b) {
@@ -193,20 +189,14 @@ public class BookshelfPage extends PageView {
         if (b.intro != null && !b.intro.isEmpty()) {
             sb.append("\n\n简介：").append(b.intro);
         }
-        new AlertDialog.Builder(ctx)
-                .setTitle("书籍信息")
-                .setMessage(sb.toString())
-                .setPositiveButton("知道了", null)
-                .show();
+        GlassDialog.info(ctx, "书籍信息", sb.toString());
     }
 
     private void confirmDelete(Book b) {
         Context ctx = getContext();
-        new AlertDialog.Builder(ctx)
-                .setTitle("删除书籍")
-                .setMessage("确定要删除《" + safe(b.name) + "》吗？本地文件与阅读进度会一并删除。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
+        GlassDialog.confirmDanger(ctx, "删除书籍",
+                "确定要删除《" + safe(b.name) + "》吗？本地文件与阅读进度会一并删除。",
+                "删除", () -> {
                     App.io().execute(() -> {
                         bookDao.delete(b.id);
                         App.onMain(() -> {
@@ -214,8 +204,7 @@ public class BookshelfPage extends PageView {
                             reload();
                         });
                     });
-                })
-                .show();
+                });
     }
 
     // ---------- TXT 导入 ----------
@@ -302,7 +291,10 @@ public class BookshelfPage extends PageView {
                 sub.setMaxLines(1);
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 sub.setTag("sub");
-                cell.addView(sub);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                slp.topMargin = Dimen.dp(ctx, 2);
+                cell.addView(sub, slp);
             } else {
                 cell = (LinearLayout) convertView;
                 cover = (CoverView) cell.findViewWithTag("cover");
