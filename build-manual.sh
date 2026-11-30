@@ -14,9 +14,10 @@ OUT=build/manual
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes"
 
-# 1) 资源链接 + 生成 R 类（当前无 res 目录，仅处理 manifest）
+# 1) 编译资源 + 链接 + 生成 R 类
+aapt2 compile --dir app/src/main/res -o "$OUT/res.zip"
 aapt2 link -o "$OUT/base.apk" -I "$JAR" \
-  --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen"
+  --manifest app/src/main/AndroidManifest.xml --java "$OUT/gen" "$OUT/res.zip"
 
 # 2) 编译 Java
 find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
