@@ -16,6 +16,7 @@ import com.taotao.reading.util.Prefs;
 /** 我的：夜间模式、玻璃材质、清除缓存、关于。 */
 public class MinePage extends PageView {
 
+    private TextView themeValue;
     private TextView nightValue;
     private TextView materialValue;
     private TextView cacheValue;
@@ -41,11 +42,18 @@ public class MinePage extends PageView {
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 6));
+        header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "我的"));
         root.addView(header);
 
         root.addView(sectionLabel(ctx, "外观"));
+        LinearLayout themeRow = Widgets.settingRow(ctx, "主题", "全局配色与装饰风格");
+        themeValue = Widgets.rowValue(ctx, themeRow, Design.currentTheme(ctx).name);
+        themeRow.setOnClickListener(v -> ctx.startActivity(
+                new android.content.Intent(ctx, ThemeActivity.class)));
+        root.addView(themeRow);
+        root.addView(Widgets.divider(ctx));
+
         LinearLayout nightRow = Widgets.settingRow(ctx, "夜间模式", "跟随系统 / 浅色 / 深色");
         nightValue = Widgets.rowValue(ctx, nightRow, nightLabel());
         nightRow.setOnClickListener(v -> chooseNightMode());
@@ -91,7 +99,7 @@ public class MinePage extends PageView {
     private TextView sectionLabel(Context ctx, String s) {
         TextView t = Widgets.text(ctx, s, Design.TEXT_SUB, Design.textSecondary, true);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
-        t.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SECTION), padH, Dimen.dp(ctx, 8));
+        t.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SECTION), padH, Dimen.dp(ctx, Design.SPACE_SM));
         return t;
     }
 
@@ -100,8 +108,8 @@ public class MinePage extends PageView {
         super.onInsetsChanged(topInsetPx, bottomSpacePx);
         if (header != null) {
             header.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    topInsetPx + Dimen.dp(getContext(), 10),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 6));
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         setPadding(0, 0, 0, 0);
         // ScrollView 内容底部避让：给根布局加底部 padding 由 scroll 的子 view 承担
@@ -116,6 +124,7 @@ public class MinePage extends PageView {
     @Override
     public void onShown() {
         refreshCacheSize();
+        if (themeValue != null) themeValue.setText(Design.currentTheme(getContext()).name);
         if (nightValue != null) nightValue.setText(nightLabel());
         if (materialValue != null) materialValue.setText(materialLabel());
     }

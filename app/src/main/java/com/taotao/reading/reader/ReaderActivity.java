@@ -153,7 +153,7 @@ public class ReaderActivity extends Activity {
     private TextView btn(String text) {
         TextView t = new TextView(this);
         t.setText(text); t.setTextSize(14); t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(10), dp(8), dp(10), dp(8));
+        t.setPadding(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), dp(Design.SPACE_SM));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
         t.setClickable(true);
         t.setBackground(pressFeedback());
@@ -209,7 +209,7 @@ public class ReaderActivity extends Activity {
         topIn.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        tp.setMargins(dp(12), statusBarHeightPx() + dp(8), dp(12), 0);
+        tp.setMargins(dp(Design.SPACE_ITEM), statusBarHeightPx() + dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), 0);
         root.addView(topBar, tp);
 
         // 底栏
@@ -221,7 +221,7 @@ public class ReaderActivity extends Activity {
         LinearLayout progInfo = new LinearLayout(this);
         progInfo.setOrientation(LinearLayout.HORIZONTAL);
         progInfo.setGravity(Gravity.CENTER_VERTICAL);
-        progInfo.setPadding(dp(4), dp(2), dp(4), 0);
+        progInfo.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);
         progressChapterTv = label("", 12);
         progressChapterTv.setTextColor(secondaryColor());
         progressChapterTv.setSingleLine(true);
@@ -259,7 +259,7 @@ public class ReaderActivity extends Activity {
         botIn.addView(row);
         bottomBar.addView(botIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        bp.setMargins(dp(12), 0, dp(12), dp(24));
+        bp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
         root.addView(bottomBar, bp);
 
         // 朗读控制条：位置/边距仿 bottomBar，朗读时替代菜单栏显示
@@ -267,7 +267,7 @@ public class ReaderActivity extends Activity {
         try { ttsBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
         LinearLayout ttsIn = new LinearLayout(this);
         ttsIn.setOrientation(LinearLayout.VERTICAL);
-        ttsIn.setPadding(dp(4), dp(2), dp(4), 0);
+        ttsIn.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);
         ttsTitleTv = label("", 12);
         ttsTitleTv.setTextColor(secondaryColor());
         ttsTitleTv.setSingleLine(true);
@@ -291,7 +291,7 @@ public class ReaderActivity extends Activity {
         ttsIn.addView(ttsRow);
         ttsBar.addView(ttsIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        tbp.setMargins(dp(12), 0, dp(12), dp(24));
+        tbp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
         ttsBar.setVisibility(View.GONE);
         root.addView(ttsBar, tbp);
 
@@ -555,6 +555,17 @@ public class ReaderActivity extends Activity {
         try { bookDao.updateProgress(bookId, chapterIndex, readerView.getCurrentPageStartOffset()); } catch (Exception ignored) {}
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        // 全局主题/明暗在别处被改动后，回到阅读页自动重建让玻璃栏与弹窗配色立即
+        // 生效（与 MainActivity 同款逻辑）；指纹为空说明 Design 尚未 apply，不处理。
+        if (!Design.appliedStamp.isEmpty()
+                && !Design.appliedStamp.equals(Design.currentStamp(this))) {
+            recreate();
+            return;
+        }
+    }
+
     @Override protected void onPause() { super.onPause(); saveProgress(); }
 
     @Override protected void onDestroy() {
@@ -711,7 +722,7 @@ public class ReaderActivity extends Activity {
                 t.setTextSize(15);
                 t.setMinHeight(dp(48));
                 t.setGravity(Gravity.CENTER_VERTICAL);
-                t.setPadding(dp(16), dp(8), dp(16), dp(8));
+                t.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_SM), dp(Design.SPACE_PAGE), dp(Design.SPACE_SM));
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 t.setTextColor(cur ? Design.accent : primaryColor());
@@ -749,12 +760,12 @@ public class ReaderActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(dp(4), dp(6), dp(4), dp(6));
+        box.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM), dp(Design.SPACE_XS), dp(Design.SPACE_SM));
         box.addView(new ProgressBar(this));
         TextView t = label(msg, 14);
         t.setTextColor(secondaryColor());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.leftMargin = dp(12);
+        lp.leftMargin = dp(Design.SPACE_ITEM);
         box.addView(t, lp);
         Dialog d = new GlassDialog.Builder(this)
                 .title(title)
@@ -805,7 +816,7 @@ public class ReaderActivity extends Activity {
                 t.setTextSize(15);
                 t.setMinHeight(dp(48));
                 t.setGravity(Gravity.CENTER_VERTICAL);
-                t.setPadding(dp(16), dp(8), dp(16), dp(8));
+                t.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_SM), dp(Design.SPACE_PAGE), dp(Design.SPACE_SM));
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 t.setTextColor(primaryColor());
@@ -885,14 +896,14 @@ public class ReaderActivity extends Activity {
 
     private LinearLayout.LayoutParams headerParams(boolean first) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        if (!first) lp.topMargin = dp(14);
+        if (!first) lp.topMargin = dp(Design.SPACE_PAGE);
         return lp;
     }
 
     private void showSettings() {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(16), dp(20), dp(16));
+        box.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE));
 
         final TextView fontValue = settingValue((int) settings.fontSizeSp + "sp");
         box.addView(settingHeader("字号", fontValue), headerParams(true));
@@ -963,7 +974,7 @@ public class ReaderActivity extends Activity {
                 }
             });
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-            lp2.setMargins(dp(3), dp(4), dp(3), dp(4));
+            lp2.setMargins(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS));
             animRow.addView(sw, lp2);
         }
     }
@@ -988,7 +999,7 @@ public class ReaderActivity extends Activity {
                 }
             });
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-            lp2.setMargins(dp(3), dp(4), dp(3), dp(4));
+            lp2.setMargins(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS));
             themeRow.addView(sw, lp2);
         }
     }

@@ -4,12 +4,19 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
 
+import com.taotao.reading.glass.GlassHelper;
 import com.taotao.reading.util.Prefs;
 
 /**
  * 全局设计规范：颜色 / 字号阶梯 / 间距 / 圆角统一在此定义，程序化创建的 View 一律取这里的值，
- * 保证全 App 视觉一致。日/夜由 {@link #apply(Context)} 按设置（跟随系统/浅色/深色）解析一次，
- * Activity 在 onCreate 调用 apply 后再建 UI；切换主题时 recreate 生效。
+ * 保证全 App 视觉一致。
+ *
+ * <p>主题架构（v0.8）：{@link #apply(Context)} 先按 {@link #KEY_THEME} 取当前主题
+ * （{@link AppThemes}），再决定明暗——主题自带日夜两套色板，明暗由夜间模式设置解析；
+ * 「夜间」主题 forceDark 恒深色。解析出的色板写入下方语义色静态字段，全 App 旧代码
+ * 无感；同时把玻璃 tint / 底栏选色写入 {@link GlassHelper} 静态覆盖，让底栏、玻璃条、
+ * 弹窗模糊跟随主题。Activity 在 onCreate 调用 apply 后再建 UI；切换主题/日夜后
+ * recreate 生效，{@link #appliedStamp} 供各 Activity 在 onResume 比对、自动 recreate。</p>
  */
 public final class Design {
 
@@ -22,9 +29,27 @@ public final class Design {
     public static final int MATERIAL_BLUR = 0;
     public static final int MATERIAL_TRANSLUCENT = 1;
 
+    // 主题
+    public static final String KEY_THEME = "app_theme";
+    /** 装饰钩子：无装饰。 */
+    public static final int DECO_NONE = 0;
+    /** 装饰钩子：Hello Kitty（蝴蝶结 / 简笔小猫 / 爱心，全部代码自绘）。 */
+    public static final int DECO_KITTY = 1;
+
     public static boolean dark;
 
-    // ---- 语义色（apply 时按明暗赋值） ----
+    // ---- 当前主题（apply 时赋值） ----
+    public static String themeId = AppThemes.ID_SKY;
+    public static String themeName = "晴空";
+    public static int deco = DECO_NONE;
+    /** 卡片描边色；0 = 不描边。 */
+    public static int cardStroke;
+    /** 当前明暗下解析出的玻璃 tint；0 = 用 GlassHelper 定版 tint。 */
+    public static int glassTint;
+    /** apply 时的主题指纹（主题 id|明暗），onResume 与 currentStamp 比对决定是否 recreate。 */
+    public static String appliedStamp = "";
+
+    // ---- 语义色（apply 时按主题+明暗赋值） ----
     public static int bg;            // 页面背景
     public static int surface;       // 卡片/条面
     public static int surfaceAlt;    // 次级面（输入框、未选中块）
@@ -44,19 +69,33 @@ public final class Design {
     public static final float TEXT_SUB = 13f;      // 辅助
     public static final float TEXT_CAPTION = 11.5f;// 弱提示
 
-    // ---- 间距（dp） ----
-    public static final int SPACE_PAGE = 16;   // 页面左右边距
-    public static final int SPACE_ITEM = 12;   // 列表项内距
+    // ---- 间距（dp）：全 App 只用这组节奏值，禁止页面自写魔法数 ----
+    public static final int SPACE_XS = 4;      // 最小间隔（标题与副标题之间等）
+    public static final int SPACE_SM = 8;      // 小间隔（行内元素、列表行距）
+    public static final int SPACE_ITEM = 12;   // 列表项内距 / 常规间隔
+    public static final int SPACE_PAGE = 16;   // 页面左右边距 / 卡片内边距
     public static final int SPACE_SECTION = 24;// 区块间距
+    public static final int HEADER_TOP = 10;   // 页头上内距（不含状态栏避让）
+    public static final int HEADER_BOTTOM = 6; // 页头下内距
+    public static final int ROW_PAD_V = 13;    // 设置行上下内距
+    public static final int BTN_PAD_H = 18;    // 按钮左右内距
+    public static final int BTN_PAD_V = 11;    // 按钮上下内距
+    public static final int DIALOG_PAD_H = 20; // 弹窗卡片左右内距
 
     // ---- 圆角（dp） ----
     public static final int RADIUS_CARD = 14;
     public static final int RADIUS_BUTTON = 12;
     public static final int RADIUS_COVER = 6;
+    public static final int RADIUS_DIALOG = 22;
 
     private Design() {}
 
-    /** 解析当前应使用的明暗模式：true=深色。 */
+    /** 当前选中的主题定义。 */
+    public static AppThemes.ThemeDef currentTheme(Context ctx) {
+        return AppThemes.byId(Prefs.getString(ctx, KEY_THEME, AppThemes.ID_SKY));
+    }
+
+    /** 解析当前应使用的明暗模式：true=深色（不含主题 forceDark，见 currentStamp）。 */
     public static boolean resolveDark(Context ctx) {
         int mode = Prefs.getInt(ctx, KEY_NIGHT_MODE, NIGHT_FOLLOW);
         if (mode == NIGHT_DARK) return true;
@@ -65,33 +104,41 @@ public final class Design {
         return uiMode == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /** 按当前 Prefs 计算主题指纹（不改任何状态）：主题 id + 最终明暗。 */
+    public static String currentStamp(Context ctx) {
+        AppThemes.ThemeDef t = currentTheme(ctx);
+        boolean d = t.forceDark || resolveDark(ctx);
+        return t.id + "|" + d;
+    }
+
     public static void apply(Context ctx) {
-        dark = resolveDark(ctx);
-        if (dark) {
-            bg = Color.rgb(0x0E, 0x14, 0x20);
-            surface = Color.rgb(0x17, 0x20, 0x30);
-            surfaceAlt = Color.rgb(0x1F, 0x2A, 0x3D);
-            textPrimary = Color.rgb(0xE9, 0xEF, 0xF7);
-            textSecondary = Color.rgb(0xA7, 0xB4, 0xC6);
-            textTertiary = Color.rgb(0x6E, 0x7E, 0x94);
-            divider = Color.argb(0x22, 0xFF, 0xFF, 0xFF);
-            accent = Color.rgb(0x4F, 0xC3, 0xE8);
-            accentSoft = Color.argb(0x2E, 0x4F, 0xC3, 0xE8);
-            danger = Color.rgb(0xFF, 0x7A, 0x72);
-            coverFallback = Color.rgb(0x24, 0x33, 0x4D);
-        } else {
-            bg = Color.rgb(0xF7, 0xF8, 0xFA);
-            surface = Color.WHITE;
-            textPrimary = Color.rgb(0x16, 0x20, 0x2E);
-            surfaceAlt = Color.rgb(0xEE, 0xF1, 0xF5);
-            textSecondary = Color.rgb(0x5A, 0x6A, 0x7E);
-            textTertiary = Color.rgb(0x9A, 0xA7, 0xB8);
-            divider = Color.argb(0x14, 0x10, 0x20, 0x40);
-            accent = Color.rgb(0x0B, 0x84, 0xC6);
-            accentSoft = Color.argb(0x1F, 0x0B, 0x84, 0xC6);
-            danger = Color.rgb(0xD9, 0x3A, 0x31);
-            coverFallback = Color.rgb(0xDD, 0xE6, 0xF0);
-        }
+        AppThemes.ThemeDef theme = currentTheme(ctx);
+        themeId = theme.id;
+        themeName = theme.name;
+        deco = theme.deco;
+        dark = theme.forceDark || resolveDark(ctx);
+        appliedStamp = theme.id + "|" + dark;
+
+        AppThemes.Palette p = dark ? theme.dark : theme.light;
+        bg = p.bg;
+        surface = p.surface;
+        surfaceAlt = p.surfaceAlt;
+        textPrimary = p.textPrimary;
+        textSecondary = p.textSecondary;
+        textTertiary = p.textTertiary;
+        divider = p.divider;
+        accent = p.accent;
+        accentSoft = p.accentSoft;
+        danger = p.danger;
+        coverFallback = p.coverFallback;
+        cardStroke = p.cardStroke;
+        glassTint = p.glassTint;
+
+        // 玻璃层覆盖：底栏 / 玻璃条 / 弹窗 tint 与底栏选色跟随主题（0 = 组件定版值）
+        GlassHelper.customTint = p.glassTint;
+        GlassHelper.tabSelectedColor = p.tabSelected;
+        GlassHelper.tabUnselectedColor = p.tabUnselected;
+        GlassHelper.tabIndicatorTint = p.tabIndicator;
     }
 
     public static boolean materialBlur(Context ctx) {

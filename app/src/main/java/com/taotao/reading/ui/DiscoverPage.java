@@ -106,7 +106,7 @@ public class DiscoverPage extends PageView {
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 4));
+        header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "发现"));
         header.addView(Widgets.text(ctx, "从你导入的书源里搜书", Design.TEXT_SUB, Design.textSecondary, false));
         root.addView(header);
@@ -116,10 +116,10 @@ public class DiscoverPage extends PageView {
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
         searchBar.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
-        searchBar.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 4), Dimen.dp(ctx, 6), Dimen.dp(ctx, 4));
+        searchBar.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_XS), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_XS));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sbLp.setMargins(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 4));
+        sbLp.setMargins(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.SPACE_XS));
         searchInput = new EditText(ctx);
         searchInput.setHint("输入书名或作者");
         searchInput.setTextSize(Design.TEXT_BODY);
@@ -145,7 +145,7 @@ public class DiscoverPage extends PageView {
         LinearLayout statusRow = new LinearLayout(ctx);
         statusRow.setOrientation(LinearLayout.HORIZONTAL);
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        statusRow.setPadding(padH, Dimen.dp(ctx, 6), padH, 0);
+        statusRow.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, 0);
         progress = new ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall);
         progress.setVisibility(GONE);
         statusRow.addView(progress, new LinearLayout.LayoutParams(
@@ -153,19 +153,19 @@ public class DiscoverPage extends PageView {
         statusText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        stLp.leftMargin = Dimen.dp(ctx, 8);
+        stLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
         statusRow.addView(statusText, stLp);
         // 返回浏览态入口：仅结果态可见，点击切回分类入口（不清空已有结果）
         backToBrowseBtn = Widgets.text(ctx, "← 分类", Design.TEXT_SUB, Design.accent, true);
         backToBrowseBtn.setGravity(Gravity.CENTER_VERTICAL);
         backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
-        backToBrowseBtn.setPadding(Dimen.dp(ctx, 12), Dimen.dp(ctx, 6), Dimen.dp(ctx, 12), Dimen.dp(ctx, 6));
+        backToBrowseBtn.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM));
         backToBrowseBtn.setClickable(true);
         backToBrowseBtn.setVisibility(GONE);
         backToBrowseBtn.setOnClickListener(v -> showBrowseMode());
         LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        bbLp.leftMargin = Dimen.dp(ctx, 8);
+        bbLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
         statusRow.addView(backToBrowseBtn, bbLp);
         root.addView(statusRow);
 
@@ -180,7 +180,7 @@ public class DiscoverPage extends PageView {
         // 浏览态：ScrollView 包 exploreBox，入口再多也可上下滚动
         exploreBox = new LinearLayout(ctx);
         exploreBox.setOrientation(LinearLayout.VERTICAL);
-        exploreBox.setPadding(padH, Dimen.dp(ctx, 10), padH, 0);
+        exploreBox.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, 0);
         exploreScroll = new ScrollView(ctx);
         exploreScroll.setClipToPadding(false);
         exploreScroll.addView(exploreBox, new FrameLayout.LayoutParams(
@@ -191,8 +191,8 @@ public class DiscoverPage extends PageView {
         resultList = new ListView(ctx);
         resultList.setDivider(new android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT));
-        resultList.setDividerHeight(Dimen.dp(ctx, 10));
-        resultList.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
+        resultList.setDividerHeight(Dimen.dp(ctx, Design.HEADER_TOP));
+        resultList.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         resultList.setClipToPadding(false);
         adapter = new ResultAdapter(ctx);
         resultList.setAdapter(adapter);
@@ -288,11 +288,11 @@ public class DiscoverPage extends PageView {
         super.onInsetsChanged(topInsetPx, bottomSpacePx);
         if (header != null) {
             header.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    topInsetPx + Dimen.dp(getContext(), 10),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 4));
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         if (resultList != null) {
-            resultList.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 6),
+            resultList.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
         if (exploreScroll != null) {

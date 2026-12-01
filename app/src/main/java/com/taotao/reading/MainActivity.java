@@ -178,6 +178,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 主题/明暗在主题页等处被改动后，回到主界面自动重建让四页与底栏立即生效
+        if (!Design.appliedStamp.isEmpty()
+                && !Design.appliedStamp.equals(Design.currentStamp(this))) {
+            recreate();
+            return;
+        }
         if (pages != null && currentPage >= 0) pages[currentPage].onShown();
     }
 

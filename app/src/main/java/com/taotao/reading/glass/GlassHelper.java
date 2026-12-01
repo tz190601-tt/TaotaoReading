@@ -43,12 +43,22 @@ public final class GlassHelper {
     /** 描边宽度（dp）。 */
     public static final float BORDER_WIDTH_DP = 0.7f;
 
+    // ---- 主题覆盖（由 ui.Design.apply 写入；0 = 不覆盖，用上方定版值） ----
+    /** 玻璃 tint 覆盖：主题的粉/蓝黑 tint 从这里进所有玻璃面。 */
+    public static int customTint = 0;
+    /** 底栏选中文字/图标色覆盖。 */
+    public static int tabSelectedColor = 0;
+    /** 底栏未选中文字/图标色覆盖。 */
+    public static int tabUnselectedColor = 0;
+    /** 底栏选中指示器 tint 覆盖。 */
+    public static int tabIndicatorTint = 0;
+
     private GlassHelper() {
     }
 
-    /** 按明暗返回定版 overlay / tint 颜色。 */
+    /** 按明暗返回 overlay / tint 颜色：有主题覆盖时用覆盖值，否则定版值。 */
     public static int overlayColor(boolean darkMode) {
-        return darkMode ? TINT_DARK : TINT_LIGHT;
+        return customTint != 0 ? customTint : (darkMode ? TINT_DARK : TINT_LIGHT);
     }
 
     /**
@@ -184,7 +194,8 @@ public final class GlassHelper {
             this.borderOnly = borderOnly;
             this.cornerRadiusPx = Math.max(0f, cornerRadiusPx);
             fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(darkMode ? TINT_DARK : TINT_LIGHT);
+            fillPaint.setColor(customTint != 0 ? customTint
+                    : (darkMode ? TINT_DARK : TINT_LIGHT));
             borderPaint.setStyle(Paint.Style.STROKE);
             borderPaint.setStrokeWidth(Math.max(1f, systemDp(BORDER_WIDTH_DP)));
         }

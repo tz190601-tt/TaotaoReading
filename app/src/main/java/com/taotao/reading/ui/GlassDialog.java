@@ -126,7 +126,7 @@ public final class GlassDialog {
 
         public Dialog build() {
             final GlassDialogImpl dialog = new GlassDialogImpl(ctx, bottomSheet);
-            int padH = Dimen.dp(ctx, 20);
+            int padH = Dimen.dp(ctx, Design.DIALOG_PAD_H);
 
             // ---------- 卡片 ----------
             LinearLayout card = new LinearLayout(ctx);
@@ -213,7 +213,7 @@ public final class GlassDialog {
 
         private GradientDrawable cardBackground() {
             GradientDrawable d = new GradientDrawable();
-            float r = Dimen.dp(ctx, 22);
+            float r = Dimen.dp(ctx, Design.RADIUS_DIALOG);
             if (bottomSheet) {
                 d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
             } else {
@@ -222,7 +222,12 @@ public final class GlassDialog {
             int s = surface();
             int alpha = Design.dark ? 0xE8 : 0xF0;
             d.setColor(Color.argb(alpha, Color.red(s), Color.green(s), Color.blue(s)));
-            d.setStroke(1, Design.dark ? 0x2EFFFFFF : 0x12000000);
+            // 主题卡片描边（如 Kitty 粉描边）优先；阅读器自定义色时仍走通用描边
+            if (!hasColors && Design.cardStroke != 0) {
+                d.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
+            } else {
+                d.setStroke(1, Design.dark ? 0x2EFFFFFF : 0x12000000);
+            }
             return d;
         }
 
@@ -271,7 +276,7 @@ public final class GlassDialog {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Dimen.dp(ctx, 48));
-            int padH = Dimen.dp(ctx, 20);
+            int padH = Dimen.dp(ctx, Design.DIALOG_PAD_H);
             row.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, 6));
             row.setBackground(Widgets.pressBg(ctx, Color.TRANSPARENT, 0));
             row.setClickable(true);

@@ -42,11 +42,17 @@ public final class Widgets {
         return text(ctx, s, Design.TEXT_HEADING, Design.textPrimary, true);
     }
 
-    /** 圆角填充背景。 */
+    /**
+     * 圆角填充背景。主题带卡片描边色（Design.cardStroke，如 Kitty 的粉描边）时，
+     * 仅给卡片级圆角（≥8dp）加 1dp 描边；整行铺满的 radius=0 行背景不描边，避免与分隔线重影。
+     */
     public static GradientDrawable roundedBg(int color, float radiusDp, Context ctx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
         d.setCornerRadius(Dimen.dp(ctx, radiusDp));
+        if (Design.cardStroke != 0 && radiusDp >= 8f) {
+            d.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
+        }
         return d;
     }
 
@@ -62,7 +68,8 @@ public final class Widgets {
         TextView b = text(ctx, label, Design.TEXT_BODY, 0xFFFFFFFF, true);
         b.setGravity(Gravity.CENTER);
         b.setBackground(pressBg(ctx, Design.accent, Design.RADIUS_BUTTON));
-        b.setPadding(Dimen.dp(ctx, 18), Dimen.dp(ctx, 11), Dimen.dp(ctx, 18), Dimen.dp(ctx, 11));
+        b.setPadding(Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V),
+                Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V));
         b.setClickable(true);
         return b;
     }
@@ -72,7 +79,8 @@ public final class Widgets {
         TextView b = text(ctx, label, Design.TEXT_BODY, Design.textPrimary, false);
         b.setGravity(Gravity.CENTER);
         b.setBackground(pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
-        b.setPadding(Dimen.dp(ctx, 18), Dimen.dp(ctx, 11), Dimen.dp(ctx, 18), Dimen.dp(ctx, 11));
+        b.setPadding(Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V),
+                Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V));
         b.setClickable(true);
         return b;
     }
@@ -84,7 +92,7 @@ public final class Widgets {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(pressBg(ctx, Design.surface, 0));
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
-        int padV = Dimen.dp(ctx, 13);
+        int padV = Dimen.dp(ctx, Design.ROW_PAD_V);
         row.setPadding(padH, padV, padH, padV);
         row.setClickable(true);
 
@@ -115,7 +123,10 @@ public final class Widgets {
         return v;
     }
 
-    /** 空状态：图标 + 主文案 + 副文案，居中。 */
+    /**
+     * 空状态：插图 + 主文案 + 副文案，居中。
+     * 装饰钩子：Kitty 主题下插图换成原创简笔小猫脸（{@link DecoArt}），其余主题用线性图标。
+     */
     public static LinearLayout emptyState(Context ctx, int iconType, String main, String sub) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -124,8 +135,13 @@ public final class Widgets {
         box.setPadding(pad, Dimen.dp(ctx, 64), pad, pad);
 
         android.widget.ImageView iv = new android.widget.ImageView(ctx);
-        iv.setImageDrawable(Icons.of(ctx, iconType, Design.textTertiary, 56));
-        box.addView(iv, new LinearLayout.LayoutParams(Dimen.dp(ctx, 56), Dimen.dp(ctx, 56)));
+        if (Design.deco == Design.DECO_KITTY) {
+            iv.setImageDrawable(DecoArt.catFace(ctx, 76));
+            box.addView(iv, new LinearLayout.LayoutParams(Dimen.dp(ctx, 76), Dimen.dp(ctx, 76)));
+        } else {
+            iv.setImageDrawable(Icons.of(ctx, iconType, Design.textTertiary, 56));
+            box.addView(iv, new LinearLayout.LayoutParams(Dimen.dp(ctx, 56), Dimen.dp(ctx, 56)));
+        }
 
         TextView m = text(ctx, main, Design.TEXT_HEADING, Design.textSecondary, true);
         m.setGravity(Gravity.CENTER);

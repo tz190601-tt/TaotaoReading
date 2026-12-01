@@ -320,9 +320,16 @@ public class GlassTabBar extends FrameLayout {
     }
 
     private void refreshThemeColors() {
-        indicatorDrawable.setColor(darkMode ? INDICATOR_TINT_DARK : INDICATOR_TINT_LIGHT);
-        int selected = darkMode ? COLOR_SELECTED_DARK : COLOR_SELECTED_LIGHT;
-        int unselected = darkMode ? COLOR_UNSELECTED_DARK : COLOR_UNSELECTED_LIGHT;
+        // 主题覆盖（Design.apply 写入 GlassHelper）优先于定版黑白
+        indicatorDrawable.setColor(GlassHelper.tabIndicatorTint != 0
+                ? GlassHelper.tabIndicatorTint
+                : (darkMode ? INDICATOR_TINT_DARK : INDICATOR_TINT_LIGHT));
+        int selected = GlassHelper.tabSelectedColor != 0
+                ? GlassHelper.tabSelectedColor
+                : (darkMode ? COLOR_SELECTED_DARK : COLOR_SELECTED_LIGHT);
+        int unselected = GlassHelper.tabUnselectedColor != 0
+                ? GlassHelper.tabUnselectedColor
+                : (darkMode ? COLOR_UNSELECTED_DARK : COLOR_UNSELECTED_LIGHT);
         for (int i = 0; i < tabItems.length; i++) {
             int color = i == selectedIndex ? selected : unselected;
             if (tabLabels[i] != null) {

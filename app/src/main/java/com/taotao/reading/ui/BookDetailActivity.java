@@ -107,7 +107,7 @@ public class BookDetailActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
-        content.setPadding(padH, Dimen.dp(this, 12), padH, Dimen.dp(this, 110));
+        content.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, 110));
         scroll.addView(content);
         root.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -116,7 +116,7 @@ public class BookDetailActivity extends Activity {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(padH, Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
+        topBar.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
         back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
@@ -169,7 +169,7 @@ public class BookDetailActivity extends Activity {
         introText.setLineSpacing(Dimen.dp(this, 3), 1.25f);
         LinearLayout.LayoutParams inlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        inlp.topMargin = Dimen.dp(this, 8);
+        inlp.topMargin = Dimen.dp(this, Design.SPACE_SM);
         content.addView(introText, inlp);
 
         // 底部操作条
@@ -185,9 +185,9 @@ public class BookDetailActivity extends Activity {
         readBtn.setOnClickListener(v -> addToShelf(true));
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        b2.leftMargin = Dimen.dp(this, 10);
+        b2.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        b3.leftMargin = Dimen.dp(this, 10);
+        b3.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         bottomBar.addView(addBtn, b1);
         bottomBar.addView(changeBtn, b2);
         bottomBar.addView(readBtn, b3);
@@ -206,7 +206,7 @@ public class BookDetailActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            topBar.setPadding(padH, top + Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
+            topBar.setPadding(padH, top + Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
             content.setPadding(padH, top + Dimen.dp(this, 64), padH, Dimen.dp(this, 110));
             bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM) + bottom);
             return insets;
@@ -330,12 +330,12 @@ public class BookDetailActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(Dimen.dp(this, 4), Dimen.dp(this, 6), Dimen.dp(this, 4), Dimen.dp(this, 6));
+        box.setPadding(Dimen.dp(this, Design.SPACE_XS), Dimen.dp(this, Design.HEADER_BOTTOM), Dimen.dp(this, Design.SPACE_XS), Dimen.dp(this, Design.HEADER_BOTTOM));
         box.addView(new ProgressBar(this));
         TextView t = Widgets.text(this, msg, Design.TEXT_BODY, Design.textSecondary, false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = Dimen.dp(this, 12);
+        lp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
         box.addView(t, lp);
         Dialog d = new GlassDialog.Builder(this).title("换源").content(box).cancelable(false).build();
         d.show();
@@ -374,11 +374,11 @@ public class BookDetailActivity extends Activity {
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
             @Override public View getView(int pos, View cv, ViewGroup parent) {
                 TextView t = (TextView) super.getView(pos, cv, parent);
-                t.setTextSize(15);
+                t.setTextSize(Design.TEXT_BODY);
                 t.setMinHeight(Dimen.dp(BookDetailActivity.this, 48));
                 t.setGravity(Gravity.CENTER_VERTICAL);
-                t.setPadding(Dimen.dp(BookDetailActivity.this, 16), Dimen.dp(BookDetailActivity.this, 8),
-                        Dimen.dp(BookDetailActivity.this, 16), Dimen.dp(BookDetailActivity.this, 8));
+                t.setPadding(Dimen.dp(BookDetailActivity.this, Design.SPACE_PAGE), Dimen.dp(BookDetailActivity.this, Design.SPACE_SM),
+                        Dimen.dp(BookDetailActivity.this, Design.SPACE_PAGE), Dimen.dp(BookDetailActivity.this, Design.SPACE_SM));
                 t.setSingleLine(true);
                 t.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 t.setTextColor(Design.textPrimary);

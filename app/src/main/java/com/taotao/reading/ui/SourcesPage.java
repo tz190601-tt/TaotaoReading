@@ -76,7 +76,7 @@ public class SourcesPage extends PageView {
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setPadding(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 2));
+        header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "书源"));
         countText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         header.addView(countText);
@@ -86,22 +86,22 @@ public class SourcesPage extends PageView {
 
         LinearLayout buttons = new LinearLayout(ctx);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 6));
+        buttons.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         TextView fileBtn = Widgets.primaryButton(ctx, "从文件导入");
         fileBtn.setOnClickListener(v -> startFileImport());
         TextView pasteBtn = Widgets.ghostButton(ctx, "粘贴导入");
         pasteBtn.setOnClickListener(v -> showPasteDialog());
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        b2.leftMargin = Dimen.dp(ctx, 10);
+        b2.leftMargin = Dimen.dp(ctx, Design.HEADER_TOP);
         buttons.addView(fileBtn, b1);
         buttons.addView(pasteBtn, b2);
         root.addView(buttons);
 
         list = new ListView(ctx);
         list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        list.setDividerHeight(Dimen.dp(ctx, 10));
-        list.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
+        list.setDividerHeight(Dimen.dp(ctx, Design.HEADER_TOP));
+        list.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         list.setClipToPadding(false);
         adapter = new SourceAdapter(ctx);
         list.setAdapter(adapter);
@@ -122,11 +122,11 @@ public class SourcesPage extends PageView {
         super.onInsetsChanged(topInsetPx, bottomSpacePx);
         if (header != null) {
             header.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    topInsetPx + Dimen.dp(getContext(), 10),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 2));
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         if (list != null) {
-            list.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 6),
+            list.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
     }
@@ -393,8 +393,8 @@ public class SourcesPage extends PageView {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_CARD));
-                row.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10),
-                        Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10));
+                row.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP),
+                        Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP));
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 row.setClickable(true);
@@ -404,7 +404,7 @@ public class SourcesPage extends PageView {
                 holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 row.addView(holder.label, new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                holder.arrow = Widgets.text(ctx, "", 15, Design.textSecondary, false);
+                holder.arrow = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textSecondary, false);
                 holder.arrow.setGravity(Gravity.CENTER);
                 row.addView(holder.arrow);
                 row.setTag(holder);
@@ -429,7 +429,7 @@ public class SourcesPage extends PageView {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
                 int p = Dimen.dp(ctx, Design.SPACE_ITEM);
-                row.setPadding(p, p, Dimen.dp(ctx, 8), p);
+                row.setPadding(p, p, Dimen.dp(ctx, Design.SPACE_SM), p);
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -458,7 +458,7 @@ public class SourcesPage extends PageView {
                 holder.delIcon.setClickable(true);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         Dimen.dp(ctx, 36), Dimen.dp(ctx, 36));
-                holder.delIcon.setPadding(Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8));
+                holder.delIcon.setPadding(Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, Design.SPACE_SM));
                 row.addView(holder.delIcon, dlp);
                 row.setTag(holder);
             }

@@ -85,7 +85,7 @@ public class ReplaceRulesActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
-        content.setPadding(padH, Dimen.dp(this, 12), padH, Dimen.dp(this, 32));
+        content.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, 32));
         scroll.addView(content);
         root.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -94,7 +94,7 @@ public class ReplaceRulesActivity extends Activity {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(padH, Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
+        topBar.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
         back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
@@ -150,15 +150,15 @@ public class ReplaceRulesActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        midLp.leftMargin = Dimen.dp(this, 10);
+        midLp.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         ioRow.addView(pasteBtn, midLp);
         LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        expLp.leftMargin = Dimen.dp(this, 10);
+        expLp.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         ioRow.addView(exportBtn, expLp);
         LinearLayout.LayoutParams iolp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        iolp.topMargin = Dimen.dp(this, 10);
+        iolp.topMargin = Dimen.dp(this, Design.HEADER_TOP);
         content.addView(ioRow, iolp);
 
         setContentView(root);
@@ -171,7 +171,7 @@ public class ReplaceRulesActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            topBar.setPadding(padH, top + Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
+            topBar.setPadding(padH, top + Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
             content.setPadding(padH, top + Dimen.dp(this, 64), padH, Dimen.dp(this, 32) + bottom);
             return insets;
         });
@@ -207,7 +207,7 @@ public class ReplaceRulesActivity extends Activity {
             toggle.setGravity(Gravity.CENTER);
             toggle.setBackground(Widgets.pressBg(this,
                     r.enabled ? Design.accentSoft : Design.surfaceAlt, Design.RADIUS_BUTTON));
-            toggle.setPadding(Dimen.dp(this, 12), Dimen.dp(this, 7), Dimen.dp(this, 12), Dimen.dp(this, 7));
+            toggle.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 7), Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 7));
             toggle.setClickable(true);
             toggle.setOnClickListener(v -> toggleEnabled(r));
             row.addView(toggle);
@@ -251,8 +251,8 @@ public class ReplaceRulesActivity extends Activity {
         final EditText replacementEt = field("替换为（可空，支持 $1 分组引用）",
                 isNew ? "" : nn(rule.replacement));
         box.addView(nameEt);
-        box.addView(withTopMargin(patternEt, 10));
-        box.addView(withTopMargin(replacementEt, 10));
+        box.addView(withTopMargin(patternEt, Design.HEADER_TOP));
+        box.addView(withTopMargin(replacementEt, Design.HEADER_TOP));
 
         final Dialog[] holder = new Dialog[1];
         if (!isNew) {
@@ -264,7 +264,7 @@ public class ReplaceRulesActivity extends Activity {
             del.setClickable(true);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            dlp.topMargin = Dimen.dp(this, 12);
+            dlp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
             box.addView(del, dlp);
             del.setOnClickListener(v -> {
                 if (holder[0] != null) holder[0].dismiss();
@@ -418,7 +418,7 @@ public class ReplaceRulesActivity extends Activity {
         input.setMinLines(6);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setBackground(Widgets.roundedBg(Design.surfaceAlt, Design.RADIUS_BUTTON, this));
-        int pad = Dimen.dp(this, 12);
+        int pad = Dimen.dp(this, Design.SPACE_ITEM);
         input.setPadding(pad, pad, pad, pad);
         new GlassDialog.Builder(this)
                 .title("粘贴导入净化规则")
@@ -470,8 +470,8 @@ public class ReplaceRulesActivity extends Activity {
         et.setTextColor(Design.textPrimary);
         et.setHintTextColor(Design.textTertiary);
         et.setBackground(Widgets.roundedBg(Design.surfaceAlt, Design.RADIUS_BUTTON, this));
-        int padH = Dimen.dp(this, 12);
-        int padV = Dimen.dp(this, 10);
+        int padH = Dimen.dp(this, Design.SPACE_ITEM);
+        int padV = Dimen.dp(this, Design.HEADER_TOP);
         et.setPadding(padH, padV, padH, padV);
         et.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));

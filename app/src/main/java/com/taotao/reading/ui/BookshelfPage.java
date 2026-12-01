@@ -58,11 +58,23 @@ public class BookshelfPage extends PageView {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
-        header.setPadding(padH, Dimen.dp(ctx, 10), padH, Dimen.dp(ctx, 6));
+        header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
 
         LinearLayout titles = new LinearLayout(ctx);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(Widgets.pageTitle(ctx, "书架"));
+        LinearLayout titleRow = new LinearLayout(ctx);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(Widgets.pageTitle(ctx, "书架"));
+        if (Design.deco == Design.DECO_KITTY) {
+            ImageView bow = new ImageView(ctx);
+            bow.setImageDrawable(DecoArt.bow(ctx, 24));
+            LinearLayout.LayoutParams bowLp = new LinearLayout.LayoutParams(
+                    Dimen.dp(ctx, 24), Dimen.dp(ctx, 24));
+            bowLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+            titleRow.addView(bow, bowLp);
+        }
+        titles.addView(titleRow);
         countText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         titles.addView(countText);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -77,7 +89,7 @@ public class BookshelfPage extends PageView {
         grid.setNumColumns(3);
         grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_ITEM));
         grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
-        grid.setPadding(padH, Dimen.dp(ctx, 8), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
+        grid.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setClipToPadding(false);
         grid.setSelector(android.R.color.transparent);
         adapter = new ShelfAdapter(ctx);
@@ -116,7 +128,7 @@ public class BookshelfPage extends PageView {
         iv.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 Dimen.dp(ctx, 40), Dimen.dp(ctx, 40));
-        lp.leftMargin = Dimen.dp(ctx, 10);
+        lp.leftMargin = Dimen.dp(ctx, Design.HEADER_TOP);
         iv.setLayoutParams(lp);
         iv.setOnClickListener(l);
         return iv;
@@ -127,11 +139,11 @@ public class BookshelfPage extends PageView {
         super.onInsetsChanged(topInsetPx, bottomSpacePx);
         if (header != null) {
             header.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    topInsetPx + Dimen.dp(getContext(), 10),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 6));
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         if (grid != null) {
-            grid.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 8),
+            grid.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.SPACE_SM),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
     }
