@@ -19,12 +19,17 @@ import java.util.regex.Pattern;
  *   <li>pattern 为空（缺失/null/纯空白）→ 跳过，计 skippedInvalid；数组中的非对象条目同理。</li>
  *   <li>isRegex=false → pattern 按字面量处理，存入前用 {@link Pattern#quote} 转义成等价正则；
  *       isRegex=true（缺省 true）→ 先试编译，失败跳过，计 skippedInvalid。</li>
- *   <li>作用范围：scope / scopeContent / scopeSource / scopeTitle 任一「有值」→ 跳过，计 skippedScoped。
- *       注意真实 Legado 数据里 scopeContent/scopeSource/scopeTitle 是布尔标志（表示范围作用于
- *       正文/书源/标题哪一部分，缺省 scopeContent=true），单独为 true 并不构成范围——真正的范围
- *       目标只写在 scope 字符串里。故「有值」只认字符串修剪后非空；布尔/数字标志忽略。
+ *   <li>作用范围：scope / scopeContent / scopeSource / scopeTitle 任一字符串「有值」→ 跳过，
+ *       计 skippedScoped。注意真实 Legado 数据里 scopeContent/scopeSource/scopeTitle 是布尔
+ *       标志（表示规则作用于正文/书源/标题哪一部分，缺省 scopeContent=true），单独为 true
+ *       并不构成范围——真正的范围目标只写在 scope 字符串里。故字符串「有值」只认修剪后
+ *       非空；布尔/数字标志本身忽略。
  *       （实测 luanmuc 配套 1176 条：scope 非空恰 19 条，其余 1157 条 scopeContent 多为 true，
  *       若把布尔 true 也算有值会误杀全部。）</li>
+ *   <li>例外：{@code scopeContent} 显式为布尔 false 的规则明确不作用于正文（多为标题/目录
+ *       专用规则，如 pattern 为 {@code [\S\s]+} 的标题排版脚本），而本应用的全局规则只有
+ *       正文一个应用点（ReaderActivity.purify），导入后只会误伤正文 → 同样跳过，计
+ *       skippedScoped。（实测 luanmuc 配套 1176 条中恰 28 条。）</li>
  *   <li>isEnabled 缺省 true；name 为空用原始 pattern 文本兜底；replacement 缺失/null 按 ""。</li>
  *   <li>按 order 字段升序排序（数值型才认，缺失按 0），稳定排序，同 order 保持输入顺序。</li>
  * </ul>
@@ -128,12 +133,14 @@ public final class ReplaceRuleImport {
         return result;
     }
 
-    /** scope 类字段是否有值：只认字符串修剪后非空（布尔标志的理由见类注释）。 */
+    /** scope 类字段是否有值：字符串只认修剪后非空（布尔标志的理由见类注释）；
+     *  另 scopeContent 显式为布尔 false（不作用于正文）也算「有范围」。 */
     private static boolean hasScope(Map<String, Object> m) {
         return nonEmptyString(m.get("scope"))
                 || nonEmptyString(m.get("scopeContent"))
                 || nonEmptyString(m.get("scopeSource"))
-                || nonEmptyString(m.get("scopeTitle"));
+                || nonEmptyString(m.get("scopeTitle"))
+                || Boolean.FALSE.equals(m.get("scopeContent"));
     }
 
     private static boolean nonEmptyString(Object v) {

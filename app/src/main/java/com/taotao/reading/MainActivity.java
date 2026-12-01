@@ -26,7 +26,11 @@ import com.taotao.reading.ui.Icons;
 import com.taotao.reading.ui.MinePage;
 import com.taotao.reading.ui.PageView;
 import com.taotao.reading.ui.SourcesPage;
+import com.taotao.reading.data.ReplaceDao;
+import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.Dimen;
+import com.taotao.reading.util.Prefs;
+import com.taotao.reading.util.ReplaceRuleMigration;
 
 /**
  * 涛涛阅读主框架：edge-to-edge 沉浸式 + 四 Tab（书架/发现/书源/我的）+ 悬浮玻璃底栏。
@@ -45,12 +49,37 @@ public class MainActivity extends Activity {
     /** 本实例 onCreate 时应用的主题指纹（实例级，防被子 Activity 的 apply 污染）。 */
     private String myThemeStamp = "";
 
+    /** v1.0.3 一次性迁移标记：存量净化规则里的标题专用规则已剔除。 */
+    private static final String KEY_MIG_TITLE_RULES = "mig_replace_title_rules_v103";
+
+    /**
+     * v1.0.3 一次性迁移：旧版导入误入的 28 条标题/目录专用净化规则会搅乱正文，
+     * 升级后首次启动按 {@link ReplaceRuleMigration} 名单从存量中剔除。
+     * Prefs 标记保证只跑一次；名单匹配本身幂等，标记丢失重跑也无副作用。
+     * 全程兜底，失败不阻塞启动（下次启动会重试）。
+     */
+    private void migrateReplaceRulesOnce() {
+        try {
+            if (Prefs.getBool(this, KEY_MIG_TITLE_RULES, false)) {
+                return;
+            }
+            ReplaceDao dao = new ReplaceDao(this);
+            for (ReplaceRule r : ReplaceRuleMigration.filterTitleOnly(dao.listAll())) {
+                dao.delete(r.id);
+            }
+            Prefs.putBool(this, KEY_MIG_TITLE_RULES, true);
+        } catch (Throwable ignored) {
+            // 迁移失败不阻塞启动
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         Design.apply(this);
         myThemeStamp = Design.currentStamp(this);
         setTheme(Design.dark ? R.style.AppTheme_Dark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
+        migrateReplaceRulesOnce();
         setupEdgeToEdge();
 
         FrameLayout root = new FrameLayout(this);

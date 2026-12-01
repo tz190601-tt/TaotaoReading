@@ -131,6 +131,8 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 净化规则的 @js: 替换接线（本地书不经 SourceEngine 也要保证求值器就位）
+        com.taotao.reading.source.JsEngine.installIntoReplaceRules();
         // 沉浸：edge-to-edge、系统栏透明
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);

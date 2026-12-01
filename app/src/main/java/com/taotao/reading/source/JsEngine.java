@@ -2,6 +2,7 @@ package com.taotao.reading.source;
 
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
+import com.taotao.reading.util.ReplaceRules;
 
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -180,6 +181,21 @@ public final class JsEngine {
     /** 求值一个 JS 表达式（{{...}} 内嵌表达式与 URL 模板用），语义同 {@link #eval}。 */
     public Object evalExpr(String expr, Object result) {
         return eval(expr, result);
+    }
+
+    /**
+     * 把 {@code @js:} 净化替换的求值能力接线到 {@link ReplaceRules}（Legado 语义：
+     * 脚本内 {@code result} 绑定为当前匹配串，脚本返回值作替换文本）。
+     * 每次求值用独立 RuleContext，与书源规则求值隔离；失败返回 null，
+     * ReplaceRules 据此保留原匹配。重复调用无副作用（已接线则跳过）。
+     */
+    public static void installIntoReplaceRules() {
+        if (ReplaceRules.jsEvaluator == null) {
+            ReplaceRules.jsEvaluator = (js, matched) -> {
+                Object r = new RuleContext(null).js().eval(js, matched);
+                return r == null ? null : String.valueOf(r);
+            };
+        }
     }
 
     /**

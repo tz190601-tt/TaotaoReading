@@ -8,6 +8,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -31,8 +33,10 @@ import javax.net.ssl.X509TrustManager;
  *       301/302/303（转 GET、丢弃 body）与 307/308（保持方法与 body），最多跟随 5 次。</li>
  *   <li>仅接受 http/https URL，其余协议抛 IOException；响应体（含 gzip 解压后）
  *       上限 {@link #MAX_BODY_BYTES} 字节，超限抛 IOException，防止恶意站点大响应/gzip 炸弹 OOM。</li>
- *   <li>解码优先级：charset 参数 &gt; Content-Type 的 charset &gt; body 前 4KB 内
- *       meta charset 嗅探 &gt; UTF-8。GB2312 统一映射为 GBK 解码。</li>
+ *   <li>解码：charset 参数（书源作者指定）无条件信任；其余在「声明的字符集
+ *       （Content-Type &gt; body 前 32KB 内 meta charset 嗅探）→ UTF-8 → GB18030」
+ *       候选里按替换符（U+FFFD）最少择优，防杂站谎报/漏报 charset 把 GBK 页
+ *       按 UTF-8 硬解成乱码。GB2312 统一映射为 GBK 解码。</li>
  *   <li>HTTPS 一律装宽松 SSL（信任链 + 主机名放宽，{@link #relaxSsl}）：本类
  *       只服务书源内容请求，杂站证书不规范是常态；网络层 IOException 自动
  *       重试一次（本地校验/上限类错误除外）。</li>
@@ -47,7 +51,7 @@ public final class Http {
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final int MAX_REDIRECTS = 5;
-    private static final int SNIFF_BYTES = 4096;
+    private static final int SNIFF_BYTES = 32768;
     /** 响应体上限（解压后计数）：书源页面/接口正常远小于此值。 */
     static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
 
@@ -327,29 +331,78 @@ public final class Http {
         }
     }
 
-    /** 按优先级决定字符集并解码；解码失败时退回 UTF-8 宽容解码，永不抛异常。 */
-    private static String decode(byte[] raw, String charsetParam, String contentType) {
-        String cs = charsetParam;
-        if (cs == null || cs.trim().length() == 0) {
-            cs = charsetFromContentType(contentType);
+    /**
+     * 决定字符集并解码，永不抛异常（包内可见以便 JVM 自测直接覆盖）。
+     *
+     * <p>策略：显式 charset 参数（书源作者在 URL 选项中指定）无条件信任；
+     * 其余情况在「声明的字符集（Content-Type &gt; meta 嗅探）→ UTF-8 → GB18030」
+     * 候选里按声明优先顺序取宽容解码后替换符（U+FFFD）最少者（先命中零替换符
+     * 即胜出）。杂站谎报 / 漏报 charset 是常态（标 UTF-8 实为 GBK、无任何声明
+     * 的 GBK 页），只信声明会把 GBK 字节按 UTF-8 硬解成满屏乱码；UTF-8 与
+     * GB18030 互解对方字节几乎必然产生大量替换符，故按替换符计数择优可靠。
+     * 已知局限：Big5 等小众编码在无声明时可能被 GB18030「无替换符地」解错，
+     * 与 Legado 同类实现一致，靠声明 / 显式参数兜底。</p>
+     */
+    static String decode(byte[] raw, String charsetParam, String contentType) {
+        if (raw == null || raw.length == 0) {
+            return "";
         }
-        if (cs == null) {
-            cs = sniffMetaCharset(raw);
+        if (charsetParam != null && charsetParam.trim().length() > 0) {
+            return decodeLenient(raw, normalize(charsetParam));
         }
-        if (cs == null) {
-            cs = "UTF-8";
+        String declared = charsetFromContentType(contentType);
+        if (declared == null) {
+            declared = sniffMetaCharset(raw);
         }
-        cs = normalize(cs);
+        List<String> candidates = new ArrayList<>();
+        if (declared != null) {
+            candidates.add(normalize(declared));
+        }
+        candidates.add("UTF-8");
+        candidates.add("GB18030");
+        String best = null;
+        int bestBad = Integer.MAX_VALUE;
+        for (String cs : candidates) {
+            String s;
+            try {
+                s = new String(raw, cs);
+            } catch (Exception e) {
+                continue; // 字符集不受支持：跳过该候选
+            }
+            int bad = countReplacement(s);
+            if (bad == 0) {
+                return s; // 声明优先：先命中的零替换符候选直接胜出
+            }
+            if (bad < bestBad) {
+                bestBad = bad;
+                best = s;
+            }
+        }
+        return best != null ? best : new String(raw);
+    }
+
+    /** 按指定字符集宽容解码；字符集不受支持时退回 UTF-8。 */
+    private static String decodeLenient(byte[] raw, String cs) {
         try {
             return new String(raw, cs);
         } catch (Exception e) {
-            // 字符集不受支持等情况：退回 UTF-8
             try {
                 return new String(raw, "UTF-8");
             } catch (Exception e2) {
                 return new String(raw);
             }
         }
+    }
+
+    /** 统计宽容解码产物中的替换符个数（解码错误程度的代理指标）。 */
+    private static int countReplacement(String s) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == '�') {
+                n++;
+            }
+        }
+        return n;
     }
 
     /** GB2312 映射为 GBK（GBK 是其超集，解码更全）。 */
@@ -379,7 +432,7 @@ public final class Http {
         return null;
     }
 
-    /** 在 body 前 4KB 内嗅探 HTML meta charset（先按 ISO-8859-1 读字节再匹配）。 */
+    /** 在 body 前 32KB 内嗅探 HTML meta charset（先按 ISO-8859-1 读字节再匹配）。 */
     private static String sniffMetaCharset(byte[] raw) {
         if (raw == null || raw.length == 0) {
             return null;

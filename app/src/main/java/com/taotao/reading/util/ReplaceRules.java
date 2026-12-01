@@ -3,6 +3,7 @@ package com.taotao.reading.util;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -13,11 +14,31 @@ import java.util.regex.Pattern;
  * <p>防护：编译结果按 pattern 做 LRU 缓存（全局规则可达上千条，避免每章重复编译）；
  * 每条规则的执行走 {@link RegexGuard} 的超时 CharSequence，灾难性回溯超时即跳过该条，
  * 不会挂死阅读线程。</p>
+ *
+ * <p>Legado 的 replacement 可以是 {@code @js:} 脚本（脚本内 {@code result} 绑定为
+ * 当前匹配串，返回值作替换文本，如简繁转换规则）。这类替换经 {@link #jsEvaluator}
+ * 求值（由 source 层 JsEngine 接线）；求值器未接线时整条跳过——绝不能把脚本源码
+ * 当普通替换字符串写进正文（v1.0.2 真机「打开书还是乱码」的根因）。</p>
  */
 public final class ReplaceRules {
 
     private ReplaceRules() {
     }
+
+    /** Legado {@code @js:} 替换脚本的求值器（由 source 层 JsEngine 接线）。 */
+    public interface JsEvaluator {
+        /**
+         * 对单个匹配串执行脚本（脚本内 {@code result} 绑定为 matched），
+         * 返回替换文本；返回 null 表示保留原匹配。
+         */
+        String evalReplace(String js, String matched);
+    }
+
+    /**
+     * {@code @js:} 替换的求值器钩子；为 null（未接线）时 {@code @js:} 规则一律跳过，
+     * 绝不把脚本源码当替换文本。
+     */
+    public static volatile JsEvaluator jsEvaluator;
 
     /** 已编译 Pattern 的 LRU 缓存（键为 pattern 原文），多线程访问需同步。 */
     private static final int PATTERN_CACHE_MAX = 256;
@@ -128,11 +149,48 @@ public final class ReplaceRules {
         if (p == null) {
             return text; // 非法正则跳过
         }
+        String rep = replacement == null ? "" : replacement;
         try {
-            return RegexGuard.replaceAll(p, text, replacement == null ? "" : replacement);
+            String trimmed = rep.trim();
+            if (trimmed.startsWith("@js:")) {
+                return applyJsReplace(p, text, trimmed.substring(4));
+            }
+            return RegexGuard.replaceAll(p, text, rep);
         } catch (Throwable e) {
             // replacement 中的非法 $ 引用、正则超时（灾难性回溯）等：跳过该条
             return text;
         }
+    }
+
+    /**
+     * Legado {@code @js:} 替换：replacement 是脚本而非字面文本。对每个匹配以
+     * {@code result}=匹配串求值，返回值作替换文本；求值器未接线时整条跳过，
+     * 单次求值失败（返回 null / 抛异常）时保留该处原匹配，整体异常则整条跳过。
+     * 任何情况下都不把脚本源码写进正文。
+     */
+    private static String applyJsReplace(Pattern p, String text, String js) {
+        JsEvaluator ev = jsEvaluator;
+        if (ev == null) {
+            return text;
+        }
+        Matcher m = RegexGuard.matcher(p, text);
+        StringBuffer sb = new StringBuffer();
+        boolean any = false;
+        while (m.find()) {
+            any = true;
+            String matched = m.group();
+            String r;
+            try {
+                r = ev.evalReplace(js, matched);
+            } catch (Throwable e) {
+                r = null;
+            }
+            m.appendReplacement(sb, Matcher.quoteReplacement(r == null ? matched : r));
+        }
+        if (!any) {
+            return text;
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 }

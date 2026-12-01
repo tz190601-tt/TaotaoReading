@@ -113,6 +113,33 @@ ReplaceRules.applySourceStyle("abc", "([##x"));
 checkEquals("书源风格 null 文本返回 null", null,
 ReplaceRules.applySourceStyle(null, "a##b"));
 
+// ---- @js: 替换：求值器未接线时整条跳过，绝不把脚本源码写进正文 ----
+// （v1.0.2 真机乱码根因回归：luanmuc 规则含 (.|\n)* + @js: 简繁脚本，
+// 旧实现把整章替换成了 JS 源码）
+ReplaceRules.jsEvaluator = null;
+checkEquals("@js: 未接线跳过不毁文", "他們每個人",
+ReplaceRules.apply("他們每個人",
+Arrays.asList(rule("(.|\n)*", "@js:\nvar r = result\nr=r.replace(/們/g,'们')"))));
+
+// ---- @js: 替换：假求值器逐匹配求值 ----
+ReplaceRules.jsEvaluator = (js, matched) -> matched.replace('們', '们').replace('個', '个');
+checkEquals("@js: 逐匹配求值", "他们每个人",
+ReplaceRules.apply("他們每個人",
+Arrays.asList(rule("(.|\n)*", "@js:\nvar r = result"))));
+
+// ---- @js: 替换：求值返回 null 保留原匹配 ----
+ReplaceRules.jsEvaluator = (js, matched) -> null;
+checkEquals("@js: 求值 null 保留原文", "他們",
+ReplaceRules.apply("他們",
+Arrays.asList(rule("他", "@js:whatever"))));
+
+// ---- @js: 替换：求值抛异常时整条跳过 ----
+ReplaceRules.jsEvaluator = (js, matched) -> { throw new RuntimeException("boom"); };
+checkEquals("@js: 求值异常跳过", "他們",
+ReplaceRules.apply("他們",
+Arrays.asList(rule("他", "@js:whatever"))));
+ReplaceRules.jsEvaluator = null;
+
 // ---- 结论 ----
 if (failures == 0) {
 System.out.println("PASS");

@@ -30,6 +30,12 @@ import java.util.Set;
  */
 public final class SourceEngine {
 
+    static {
+        // 净化规则的 @js: 替换需要 JS 求值能力：引擎类一加载即接线，
+        // 保证 applySourceReplace 等路径与阅读页 purify 共用同一求值器
+        JsEngine.installIntoReplaceRules();
+    }
+
     private SourceEngine() {
     }
 
