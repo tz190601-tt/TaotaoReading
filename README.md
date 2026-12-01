@@ -3,7 +3,7 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.0.3`（versionCode 14），主线分支 `main`
+- 当前版本：`1.0.4`（versionCode 15），主线分支 `main`
 - 构建：本环境 Gradle 守护进程不可用，运行 `./build-manual.sh`，用 Android SDK 工具链（aapt2 / javac / d8）手动打包，产出 `TaotaoReading.apk`（debug 签名）。
 - 环境：JDK 21 + Android SDK 35，位于 `~/tools/`；minSdk 26 / targetSdk 35。
 
@@ -15,6 +15,9 @@
 - 弹窗统一为 GlassDialog 玻璃组件，提示条统一走 Widgets。
 - 净化规则页导入/导出三按钮等高单行、不折行。
 - 书籍封面 3:4 卡片：在线封面按 centerCrop 缩放铺满；位图专用画笔与描边/进度画笔分开，避免 Paint alpha 跨帧残留导致封面发白；无图时按书名生成稳定渐变占位封面与底部进度线。
+- 本地导入入口在无 DocumentsUI 文件选择器的设备上捕获 `ActivityNotFoundException`，给出提示而不闪退。
+- 弹窗内多行输入框统一限高（屏幕高 40%）并开启内部滚动，长文本粘贴不会把按钮行挤出窗口。
+- 书名、简介等文本截断走 TextTruncate，截断点不切断 emoji 等增补平面字符的高/低代理对，避免孤立代理渲染成坏字形。
 - 净化规则存量迁移：首次启动按内置 28 条标题/目录专用规则名单精确剔除旧版误入的规则；Prefs 标记保证只跑一次，失败兜底不阻塞启动；新导入在源头跳过 `scopeContent=false` 的标题专用规则。
 
 ### 阅读器
@@ -64,7 +67,7 @@ app/src/main/java/com/taotao/reading/
 ├── source/                   # Legado 规则引擎、书源搜索/详情/目录/正文、换源
 ├── data/                     # SQLite DAO、书籍/章节模型、导入器、正文缓存
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
-└── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、规则迁移等通用工具
+└── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 ```
 
 ## 合规
