@@ -3,7 +3,7 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.0.2`（versionCode 13），主线分支 `main`
+- 当前版本：`1.0.3`（versionCode 14），主线分支 `main`
 - 构建：本环境 Gradle 守护进程不可用，运行 `./build-manual.sh`，用 Android SDK 工具链（aapt2 / javac / d8）手动打包，产出 `TaotaoReading.apk`（debug 签名）。
 - 环境：JDK 21 + Android SDK 35，位于 `~/tools/`；minSdk 26 / targetSdk 35。
 
@@ -15,6 +15,7 @@
 - 弹窗统一为 GlassDialog 玻璃组件，提示条统一走 Widgets。
 - 净化规则页导入/导出三按钮等高单行、不折行。
 - 书籍封面 3:4 卡片：在线封面按 centerCrop 缩放铺满；位图专用画笔与描边/进度画笔分开，避免 Paint alpha 跨帧残留导致封面发白；无图时按书名生成稳定渐变占位封面与底部进度线。
+- 净化规则存量迁移：首次启动按内置 28 条标题/目录专用规则名单精确剔除旧版误入的规则；Prefs 标记保证只跑一次，失败兜底不阻塞启动；新导入在源头跳过 `scopeContent=false` 的标题专用规则。
 
 ### 阅读器
 - TXT 导入与智能分章；EPUB 导入解析。
@@ -43,7 +44,7 @@
 - **JS 沙箱**：Rhino 引擎装白名单 ClassShutter，第三方书源脚本仅可见 jsoup 解析对象、Java 桥工具与少量安全 JDK 类型，Runtime / 文件系统 / 反射 / ClassLoader / Android API 一律不可见；指令计数观察者限制单次求值时长，搜索场景另设单源 25s JS 累计预算，Java 桥网络调用超时随本次 deadline 收缩。
 - **正则防护**：RegexGuard 给输入包一层带截止时间的 CharSequence，灾难性回溯超时即中止该条规则，按规则失败跳过处理。
 - **调度隔离**：交互池（固定 8 线程）只跑详情、目录、正文、书架读写、换源外层等用户在等的任务；搜索池（固定 24 线程）专供发现页搜索与换源候选全源扇出，队列再长也只堵自己；两池均为守护线程。换源候选 30s 等待上限，收尾后先拷贝稳定快照再排序，迟到结果自然丢弃。
-- **网络**：响应体（含 gzip 解压后）16MB 上限；读体设绝对截止期（不少于 30s，且为连接/读取超时的 3 倍），防慢速滴漏型服务器拖长连接；带 body 请求手动处理 301/302/303 转 GET、307/308 保持方法与 body，最多跟随 5 次；字符集按参数 → Content-Type → meta 嗅探 → UTF-8 解码，GB2312 映射为 GBK。书源与封面请求放宽 SSL 信任链与主机名校验（仅本工具类的网络行为，不影响 App 其他请求）；IOException 瞬时错误自动重试一次，本地校验与响应上限类错误不重试。
+- **网络**：响应体（含 gzip 解压后）16MB 上限；读体设绝对截止期（不少于 30s，且为连接/读取超时的 3 倍），防慢速滴漏型服务器拖长连接；带 body 请求手动处理 301/302/303 转 GET、307/308 保持方法与 body，最多跟随 5 次；字符集在「声明（Content-Type > meta 嗅探）→ UTF-8 → GB18030」候选中按替换符计数择优，GB2312 映射为 GBK。书源与封面请求放宽 SSL 信任链与主机名校验（仅本工具类的网络行为，不影响 App 其他请求）；IOException 瞬时错误自动重试一次，本地校验与响应上限类错误不重试。
 - **错误提示**：底层异常经 FriendlyError 翻译为简短人话（证书、SSL、超时、解析、拒绝、连接重置等分类映射）；原始异常只进日志，界面不暴露异常类名、OpenSSL 错误码与十六进制句柄。
 - **解析与导入**：JSON 嵌套深度 256 上限；EPUB 原始 50MB、解压总量 100MB、条目 5000、DOM 深度 256 封顶；TXT 50MB 上限，编码按 BOM → 严格 UTF-8 → 严格 GBK 探测，识别失败明确报错，不静默产出乱码。
 - **阅读链路**：章节加载带单调序号，快速连切时旧请求回调直接丢弃，不上屏、不写旧进度；本地书落盘恒为 UTF-8，读取恒按 UTF-8 解码，修复旧编码标记导致的 GBK 导入乱码；vendor BlurView 控制器监听泄漏已修复。
@@ -51,7 +52,7 @@
 
 ### 数据层
 - SQLite 存储书架、阅读进度、书源、净化规则；正文按「书源 + 章节 URL」落盘缓存（7 天 TTL，超 2000 条最旧淘汰）。
-- DAO：BookDao、SourceDao、ReplaceDao；本地导入 TxtImporter、EpubImporter。
+- DAO：BookDao、SourceDao、ReplaceDao；本地导入 TxtImporter、EpubImporter；规则迁移 ReplaceRuleMigration。
 
 ## 目录结构
 
@@ -63,7 +64,7 @@ app/src/main/java/com/taotao/reading/
 ├── source/                   # Legado 规则引擎、书源搜索/详情/目录/正文、换源
 ├── data/                     # SQLite DAO、书籍/章节模型、导入器、正文缓存
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
-└── util/                     # HTTP、JSON、Prefs、正则防护、替换规则等通用工具
+└── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、规则迁移等通用工具
 ```
 
 ## 合规
