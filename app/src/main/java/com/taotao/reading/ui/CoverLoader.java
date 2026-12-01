@@ -42,36 +42,80 @@ public final class CoverLoader {
         });
     }
 
+    /** 封面目标宽度：列表/书架封面展示宽度上限，按此算采样率防大图整图入内存。 */
+    private static final int TARGET_W = 240;
+
+    /**
+     * 按目标宽度算 inSampleSize（先 inJustDecodeBounds 量原始尺寸）。
+     * 原实现固定采样 2：4000px 宽的封面仍会解出 2000px 大图，
+     * 书架一屏几十张时内存直接爆。流不可复读时退回固定采样 2。
+     */
+    private static int sampleFor(int rawWidth) {
+        if (rawWidth <= TARGET_W) return 1;
+        int s = 1;
+        while (rawWidth / (s * 2) >= TARGET_W) s *= 2;
+        return s;
+    }
+
+    private static Bitmap decodeFileBounded(String path) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        if (bounds.outWidth <= 0) return null;
+        BitmapFactory.Options opt = new BitmapFactory.Options();
+        opt.inSampleSize = sampleFor(bounds.outWidth);
+        return BitmapFactory.decodeFile(path, opt);
+    }
+
     /** 直接以字节流下载并解码图片（Http 工具面向文本，故图片单独处理）。 */
     private static Bitmap downloadBitmap(String url) {
         // 本地文件封面（如 EPUB 导入落盘的封面）：直接解码文件，不走网络
         if (url != null && url.startsWith("file://")) {
             try {
-                BitmapFactory.Options opt = new BitmapFactory.Options();
-                opt.inSampleSize = 2; // 封面展示尺寸小，降采样省内存
-                return BitmapFactory.decodeFile(url.substring("file://".length()), opt);
+                return decodeFileBounded(url.substring("file://".length()));
             } catch (Exception e) {
                 return null;
             }
         }
         java.io.InputStream in = null;
+        java.net.HttpURLConnection conn = null;
         try {
-            java.net.HttpURLConnection conn =
-                    (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
             conn.setInstanceFollowRedirects(true);
             if (conn.getResponseCode() / 100 != 2) return null;
-            in = conn.getInputStream();
+            // 两遍解码：第一遍只量尺寸，第二遍按采样率解码（网络流不可复读，
+            // 故整流先读入内存再两次 decodeByteArray；封面字节数有 8MB 上限）
+            byte[] data = readAll(conn.getInputStream(), 8 * 1024 * 1024);
+            if (data == null) return null;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            if (bounds.outWidth <= 0) return null;
             BitmapFactory.Options opt = new BitmapFactory.Options();
-            opt.inSampleSize = 2; // 封面展示尺寸小，降采样省内存
-            return BitmapFactory.decodeStream(in, null, opt);
+            opt.inSampleSize = sampleFor(bounds.outWidth);
+            return BitmapFactory.decodeByteArray(data, 0, data.length, opt);
         } catch (Exception e) {
             return null;
         } finally {
             if (in != null) try { in.close(); } catch (Exception ignored) {}
+            // 1.0 审查修复：原实现从不 disconnect，连接池被失败/早退路径逐个占满
+            if (conn != null) conn.disconnect();
         }
+    }
+
+    private static byte[] readAll(java.io.InputStream in, int maxBytes) throws Exception {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int r, total = 0;
+        while ((r = in.read(buf)) > 0) {
+            total += r;
+            if (total > maxBytes) return null;
+            bos.write(buf, 0, r);
+        }
+        return bos.toByteArray();
     }
 }

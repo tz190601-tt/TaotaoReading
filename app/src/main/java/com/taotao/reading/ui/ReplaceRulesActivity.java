@@ -3,19 +3,22 @@ package com.taotao.reading.ui;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import com.taotao.reading.R;
@@ -30,6 +33,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -41,7 +45,13 @@ public class ReplaceRulesActivity extends Activity {
     private static final int REQ_EXPORT_RULES = 0x52;
 
     private ReplaceDao dao;
-    private LinearLayout listBox;
+    // 1.0 审查修复：原实现把全部规则行一次性建进 ScrollView，导入千条规则后
+    // 每次渲染/切换开关都全量重建上千个 View（卡顿+内存）。改 ListView 回收：
+    // 数据存 rules 列表，行视图按需复用，开关切换只刷新可见行
+    private final List<ReplaceRule> rules = new ArrayList<>();
+    private ListView ruleList;
+    private View emptyView;
+    private RuleAdapter adapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,14 +90,13 @@ public class ReplaceRulesActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Design.bg);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        // 内容列直接占满根布局：规则列表（ListView）用 weight 吃掉剩余高度滚动，
+        // 不再整页 ScrollView（列表千行时 ScrollView 无法回收行视图）
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
         content.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, 32));
-        scroll.addView(content);
-        root.addView(scroll, new FrameLayout.LayoutParams(
+        root.addView(content, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         // 顶部栏：返回 + 标题
@@ -120,15 +129,27 @@ public class ReplaceRulesActivity extends Activity {
         dlp.topMargin = Dimen.dp(this, 2);
         content.addView(desc, dlp);
 
-        listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
+        emptyView = Widgets.emptyState(this, Icons.LIST,
+                "还没有净化规则", "添加规则后，正文中的广告与杂质会被自动替换");
+        emptyView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams evlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        evlp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        content.addView(emptyView, evlp);
+
+        ruleList = new ListView(this);
+        ruleList.setDivider(new ColorDrawable(Design.divider));
+        ruleList.setDividerHeight(Math.max(1, Dimen.dp(this, 0.6f)));
+        ruleList.setSelector(android.R.color.transparent);
+        adapter = new RuleAdapter();
+        ruleList.setAdapter(adapter);
         LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         lblp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
         // 列表抵到页面边距外侧，与设置行（自带页面内边距）对齐
         lblp.leftMargin = -padH;
         lblp.rightMargin = -padH;
-        content.addView(listBox, lblp);
+        content.addView(ruleList, lblp);
 
         TextView addBtn = Widgets.primaryButton(this, "添加规则");
         addBtn.setOnClickListener(v -> showEdit(null));
@@ -182,42 +203,71 @@ public class ReplaceRulesActivity extends Activity {
 
     private void reload() {
         App.io().execute(() -> {
-            final List<ReplaceRule> rules = dao.listAll();
+            final List<ReplaceRule> loaded = dao.listAll();
             App.onMain(() -> {
-                if (!isFinishing()) render(rules);
+                if (isFinishing()) return;
+                rules.clear();
+                if (loaded != null) rules.addAll(loaded);
+                boolean empty = rules.isEmpty();
+                emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+                ruleList.setVisibility(empty ? View.GONE : View.VISIBLE);
+                adapter.notifyDataSetChanged();
             });
         });
     }
 
-    private void render(List<ReplaceRule> rules) {
-        listBox.removeAllViews();
-        if (rules == null || rules.isEmpty()) {
-            listBox.addView(Widgets.emptyState(this, Icons.LIST,
-                    "还没有净化规则", "添加规则后，正文中的广告与杂质会被自动替换"));
-            return;
-        }
-        for (int i = 0; i < rules.size(); i++) {
-            final ReplaceRule r = rules.get(i);
-            String summary = summaryOf(r);
-            LinearLayout row = Widgets.settingRow(this,
-                    r.name == null || r.name.isEmpty() ? "未命名规则" : r.name, summary);
+    /** 规则行回收适配器：行骨架与 Widgets.settingRow 一致，标题/摘要/开关按下标重绑。 */
+    private class RuleAdapter extends BaseAdapter {
+        @Override public int getCount() { return rules.size(); }
+        @Override public Object getItem(int position) { return rules.get(position); }
+        @Override public long getItemId(int position) { return position; }
 
-            TextView toggle = Widgets.text(this, r.enabled ? "已启用" : "已停用",
-                    Design.TEXT_SUB, r.enabled ? Design.accent : Design.textTertiary, true);
-            toggle.setGravity(Gravity.CENTER);
-            toggle.setBackground(Widgets.pressBg(this,
-                    r.enabled ? Design.accentSoft : Design.surfaceAlt, Design.RADIUS_BUTTON));
-            toggle.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 7), Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 7));
-            toggle.setClickable(true);
-            toggle.setOnClickListener(v -> toggleEnabled(r));
-            row.addView(toggle);
-
-            row.setOnClickListener(v -> showEdit(r));
-            listBox.addView(row);
-            if (i < rules.size() - 1) {
-                listBox.addView(Widgets.divider(this));
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            RowHolder h;
+            if (convertView == null) {
+                // 用带占位摘要的 settingRow 建骨架，保证标题/摘要两行结构齐全
+                LinearLayout row = Widgets.settingRow(ReplaceRulesActivity.this, " ", " ");
+                LinearLayout texts = (LinearLayout) row.getChildAt(0);
+                h = new RowHolder();
+                h.row = row;
+                h.title = (TextView) texts.getChildAt(0);
+                h.summary = (TextView) texts.getChildAt(1);
+                h.toggle = Widgets.text(ReplaceRulesActivity.this, "",
+                        Design.TEXT_SUB, Design.textTertiary, true);
+                h.toggle.setGravity(Gravity.CENTER);
+                h.toggle.setPadding(Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_ITEM),
+                        Dimen.dp(ReplaceRulesActivity.this, 7),
+                        Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_ITEM),
+                        Dimen.dp(ReplaceRulesActivity.this, 7));
+                h.toggle.setClickable(true);
+                row.addView(h.toggle);
+                row.setTag(h);
+            } else {
+                h = (RowHolder) convertView.getTag();
             }
+            final ReplaceRule r = rules.get(position);
+            h.title.setText(r.name == null || r.name.isEmpty() ? "未命名规则" : r.name);
+            h.summary.setText(summaryOf(r));
+            bindToggle(h.toggle, r);
+            h.toggle.setOnClickListener(v -> toggleEnabled(r));
+            h.row.setOnClickListener(v -> showEdit(r));
+            return h.row;
         }
+
+        private void bindToggle(TextView toggle, ReplaceRule r) {
+            toggle.setText(r.enabled ? "已启用" : "已停用");
+            toggle.setTextColor(r.enabled ? Design.accent : Design.textTertiary);
+            toggle.setBackground(Widgets.pressBg(ReplaceRulesActivity.this,
+                    r.enabled ? Design.accentSoft : Design.surfaceAlt, Design.RADIUS_BUTTON));
+        }
+    }
+
+    private static class RowHolder {
+        LinearLayout row;
+        TextView title;
+        TextView summary;
+        TextView toggle;
     }
 
     private static String summaryOf(ReplaceRule r) {
@@ -229,12 +279,20 @@ public class ReplaceRulesActivity extends Activity {
     }
 
     private void toggleEnabled(final ReplaceRule r) {
+        // 先本地翻转并只刷新可见行（不再整表 reload 重建），落库失败再回滚提示
         r.enabled = !r.enabled;
+        adapter.notifyDataSetChanged();
         App.io().execute(() -> {
-            dao.update(r);
-            App.onMain(() -> {
-                if (!isFinishing()) reload();
-            });
+            try {
+                dao.update(r);
+            } catch (Exception e) {
+                App.onMain(() -> {
+                    if (isFinishing()) return;
+                    r.enabled = !r.enabled;
+                    adapter.notifyDataSetChanged();
+                    Widgets.toast(ReplaceRulesActivity.this, "保存失败，已还原");
+                });
+            }
         });
     }
 

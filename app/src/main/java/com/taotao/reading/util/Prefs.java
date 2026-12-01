@@ -18,8 +18,15 @@ public final class Prefs {
                 .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
     }
 
+    // 各 getter 均兜底 ClassCastException：存量值类型与读取类型不一致
+    // （如旧版本以其它类型存过同 key）时返回默认值而不是崩溃。
+
     public static int getInt(Context ctx, String key, int def) {
-        return sp(ctx).getInt(key, def);
+        try {
+            return sp(ctx).getInt(key, def);
+        } catch (ClassCastException e) {
+            return def;
+        }
     }
 
     public static void putInt(Context ctx, String key, int value) {
@@ -27,7 +34,11 @@ public final class Prefs {
     }
 
     public static String getString(Context ctx, String key, String def) {
-        return sp(ctx).getString(key, def);
+        try {
+            return sp(ctx).getString(key, def);
+        } catch (ClassCastException e) {
+            return def;
+        }
     }
 
     public static void putString(Context ctx, String key, String value) {
@@ -35,7 +46,11 @@ public final class Prefs {
     }
 
     public static boolean getBool(Context ctx, String key, boolean def) {
-        return sp(ctx).getBoolean(key, def);
+        try {
+            return sp(ctx).getBoolean(key, def);
+        } catch (ClassCastException e) {
+            return def;
+        }
     }
 
     public static void putBool(Context ctx, String key, boolean value) {
@@ -43,7 +58,11 @@ public final class Prefs {
     }
 
     public static long getLong(Context ctx, String key, long def) {
-        return sp(ctx).getLong(key, def);
+        try {
+            return sp(ctx).getLong(key, def);
+        } catch (ClassCastException e) {
+            return def;
+        }
     }
 
     public static void putLong(Context ctx, String key, long value) {

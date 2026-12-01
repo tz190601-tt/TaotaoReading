@@ -51,8 +51,8 @@ public final class RuleContext {
         this.source = source;
     }
 
-    /** 懒创建的 JS 引擎（jsLib 在引擎首次求值时执行一次）。 */
-    public JsEngine js() {
+    /** 懒创建的 JS 引擎（jsLib 在引擎首次求值时执行一次）。同步防并发首访建出两个引擎。 */
+    public synchronized JsEngine js() {
         if (jsEngine == null) {
             jsEngine = new JsEngine(this);
         }

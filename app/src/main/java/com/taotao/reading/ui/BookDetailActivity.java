@@ -49,7 +49,6 @@ public class BookDetailActivity extends Activity {
     private TextView readBtn;
     private BookDao bookDao;
     private long shelfBookId = -1;
-    private boolean detailLoaded;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -261,7 +260,15 @@ public class BookDetailActivity extends Activity {
     private void fetchDetail() {
         App.io().execute(() -> {
             BookSource src = loadSource();
-            if (src == null) return;
+            if (src == null) {
+                // 书源已被删除/损坏：给出明确文案，别让界面永远停在「正在加载详情…」
+                App.onMain(() -> {
+                    if (!isFinishing() && intro.isEmpty()) {
+                        introText.setText("书源不可用，暂无简介");
+                    }
+                });
+                return;
+            }
             SearchBook sb = new SearchBook();
             sb.name = name;
             sb.author = author;
@@ -274,7 +281,6 @@ public class BookDetailActivity extends Activity {
                 BookDetail d = SourceEngine.fetchDetail(src, sb);
                 App.onMain(() -> {
                     if (isFinishing()) return;
-                    detailLoaded = true;
                     if (d.tocUrl != null && !d.tocUrl.isEmpty()) tocUrl = d.tocUrl;
                     if (d.intro != null && !d.intro.isEmpty()) {
                         intro = d.intro;
@@ -299,28 +305,39 @@ public class BookDetailActivity extends Activity {
         addBtn.setEnabled(false);
         readBtn.setEnabled(false);
         App.io().execute(() -> {
-            Book b = new Book();
-            b.name = name;
-            b.author = author;
-            b.intro = intro;
-            b.coverUrl = coverUrl;
-            b.sourceUrl = sourceUrl;
-            b.bookUrl = bookUrl;
-            b.tocUrl = tocUrl == null ? bookUrl : tocUrl;
-            b.lastChapterTitle = lastChapter;
-            b.type = 1;
-            b.addTime = System.currentTimeMillis();
-            b.lastReadTime = 0;
-            long id = bookDao.insert(b);
-            App.onMain(() -> {
-                if (isFinishing()) return;
-                shelfBookId = id;
-                addBtn.setText("已在书架");
-                addBtn.setAlpha(0.55f);
-                readBtn.setEnabled(true);
-                Widgets.toast(this, "已加入书架");
-                if (thenRead) openReader(id);
-            });
+            try {
+                Book b = new Book();
+                b.name = name;
+                b.author = author;
+                b.intro = intro;
+                b.coverUrl = coverUrl;
+                b.sourceUrl = sourceUrl;
+                b.bookUrl = bookUrl;
+                b.tocUrl = tocUrl == null ? bookUrl : tocUrl;
+                b.lastChapterTitle = lastChapter;
+                b.type = 1;
+                b.addTime = System.currentTimeMillis();
+                b.lastReadTime = 0;
+                final long id = bookDao.insert(b);
+                App.onMain(() -> {
+                    if (isFinishing()) return;
+                    shelfBookId = id;
+                    addBtn.setText("已在书架");
+                    addBtn.setAlpha(0.55f);
+                    readBtn.setEnabled(true);
+                    Widgets.toast(this, "已加入书架");
+                    if (thenRead) openReader(id);
+                });
+            } catch (Exception e) {
+                // 1.0 审查修复：原实现无 try/catch，入库失败时异常被线程池吞掉，
+                // 两个按钮已置灰、界面永久卡死。失败必须恢复按钮并提示
+                App.onMain(() -> {
+                    if (isFinishing()) return;
+                    addBtn.setEnabled(true);
+                    readBtn.setEnabled(true);
+                    Widgets.toast(this, "加入书架失败，请重试");
+                });
+            }
         });
     }
 

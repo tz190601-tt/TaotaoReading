@@ -1,16 +1,52 @@
 package com.taotao.reading.util;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
  * 净化规则引擎（纯 JVM，零 Android 依赖）：把一组正则替换规则按顺序应用到文本。
  * 规则可能来自全局净化规则（data.ReplaceDao）或书源 ruleContent.replaceRegex。
  * 任何一条规则出错（非法正则等）只跳过该条，整体绝不抛异常。
+ *
+ * <p>防护：编译结果按 pattern 做 LRU 缓存（全局规则可达上千条，避免每章重复编译）；
+ * 每条规则的执行走 {@link RegexGuard} 的超时 CharSequence，灾难性回溯超时即跳过该条，
+ * 不会挂死阅读线程。</p>
  */
 public final class ReplaceRules {
 
     private ReplaceRules() {
+    }
+
+    /** 已编译 Pattern 的 LRU 缓存（键为 pattern 原文），多线程访问需同步。 */
+    private static final int PATTERN_CACHE_MAX = 256;
+    private static final Map<String, Pattern> PATTERN_CACHE =
+            new LinkedHashMap<String, Pattern>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Pattern> eldest) {
+                    return size() > PATTERN_CACHE_MAX;
+                }
+            };
+
+    /** 取缓存的编译结果；非法正则返回 null。 */
+    private static Pattern compileCached(String pattern) {
+        synchronized (PATTERN_CACHE) {
+            Pattern p = PATTERN_CACHE.get(pattern);
+            if (p != null) {
+                return p;
+            }
+        }
+        Pattern p;
+        try {
+            p = Pattern.compile(pattern);
+        } catch (Throwable e) {
+            return null;
+        }
+        synchronized (PATTERN_CACHE) {
+            PATTERN_CACHE.put(pattern, p);
+        }
+        return p;
     }
 
     /** 单条替换规则。 */
@@ -88,16 +124,14 @@ public final class ReplaceRules {
         if (pattern == null || pattern.isEmpty()) {
             return text;
         }
-        Pattern p;
-        try {
-            p = Pattern.compile(pattern);
-        } catch (Throwable e) {
+        Pattern p = compileCached(pattern);
+        if (p == null) {
             return text; // 非法正则跳过
         }
         try {
-            return p.matcher(text).replaceAll(replacement == null ? "" : replacement);
+            return RegexGuard.replaceAll(p, text, replacement == null ? "" : replacement);
         } catch (Throwable e) {
-            // replacement 中的非法 $ 引用等：跳过该条
+            // replacement 中的非法 $ 引用、正则超时（灾难性回溯）等：跳过该条
             return text;
         }
     }

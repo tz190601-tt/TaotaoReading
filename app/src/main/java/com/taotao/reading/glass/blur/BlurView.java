@@ -64,6 +64,10 @@ public class BlurView extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         blurController.setBlurAutoUpdate(false);
+        // 1.0 审查修复（vendor）：分离即销毁控制器释放算法资源
+        // （RenderScript 上下文/位图等），否则每次 attach/detach 循环泄漏一份；
+        // 重新 attach 后由宿主再次 setupWith 重建（本项目 GlassBars 即如此）
+        blurController.destroy();
     }
 
     @Override

@@ -45,6 +45,8 @@ public class SourcesPage extends PageView {
     private static final String PREF_KEY_GROUP_COLLAPSED = "src_group_collapsed_";
 
     private final SourceDao sourceDao;
+    /** reload 序号：连续 reload 时只认最后一次结果，防旧查询后到覆盖新状态。 */
+    private int reloadSeq = 0;
     private final List<SourceDao.SourceRow> rows = new ArrayList<>();
     /** 展示列表：GroupHeader 与 SourceRow 混合，由 rebuildDisplay() 按 rows + 折叠状态重建。 */
     private final List<Object> display = new ArrayList<>();
@@ -137,9 +139,11 @@ public class SourcesPage extends PageView {
     }
 
     public void reload() {
+        final int seq = ++reloadSeq;
         App.io().execute(() -> {
             List<SourceDao.SourceRow> all = sourceDao.listAll();
             App.onMain(() -> {
+                if (seq != reloadSeq || !isAttachedToWindow()) return; // 已有更新的 reload，旧结果丢弃
                 rows.clear();
                 rows.addAll(all);
                 rebuildDisplay();

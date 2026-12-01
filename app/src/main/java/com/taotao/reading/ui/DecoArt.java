@@ -33,34 +33,29 @@ public final class DecoArt {
 
     /** 粉色蝴蝶结（页头点缀 / 主题预览卡）。 */
     public static Drawable bow(Context ctx, float sizeDp) {
-        return new DecoDrawable(ctx, DecoDrawable.BOW, 0, sizeDp);
+        return new DecoDrawable(ctx, DecoDrawable.BOW, sizeDp);
     }
 
     /** 简笔小猫脸（空状态插图主角）。 */
     public static Drawable catFace(Context ctx, float sizeDp) {
-        return new DecoDrawable(ctx, DecoDrawable.CAT, 0, sizeDp);
+        return new DecoDrawable(ctx, DecoDrawable.CAT, sizeDp);
     }
 
-    /** 小爱心（指定颜色填充）。 */
-    public static Drawable heart(Context ctx, int color, float sizeDp) {
-        return new DecoDrawable(ctx, DecoDrawable.HEART, color, sizeDp);
-    }
+    // 1.0 清理：heart()/HEART 图形零调用（全局检索确认），连同 drawHeart 与
+    // 仅为它服务的 color 参数一并删除
 
     private static final class DecoDrawable extends Drawable {
         static final int BOW = 1;
         static final int CAT = 2;
-        static final int HEART = 3;
 
         private final int kind;
-        private final int color;
         private final int sizePx;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        DecoDrawable(Context ctx, int kind, int color, float sizeDp) {
+        DecoDrawable(Context ctx, int kind, float sizeDp) {
             this.kind = kind;
-            this.color = color;
             this.sizePx = Math.max(1, Dimen.dp(ctx, sizeDp));
             fill.setStyle(Paint.Style.FILL);
             stroke.setStyle(Paint.Style.STROKE);
@@ -76,10 +71,10 @@ public final class DecoArt {
 
         @Override
         public ConstantState getConstantState() {
-            final int k = kind, c = color, s = sizePx;
+            final int k = kind, s = sizePx;
             return new ConstantState() {
                 @Override public Drawable newDrawable() {
-                    DecoDrawable d = new DecoDrawable(k, c, s);
+                    DecoDrawable d = new DecoDrawable(k, s);
                     return d;
                 }
                 @Override public int getChangingConfigurations() { return 0; }
@@ -87,9 +82,8 @@ public final class DecoArt {
         }
 
         // 直接按像素尺寸构造（供 ConstantState 复制）
-        private DecoDrawable(int kind, int color, int sizePx) {
+        private DecoDrawable(int kind, int sizePx) {
             this.kind = kind;
-            this.color = color;
             this.sizePx = Math.max(1, sizePx);
             fill.setStyle(Paint.Style.FILL);
             stroke.setStyle(Paint.Style.STROKE);
@@ -102,10 +96,12 @@ public final class DecoArt {
 
         @Override public void setAlpha(int alpha) {
             fill.setAlpha(alpha); stroke.setAlpha(alpha); line.setAlpha(alpha);
+            invalidateSelf();
         }
 
         @Override public void setColorFilter(ColorFilter cf) {
             fill.setColorFilter(cf); stroke.setColorFilter(cf); line.setColorFilter(cf);
+            invalidateSelf();
         }
 
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
@@ -126,7 +122,6 @@ public final class DecoArt {
             switch (kind) {
                 case BOW: drawBow(canvas, 24f, 24f, 1f); break;
                 case CAT: drawCat(canvas); break;
-                case HEART: drawHeart(canvas, 24f, 25f, 1f, color); break;
                 default: break;
             }
             canvas.restore();
@@ -261,23 +256,6 @@ public final class DecoArt {
 
             // 右耳蝴蝶结（缩小版，落在右耳根部）
             drawBow(c, 36.5f, 9.5f, 0.42f);
-        }
-
-        /** 小爱心：两瓣贝塞尔 + 尖角收尾。 */
-        private void drawHeart(Canvas c, float cx, float cy, float scale, int color) {
-            c.save();
-            c.translate(cx, cy);
-            c.scale(scale, scale);
-            c.translate(-24f, -24f);
-            Path h = new Path();
-            h.moveTo(24f, 38f);
-            h.cubicTo(8f, 26f, 7f, 15f, 13.5f, 11.6f);
-            h.cubicTo(18.4f, 9f, 23f, 12.4f, 24f, 17f);
-            h.cubicTo(25f, 12.4f, 29.6f, 9f, 34.5f, 11.6f);
-            h.cubicTo(41f, 15f, 40f, 26f, 24f, 38f);
-            fill.setColor(color != 0 ? color : PINK_FILL);
-            c.drawPath(h, fill);
-            c.restore();
         }
     }
 }

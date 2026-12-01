@@ -97,6 +97,10 @@ public final class PreDrawBlurController implements BlurController {
 
         blurView.setWillNotDraw(false);
         SizeScaler.Size bitmapSize = sizeScaler.scale(measuredWidth, measuredHeight);
+        // 1.0 审查修复（vendor）：尺寸变化反复 init 时先回收旧位图，避免逐次泄漏
+        if (internalBitmap != null && !internalBitmap.isRecycled()) {
+            internalBitmap.recycle();
+        }
         internalBitmap = Bitmap.createBitmap(bitmapSize.width, bitmapSize.height, blurAlgorithm.getSupportedBitmapConfig());
         internalCanvas = new BlurViewCanvas(internalBitmap);
         initialized = true;

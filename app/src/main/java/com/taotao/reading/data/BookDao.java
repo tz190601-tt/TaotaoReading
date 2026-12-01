@@ -168,8 +168,8 @@ public class BookDao {
     /** 保存整本书的章节：先清后批量插入，单事务完成。 */
     public void saveChapters(long bookId, List<Chapter> chapters) {
         synchronized (LOCK) {
-            SQLiteDatabase d = db();
             try {
+                SQLiteDatabase d = db();
                 d.beginTransaction();
                 try {
                     d.delete("chapters", "book_id=?",

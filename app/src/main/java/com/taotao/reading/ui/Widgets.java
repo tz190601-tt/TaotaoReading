@@ -216,6 +216,8 @@ public final class Widgets {
             tip.animate().alpha(1f).translationY(0f)
                     .setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
             tip.postDelayed(() -> {
+                // 宿主已销毁/提示条已分离时直接放弃移除动作，不对死窗口做动画
+                if (!tip.isAttachedToWindow()) return;
                 try {
                     tip.animate().alpha(0f).setDuration(200)
                             .withEndAction(() -> frame.removeView(tip)).start();

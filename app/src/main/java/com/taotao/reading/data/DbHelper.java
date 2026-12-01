@@ -88,4 +88,10 @@ public class DbHelper extends SQLiteOpenHelper {
             db.execSQL(SQL_REPLACE_RULES);
         }
     }
+
+    @Override
+    public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        // 降级安装旧版时不抛异常：v2 只是多一张 replace_rules 表，
+        // 旧版不读它即可，保留数据不删表。
+    }
 }

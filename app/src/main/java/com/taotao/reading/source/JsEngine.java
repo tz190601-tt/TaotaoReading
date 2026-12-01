@@ -5,6 +5,7 @@ import com.taotao.reading.util.Json;
 
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
+import org.mozilla.javascript.ClassShutter;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ContextFactory;
 import org.mozilla.javascript.NativeArray;
@@ -38,6 +39,13 @@ import java.util.Map;
  * 指令计数观察者实现单次求值超时（默认见 {@link RuleContext#jsTimeoutMs}）；
  * 任何异常 / 超时都被吞掉并返回 null，绝不向上抛、绝不拖死调用线程之外的
  * 逻辑（求值在调用方后台线程同步执行，超时后立即放弃本次结果）。</p>
+ *
+ * <p>沙箱：书源是用户从网络导入的第三方不可信规则，等同外来代码。
+ * Context 装有 {@link #SANDBOX_SHUTTER} 白名单 ClassShutter：脚本只能触达
+ * jsoup 解析对象、本类的 java 桥对象与极少数安全 JDK 类；Runtime/ProcessBuilder/
+ * File/反射/ClassLoader/Android API 等一律不可见，杜绝经 Packages 或
+ * getClass().forName(...) 逃逸到任意 Java 代码执行。JavaBridge 的网络调用
+ * 超时受本次求值剩余 deadline 约束，阻塞型 Java 调用也不能绕过 JS 超时。</p>
  */
 public final class JsEngine {
 
@@ -48,6 +56,64 @@ public final class JsEngine {
         }
     }
 
+    /**
+     * 沙箱白名单：只有这些类对书源脚本可见，其余（默认拒绝）包括
+     * java.lang.Runtime/ProcessBuilder/System/Class/ClassLoader/Thread、
+     * java.io/java.nio.file（文件系统）、java.lang.reflect、javax.script、
+     * android.* 与 org.mozilla.*（Rhino 内部，防二次逃逸）。
+     * jsoup 整包放行：它是纯解析库，脚本对 result 调用 select/text 等方法
+     * 需要其类型可见（其 connect 的网络能力与已授予的 java.ajax 等价）。
+     */
+    private static final ClassShutter SANDBOX_SHUTTER = new ClassShutter() {
+        @Override
+        public boolean visibleToScripts(String fullClassName) {
+            if (fullClassName.startsWith("org.jsoup.")) {
+                return true;
+            }
+            if (fullClassName.startsWith("com.taotao.reading.source.JsEngine")) {
+                return true; // JavaBridge / JsResponse 等桥对象
+            }
+            switch (fullClassName) {
+                // JS 互操作中常见的安全 JDK 类型
+                case "java.lang.Object":
+                case "java.lang.String":
+                case "java.lang.StringBuilder":
+                case "java.lang.StringBuffer":
+                case "java.lang.Boolean":
+                case "java.lang.Character":
+                case "java.lang.Byte":
+                case "java.lang.Short":
+                case "java.lang.Integer":
+                case "java.lang.Long":
+                case "java.lang.Float":
+                case "java.lang.Double":
+                case "java.lang.Number":
+                case "java.lang.Math":
+                case "java.lang.CharSequence":
+                case "java.lang.Comparable":
+                case "java.lang.Iterable":
+                case "java.util.ArrayList":
+                case "java.util.LinkedList":
+                case "java.util.HashMap":
+                case "java.util.LinkedHashMap":
+                case "java.util.TreeMap":
+                case "java.util.HashSet":
+                case "java.util.LinkedHashSet":
+                case "java.util.TreeSet":
+                case "java.util.Date":
+                case "java.util.List":
+                case "java.util.Map":
+                case "java.util.Set":
+                case "java.util.Collection":
+                case "java.util.Iterator":
+                case "java.util.Map$Entry":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    };
+
     /** 带超时观察的 ContextFactory（全局单例）。 */
     private static final ContextFactory FACTORY = new ContextFactory() {
         @Override
@@ -57,6 +123,7 @@ public final class JsEngine {
             cx.setOptimizationLevel(-1);
             cx.setLanguageVersion(Context.VERSION_ES6);
             cx.setInstructionObserverThreshold(4096);
+            cx.setClassShutter(SANDBOX_SHUTTER);
             return cx;
         }
 
@@ -267,8 +334,15 @@ public final class JsEngine {
      * {@code result.xxx}、{@code result[0]} 可用）；jsoup Element/Elements
      * 与标量经 javaToJS 包装（JS 可直接调用其 Java 方法，如 result.text()）。
      */
+    /** Java↔JS 转换的递归深度上限：JS 可构造自引用对象（a.self=a），无上限会深递归。 */
+    private static final int MAX_CONVERT_DEPTH = 32;
+
     static Object toJs(Context cx, Object value) {
-        if (value == null) {
+        return toJs(cx, value, 0);
+    }
+
+    private static Object toJs(Context cx, Object value, int depth) {
+        if (value == null || depth > MAX_CONVERT_DEPTH) {
             return null;
         }
         if (value instanceof Map) {
@@ -277,7 +351,7 @@ public final class JsEngine {
                 if (e.getKey() == null) {
                     continue;
                 }
-                Object v = toJs(cx, e.getValue());
+                Object v = toJs(cx, e.getValue(), depth + 1);
                 obj.put(String.valueOf(e.getKey()), obj, v == null ? Undefined.instance : v);
             }
             return obj;
@@ -286,7 +360,7 @@ public final class JsEngine {
             List<?> list = (List<?>) value;
             Object[] items = new Object[list.size()];
             for (int i = 0; i < list.size(); i++) {
-                Object v = toJs(cx, list.get(i));
+                Object v = toJs(cx, list.get(i), depth + 1);
                 items[i] = v == null ? Undefined.instance : v;
             }
             return cx.newArray(SCOPE_HOLDER.get(), items);
@@ -306,11 +380,15 @@ public final class JsEngine {
 
     /** JS 返回值转回 Java：NativeObject→Map、NativeArray→List、Wrapper 解包。 */
     static Object fromJs(Object value) {
-        if (value == null || value instanceof Undefined) {
+        return fromJs(value, 0);
+    }
+
+    private static Object fromJs(Object value, int depth) {
+        if (value == null || value instanceof Undefined || depth > MAX_CONVERT_DEPTH) {
             return null;
         }
         if (value instanceof Wrapper) {
-            return fromJs(((Wrapper) value).unwrap());
+            return fromJs(((Wrapper) value).unwrap(), depth + 1);
         }
         if (value instanceof NativeArray) {
             NativeArray arr = (NativeArray) value;
@@ -321,7 +399,7 @@ public final class JsEngine {
                 if (item == Scriptable.NOT_FOUND) {
                     continue;
                 }
-                out.add(fromJs(item));
+                out.add(fromJs(item, depth + 1));
             }
             return out;
         }
@@ -330,7 +408,7 @@ public final class JsEngine {
             NativeObject obj = (NativeObject) value;
             for (Object id : obj.getIds()) {
                 if (id instanceof String) {
-                    out.put((String) id, fromJs(obj.get((String) id, obj)));
+                    out.put((String) id, fromJs(obj.get((String) id, obj), depth + 1));
                 }
             }
             return out;
@@ -357,6 +435,29 @@ public final class JsEngine {
 
         JavaBridge(RuleContext ctx) {
             this.ctx = ctx;
+        }
+
+        /**
+         * 本次网络调用的超时：取「JS 求值剩余 deadline」与单次上限的较小者。
+         * 指令观察者只能在 JS 指令间触发，挡不住阻塞在 Java 网络调用里的脚本
+         * （循环 java.ajax 每次 15 秒可无限叠加）；让 Http 超时随 deadline 收缩，
+         * 到期后调用快速失败，脚本回到 JS 层即被观察者掐断。
+         *
+         * @return 超时毫秒；-1 表示 deadline 已过，调用方应直接放弃本次请求
+         */
+        private int httpTimeoutMs() {
+            Context cx = Context.getCurrentContext();
+            if (cx != null) {
+                Object deadline = cx.getThreadLocal("deadlineMs");
+                if (deadline instanceof Long) {
+                    long remain = (Long) deadline - System.currentTimeMillis();
+                    if (remain <= 0) {
+                        return -1;
+                    }
+                    return (int) Math.min(JS_HTTP_TIMEOUT_MS, Math.max(300L, remain));
+                }
+            }
+            return JS_HTTP_TIMEOUT_MS;
         }
 
         private Map<String, String> sourceHeaders() {
@@ -388,8 +489,12 @@ public final class JsEngine {
             if (url == null || url.isEmpty()) {
                 return "";
             }
+            int timeout = httpTimeoutMs();
+            if (timeout < 0) {
+                return "";
+            }
             try {
-                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), JS_HTTP_TIMEOUT_MS);
+                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout);
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
@@ -401,8 +506,12 @@ public final class JsEngine {
             if (url == null || url.isEmpty()) {
                 return new JsResponse(null);
             }
+            int timeout = httpTimeoutMs();
+            if (timeout < 0) {
+                return new JsResponse(null);
+            }
             try {
-                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), JS_HTTP_TIMEOUT_MS);
+                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout);
                 return new JsResponse(resp);
             } catch (Exception e) {
                 return new JsResponse(null);
@@ -418,9 +527,12 @@ public final class JsEngine {
             if (url == null || url.isEmpty()) {
                 return "";
             }
+            int timeout = httpTimeoutMs();
+            if (timeout < 0) {
+                return "";
+            }
             try {
-                Http.Response resp = Http.get(absUrl(url), mergeHeaders(headersJson),
-                        JS_HTTP_TIMEOUT_MS);
+                Http.Response resp = Http.get(absUrl(url), mergeHeaders(headersJson), timeout);
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
@@ -436,9 +548,13 @@ public final class JsEngine {
             if (url == null || url.isEmpty()) {
                 return "";
             }
+            int timeout = httpTimeoutMs();
+            if (timeout < 0) {
+                return "";
+            }
             try {
                 Http.Response resp = Http.request(absUrl(url), "POST",
-                        mergeHeaders(headersJson), body, null, JS_HTTP_TIMEOUT_MS);
+                        mergeHeaders(headersJson), body, null, timeout);
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
@@ -446,7 +562,8 @@ public final class JsEngine {
         }
 
         private String absUrl(String url) {
-            if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (url.regionMatches(true, 0, "http://", 0, 7)
+                    || url.regionMatches(true, 0, "https://", 0, 8)) {
                 return url;
             }
             String resolved = SourceEngine.resolve(ctx.baseUrl, url);

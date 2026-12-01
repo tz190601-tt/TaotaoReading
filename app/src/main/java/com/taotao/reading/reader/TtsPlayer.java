@@ -16,8 +16,10 @@ import java.util.Locale;
  *
  * <p>状态机：IDLE / SPEAKING / PAUSED。初始化异步，任何异常都走
  * {@link Listener#onUnavailable(String)}，绝不向外抛。所有 Listener 回调都切到主线程。
- * utteranceId 用片段下标字符串；onStart 记当前片，onDone 补排一片，
- * 最后一片 onDone 回调 onFinished。onError 按「跳过该片」处理防卡死。</p>
+ * utteranceId 用「播放代次:片段下标」；每次 beginAt 重排时代次自增，
+ * 迟到的旧代次回调一律丢弃（防重播/切段后误判读完或多补排）。
+ * onStart 记当前片，onDone 补排一片，最后一片 onDone 回调 onFinished。
+ * onError 与 speak() 同步失败都按「跳过该片」处理防卡死。</p>
  */
 public class TtsPlayer {
 
@@ -41,6 +43,8 @@ public class TtsPlayer {
     private TextToSpeech tts;
     private boolean ready = false;
     private boolean unavailable = false;
+    private boolean destroyed = false;
+    private int generation = 0;
     private int state = STATE_IDLE;
 
     private List<TtsSegmenter.Segment> segments;
@@ -74,6 +78,14 @@ public class TtsPlayer {
     }
 
     private void handleInit(int status) {
+        if (destroyed) {
+            // shutdown 已先行：迟到的初始化回调直接释放引擎、静默返回
+            if (tts != null) {
+                try { tts.shutdown(); } catch (Throwable ignored) {}
+                tts = null;
+            }
+            return;
+        }
         if (status != TextToSpeech.SUCCESS || tts == null) {
             unavailable = true;
             postUnavailable("设备缺少中文语音数据或语音引擎不可用");
@@ -119,6 +131,12 @@ public class TtsPlayer {
     // ---------- 播放控制 ----------
 
     public void start(List<TtsSegmenter.Segment> segs, int fromIndex, float speechRate) {
+        if (destroyed) {
+            // 已 shutdown 的播放器不再接受播放：明确回调不可用，
+            // 而不是走「暂存待就绪」分支永远等不到 onInit
+            postUnavailable("朗读已关闭");
+            return;
+        }
         if (segs == null || segs.isEmpty()) return;
         rate = speechRate > 0 ? speechRate : 1.0f;
         if (!ready || tts == null) {
@@ -137,6 +155,7 @@ public class TtsPlayer {
     /** 从下标 at 重新起播：FLUSH 首片 + ADD 预排至窗口上限。调用方须保证 ready。 */
     private void beginAt(int at) {
         if (tts == null || segments == null || segments.isEmpty()) return;
+        generation++; // 新一轮排队：旧队列 utterance 的迟到回调按代次丢弃
         try { tts.setSpeechRate(rate); } catch (Throwable ignored) {}
         state = STATE_SPEAKING;
         currentIndex = at;
@@ -147,15 +166,34 @@ public class TtsPlayer {
         }
     }
 
+    private String utteranceId(int idx) {
+        return generation + ":" + idx;
+    }
+
     private void speakNext(int queueMode) {
-        if (tts == null || segments == null || nextToQueue < 0 || nextToQueue >= segments.size()) return;
-        int idx = nextToQueue;
-        nextToQueue++;
-        try {
-            Bundle params = new Bundle();
-            tts.speak(segments.get(idx).text, queueMode, params, String.valueOf(idx));
-        } catch (Throwable ignored) {
-            // 单片 speak 失败不应崩溃；进度回调缺失时由 onError/后续片兜底
+        // speak() 同步返回 ERROR（或抛异常）时该片不会有任何进度回调：
+        // 按「该片出错」就地处理——跳过补排下一片；最后一片失败则收尾，
+        // 避免队列里一片都没有却永远停在 SPEAKING 的无声卡死
+        while (tts != null && segments != null
+                && nextToQueue >= 0 && nextToQueue < segments.size()) {
+            int idx = nextToQueue;
+            nextToQueue++;
+            int rc;
+            try {
+                Bundle params = new Bundle();
+                rc = tts.speak(segments.get(idx).text, queueMode, params, utteranceId(idx));
+            } catch (Throwable e) {
+                rc = TextToSpeech.ERROR;
+            }
+            if (rc != TextToSpeech.ERROR) {
+                return;
+            }
+            if (idx >= segments.size() - 1) {
+                state = STATE_IDLE;
+                if (listener != null) listener.onStopped();
+                return;
+            }
+            queueMode = TextToSpeech.QUEUE_ADD; // 首片 FLUSH 已失败，后续改追加
         }
     }
 
@@ -176,7 +214,11 @@ public class TtsPlayer {
         if (segments == null || segments.isEmpty()) return;
         int target = currentIndex + 1;
         if (target >= segments.size()) return;
-        if (state == STATE_PAUSED) { currentIndex = target; return; }
+        if (state == STATE_PAUSED) {
+            currentIndex = target;
+            notifySegmentSelected(target); // 暂停态切段也要让 UI 跟随，否则像按钮失效
+            return;
+        }
         if (!ready || tts == null) return;
         beginAt(target);
     }
@@ -184,9 +226,19 @@ public class TtsPlayer {
     public void prev() {
         if (segments == null || segments.isEmpty()) return;
         int target = Math.max(0, currentIndex - 1);
-        if (state == STATE_PAUSED) { currentIndex = target; return; }
+        if (state == STATE_PAUSED) {
+            currentIndex = target;
+            notifySegmentSelected(target);
+            return;
+        }
         if (!ready || tts == null) return;
         beginAt(target);
+    }
+
+    private void notifySegmentSelected(final int idx) {
+        main.post(new Runnable() {
+            @Override public void run() { if (listener != null) listener.onSegmentStart(idx); }
+        });
     }
 
     public void setRate(float newRate) {
@@ -205,6 +257,7 @@ public class TtsPlayer {
     }
 
     public void shutdown() {
+        destroyed = true;
         stop();
         try { if (tts != null) tts.shutdown(); } catch (Throwable ignored) {}
         tts = null;
@@ -220,14 +273,33 @@ public class TtsPlayer {
 
     // ---------- Utterance 回调（可能在非主线程，切主线程处理） ----------
 
+    /** 解析 utteranceId 的代次部分；格式不符（旧格式/外部 id）返回 -1。 */
+    private static int parseGeneration(String utteranceId) {
+        if (utteranceId == null) return -1;
+        int colon = utteranceId.indexOf(':');
+        if (colon <= 0) return -1;
+        try { return Integer.parseInt(utteranceId.substring(0, colon)); }
+        catch (Exception e) { return -1; }
+    }
+
+    /** 解析 utteranceId 的片段下标部分；格式不符返回 -1。 */
     private static int parseIndex(String utteranceId) {
-        try { return Integer.parseInt(utteranceId); } catch (Exception e) { return -1; }
+        if (utteranceId == null) return -1;
+        int colon = utteranceId.indexOf(':');
+        String tail = colon < 0 ? utteranceId : utteranceId.substring(colon + 1);
+        try { return Integer.parseInt(tail); } catch (Exception e) { return -1; }
+    }
+
+    /** 代次校验：重排（beginAt）后旧队列的迟到回调代次不符，直接丢弃。 */
+    private boolean isCurrentGeneration(String utteranceId) {
+        return parseGeneration(utteranceId) == generation;
     }
 
     private void handleStart(final String utteranceId) {
         main.post(new Runnable() {
             @Override public void run() {
                 if (state != STATE_SPEAKING) return;
+                if (!isCurrentGeneration(utteranceId)) return;
                 int idx = parseIndex(utteranceId);
                 if (idx < 0) return;
                 currentIndex = idx;
@@ -240,6 +312,7 @@ public class TtsPlayer {
         main.post(new Runnable() {
             @Override public void run() {
                 if (state != STATE_SPEAKING || segments == null) return;
+                if (!isCurrentGeneration(utteranceId)) return;
                 int idx = parseIndex(utteranceId);
                 if (idx < 0) return;
                 if (idx >= segments.size() - 1) {
@@ -257,6 +330,7 @@ public class TtsPlayer {
         main.post(new Runnable() {
             @Override public void run() {
                 if (state != STATE_SPEAKING || segments == null) return;
+                if (!isCurrentGeneration(utteranceId)) return;
                 int idx = parseIndex(utteranceId);
                 if (idx < 0) return;
                 if (idx >= segments.size() - 1) {

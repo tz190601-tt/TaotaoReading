@@ -25,7 +25,11 @@ find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac -source 17 -target 17 -cp "$JAR:$LIBS" -d "$OUT/classes" @"$OUT/sources.txt"
 
 # 3) 转 DEX（libs jar 一并打入）
-d8 --lib "$JAR" --output "$OUT" $(find "$OUT/classes" -name '*.class') app/libs/*.jar
+# 1.0 清理：JVM 自测类（*Test，含内部类）只参与测试编译，不打进 APK
+# ——生产代码零引用（已全局检索确认），排除后包体更干净
+d8 --lib "$JAR" --output "$OUT" \
+  $(find "$OUT/classes" -name '*.class' ! -name '*Test.class' ! -name '*Test$*.class') \
+  app/libs/*.jar
 
 # 4) 合并 dex、zipalign、签名
 cp "$OUT/base.apk" "$OUT/unsigned.apk"

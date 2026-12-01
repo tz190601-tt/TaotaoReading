@@ -96,10 +96,10 @@ public final class Icons {
         }
 
         @Override
-        public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
 
         @Override
-        public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
+        public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); invalidateSelf(); }
 
         @Override
         public int getOpacity() { return PixelFormat.TRANSLUCENT; }

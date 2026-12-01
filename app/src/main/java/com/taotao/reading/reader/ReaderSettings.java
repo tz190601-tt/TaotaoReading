@@ -51,7 +51,19 @@ public class ReaderSettings {
             }
             s.pageAnim = sp.getInt("pageAnim", s.pageAnim);
         } catch (Exception ignored) {}
+        // 持久化值防篡改/防旧版异常数据：夹回设置面板的合法范围，
+        // 否则负字号/超大行距会让分页得到空页、阅读页全白（theme 已有 clampTheme）
+        // 范围与设置面板 SeekBar 一致：字号 14~26、行距 1.2~2.2、边距 8~40
+        s.fontSizeSp = clampFloat(s.fontSizeSp, 14f, 26f, 18f);
+        s.lineSpacing = clampFloat(s.lineSpacing, 1.2f, 2.2f, 1.7f);
+        if (s.marginDp < 8 || s.marginDp > 40) s.marginDp = 20;
+        if (s.pageAnim < 0 || s.pageAnim > 2) s.pageAnim = 0;
         return s;
+    }
+
+    private static float clampFloat(float v, float min, float max, float fallback) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return fallback;
+        return Math.max(min, Math.min(max, v));
     }
 
     public void save(Context c) {

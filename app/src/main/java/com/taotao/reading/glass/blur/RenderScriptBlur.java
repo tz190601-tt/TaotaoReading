@@ -1,5 +1,6 @@
 package com.taotao.reading.glass.blur;
 
+import static java.lang.Math.max;
 import static java.lang.Math.min;
 
 import android.content.Context;
@@ -62,7 +63,8 @@ public class RenderScriptBlur implements BlurAlgorithm {
                 lastBitmapHeight = bitmap.getHeight();
             }
 
-            blurScript.setRadius(min(blurRadius, 25f));
+            // 1.0 审查修复（vendor）：半径须落在 (0, 25]，≤0 时 setRadius 直接抛异常
+            blurScript.setRadius(min(max(blurRadius, 0.1f), 25f));
             blurScript.setInput(inAllocation);
             //do not use inAllocation in forEach. it will cause visual artifacts on blurred Bitmap
             blurScript.forEach(outAllocation);
@@ -83,7 +85,10 @@ public class RenderScriptBlur implements BlurAlgorithm {
         renderScript.destroy();
         if (outAllocation != null) {
             outAllocation.destroy();
+            outAllocation = null; // 1.0 审查修复（vendor）：置空防销毁后误用已释放的 Allocation
         }
+        lastBitmapWidth = -1;
+        lastBitmapHeight = -1;
     }
 
     @Override

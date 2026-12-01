@@ -42,10 +42,13 @@ public class MainActivity extends Activity {
     private GlassTabBar tabBar;
     private BookshelfPage bookshelfPage;
     private SourcesPage sourcesPage;
+    /** 本实例 onCreate 时应用的主题指纹（实例级，防被子 Activity 的 apply 污染）。 */
+    private String myThemeStamp = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         Design.apply(this);
+        myThemeStamp = Design.currentStamp(this);
         setTheme(Design.dark ? R.style.AppTheme_Dark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
         setupEdgeToEdge();
@@ -157,7 +160,11 @@ public class MainActivity extends Activity {
         if (currentPage >= 0) {
             PageView old = pages[currentPage];
             old.animate().alpha(0f).setDuration(120).withEndAction(() -> {
-                old.setVisibility(View.GONE);
+                // 快速连切（A→B→A）时 old 可能已重新成为当前页，
+                // 无条件 GONE 会把正在显示的页面藏掉造成白屏，故先校验
+                if (pages[currentPage] != old) {
+                    old.setVisibility(View.GONE);
+                }
                 old.setAlpha(1f);
             }).start();
         }
@@ -178,9 +185,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 主题/明暗在主题页等处被改动后，回到主界面自动重建让四页与底栏立即生效
-        if (!Design.appliedStamp.isEmpty()
-                && !Design.appliedStamp.equals(Design.currentStamp(this))) {
+        // 主题/明暗在主题页等处被改动后，回到主界面自动重建让四页与底栏立即生效。
+        // 比对用本实例保存的指纹：全局静态会被子 Activity 的 apply() 刷新而误判。
+        if (!myThemeStamp.isEmpty()
+                && !myThemeStamp.equals(Design.currentStamp(this))) {
             recreate();
             return;
         }

@@ -50,6 +50,12 @@ public class ReaderView extends View {
     private ValueAnimator animator;
     private float shiftX = 0f;       // 当前绘制平移（拖动或动画驱动）
     private boolean animating = false;
+    /** 本轮动画是否被 cancel：ValueAnimator.cancel() 会连带触发 onAnimationEnd，
+     *  靠它区分「自然结束（切页）」与「被取消（不切页）」。 */
+    private boolean animCancelled = false;
+    /** 首帧布局前 setContent 暂存的续读偏移：零尺寸时分页无从谈起，
+     *  记下来等 onSizeChanged 首次有尺寸时用它分页，避免续读位置丢失。 */
+    private int pendingOffset = -1;
     private int animDir = 0;         // -1 下一页, +1 上一页
     private float downX, downY, lastX;
     private long downTime;
@@ -130,7 +136,14 @@ public class ReaderView extends View {
     }
 
     private void repaginate(int keepOffset) {
-        if (getWidth() <= 0 || getHeight() <= 0) { pages = new ArrayList<Paginator.Page>(); currentPage = 0; invalidate(); return; }
+        if (getWidth() <= 0 || getHeight() <= 0) {
+            pendingOffset = keepOffset;
+            pages = new ArrayList<Paginator.Page>();
+            currentPage = 0;
+            invalidate();
+            return;
+        }
+        pendingOffset = -1;
         pages = Paginator.paginate(text, measurer, contentW(), lineHeightPx(), contentH());
         currentPage = 0;
         for (int i = 0; i < pages.size(); i++) {
@@ -142,7 +155,16 @@ public class ReaderView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
-        if ((w != ow || h != oh) && text != null && !text.isEmpty()) repaginate(getCurrentPageStartOffset());
+        if ((w != ow || h != oh) && text != null && !text.isEmpty()) {
+            // 首次有尺寸且此前零尺寸时暂存过续读偏移：用它分页而不是章首
+            repaginate(pendingOffset >= 0 ? pendingOffset : getCurrentPageStartOffset());
+        }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        // 销毁/分离时停掉翻页动画，避免结束回调打到已分离的 View 与宿主
+        cancelAnim();
+        super.onDetachedFromWindow();
     }
 
     public int getCurrentPageStartOffset() {
@@ -201,7 +223,7 @@ public class ReaderView extends View {
     private void startAnim(final int dir, float fromShift) {
         final int target = currentPage - dir; // dir=-1 -> +1 页
         if (target < 0 || target >= pages.size()) { startRebound(fromShift); return; }
-        animating = true; animDir = dir;
+        animating = true; animDir = dir; animCancelled = false;
         final float end = dir < 0 ? -getWidth() : getWidth();
         animator = ValueAnimator.ofFloat(fromShift, end);
         animator.setDuration(250);
@@ -211,17 +233,26 @@ public class ReaderView extends View {
         });
         animator.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(android.animation.Animator a) {
-                currentPage = target; shiftX = 0f; animating = false; animDir = 0;
-                invalidate();
-                if (listener != null) listener.onPageChanged(currentPage, pages.size());
+                shiftX = 0f; animating = false; animDir = 0;
+                // cancel 也会走到这里：被取消时不切页、不回调（cancelAnim 语义是放弃本次翻页）
+                if (!animCancelled) {
+                    currentPage = target;
+                    invalidate();
+                    if (listener != null) listener.onPageChanged(currentPage, pages.size());
+                } else {
+                    invalidate();
+                }
             }
-            @Override public void onAnimationCancel(android.animation.Animator a) { shiftX = 0f; animating = false; }
+            @Override public void onAnimationCancel(android.animation.Animator a) {
+                animCancelled = true;
+                shiftX = 0f; animating = false;
+            }
         });
         animator.start();
     }
     private void startRebound(float fromShift) {
         if (fromShift == 0f) return;
-        animating = true;
+        animating = true; animCancelled = false;
         animator = ValueAnimator.ofFloat(fromShift, 0f);
         animator.setDuration(180);
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -259,7 +290,7 @@ public class ReaderView extends View {
             startCurlAnim(curlC.x, curlC.y, false, 180);
             return;
         }
-        animating = true;
+        animating = true; animCancelled = false;
         final float sx = curlP.x, sy = curlP.y;
         final float ex = endX, ey = endY;
         animator = ValueAnimator.ofFloat(0f, 1f);
@@ -275,7 +306,8 @@ public class ReaderView extends View {
         animator.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(android.animation.Animator a) {
                 animating = false; curlActive = false;
-                if (complete) {
+                // 与滑动路径一致：被 cancel 时不切页（此前注释与实现不符，cancel 实际会切页）
+                if (complete && !animCancelled) {
                     currentPage = target;
                     invalidate();
                     if (listener != null) listener.onPageChanged(currentPage, pages.size());
@@ -284,6 +316,7 @@ public class ReaderView extends View {
                 }
             }
             @Override public void onAnimationCancel(android.animation.Animator a) {
+                animCancelled = true;
                 animating = false; curlActive = false; invalidate();
             }
         });

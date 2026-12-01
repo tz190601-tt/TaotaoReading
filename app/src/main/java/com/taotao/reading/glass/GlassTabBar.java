@@ -363,6 +363,10 @@ public class GlassTabBar extends FrameLayout {
         applyMaterial(); // 圆角 = 高度/2，随尺寸刷新背景与描边
         if (!springRunning && !dragging) {
             snapIndicatorToSelected();
+        } else if (springRunning && selectedIndex >= 0 && itemWidth > 0) {
+            // 1.0 审查修复：弹簧运行中尺寸变化（如旋转）时目标仍是旧几何位置，
+            // 指示器会停在错位处；按新几何重算当前选中项的目标
+            springTarget = indicatorLeftFor(selectedIndex);
         }
     }
 
@@ -441,6 +445,16 @@ public class GlassTabBar extends FrameLayout {
             float accel = -SPRING_STIFFNESS * (springX - springTarget) - damping * springVelocity;
             springVelocity += accel * h;
             springX += springVelocity * h;
+        }
+        // 数值自检：任何一帧算出 NaN/Inf（异常步长或外部改写状态）立即吸附到目标收尾，
+        // 避免指示器永久消失且弹簧永不收敛
+        if (Float.isNaN(springX) || Float.isInfinite(springX)
+                || Float.isNaN(springVelocity) || Float.isInfinite(springVelocity)) {
+            springX = springTarget;
+            springVelocity = 0f;
+            applyIndicatorX(springX);
+            springRunning = false;
+            return;
         }
         applyIndicatorX(springX);
         // 收敛判定：位置与速度都足够小则吸附结束

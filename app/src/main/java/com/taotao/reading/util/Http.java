@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.Charset;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -20,7 +19,9 @@ import java.util.zip.GZIPInputStream;
  *   <li>非 2xx 不抛异常，照常返回 Response（body 读 error stream）。</li>
  *   <li>仅网络层错误（连接失败、超时等）抛 IOException。</li>
  *   <li>GET 依赖 HttpURLConnection 自动跟随重定向；POST 等带 body 的请求手动处理
- *       301/302/303（转 GET、丢弃 body），最多跟随 5 次。</li>
+ *       301/302/303（转 GET、丢弃 body）与 307/308（保持方法与 body），最多跟随 5 次。</li>
+ *   <li>仅接受 http/https URL，其余协议抛 IOException；响应体（含 gzip 解压后）
+ *       上限 {@link #MAX_BODY_BYTES} 字节，超限抛 IOException，防止恶意站点大响应/gzip 炸弹 OOM。</li>
  *   <li>解码优先级：charset 参数 &gt; Content-Type 的 charset &gt; body 前 4KB 内
  *       meta charset 嗅探 &gt; UTF-8。GB2312 统一映射为 GBK 解码。</li>
  * </ul>
@@ -35,6 +36,8 @@ public final class Http {
 
     private static final int MAX_REDIRECTS = 5;
     private static final int SNIFF_BYTES = 4096;
+    /** 响应体上限（解压后计数）：书源页面/接口正常远小于此值。 */
+    static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
 
     private static final Pattern META_CHARSET = Pattern.compile(
             "<meta[^>]+charset\\s*=\\s*[\"']?\\s*([A-Za-z0-9_\\-]+)", Pattern.CASE_INSENSITIVE);
@@ -74,6 +77,7 @@ public final class Http {
         if (timeoutMs <= 0) {
             timeoutMs = 15000;
         }
+        checkScheme(url);
         String curUrl = url;
         String curMethod = (method == null || method.length() == 0) ? "GET" : method;
         String curBody = postBody;
@@ -122,14 +126,27 @@ public final class Http {
                     // 响应头读取失败不影响正文
                 }
 
-                // 手动处理带 body 请求的重定向：301/302/303 转 GET
-                if (!autoFollow && (code == 301 || code == 302 || code == 303)) {
+                // 手动处理带 body 请求的重定向：301/302/303 转 GET；307/308 保持方法与 body
+                if (!autoFollow && (code == 301 || code == 302 || code == 303
+                        || code == 307 || code == 308)) {
                     String location = conn.getHeaderField("Location");
                     if (location != null && hop < MAX_REDIRECTS) {
                         curUrl = new URL(new URL(curUrl), location).toExternalForm();
-                        curMethod = "GET";
-                        curBody = null;
-                        autoFollow = true;
+                        checkScheme(curUrl);
+                        if (code != 307 && code != 308) {
+                            curMethod = "GET";
+                            curBody = null;
+                            autoFollow = true;
+                        }
+                        // 跳转前关闭响应流，避免连接悬挂（finally 还会 disconnect 兜底）
+                        try {
+                            InputStream es = conn.getErrorStream();
+                            if (es != null) {
+                                es.close();
+                            }
+                        } catch (Exception ignored) {
+                            // 忽略
+                        }
                         continue;
                     }
                 }
@@ -176,7 +193,12 @@ public final class Http {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
+            int total = 0;
             while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_BODY_BYTES) {
+                    throw new IOException("响应体超过上限 " + MAX_BODY_BYTES + " 字节");
+                }
                 baos.write(buf, 0, n);
             }
             return baos.toByteArray();
@@ -261,15 +283,16 @@ public final class Http {
         return null;
     }
 
-    /** 供其它类复用的字符集归一化（如书源声明的 charset）。 */
-    public static Charset charsetOf(String name, Charset def) {
-        if (name == null) {
-            return def;
+    /** 只允许 http/https，避免 file:/jar: 等协议让强转 HttpURLConnection 抛 ClassCastException。 */
+    private static void checkScheme(String url) throws IOException {
+        if (url == null) {
+            throw new IOException("URL 为空");
         }
-        try {
-            return Charset.forName(normalize(name));
-        } catch (Exception e) {
-            return def;
+        String u = url.trim();
+        int colon = u.indexOf(':');
+        String scheme = colon > 0 ? u.substring(0, colon) : "";
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw new IOException("不支持的 URL 协议: " + scheme);
         }
     }
 }

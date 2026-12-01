@@ -27,6 +27,9 @@ public class CoverView extends View {
     private final TextPaint authorPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
     private final RectF rect = new RectF();
+    // 占位渐变缓存：按 (宽,高,起止色) 复用，避免每次 onDraw 新建 LinearGradient
+    private LinearGradient cachedGradient;
+    private int gradW = -1, gradH = -1, gradC0, gradC1;
 
     public CoverView(Context context) {
         super(context);
@@ -82,8 +85,13 @@ public class CoverView extends View {
                     scaledPaint(dw / bitmap.getWidth()));
         } else if (book != null) {
             int[] grad = Design.coverGradient(book.name == null ? "" : book.name);
-            paint.setShader(new LinearGradient(0, 0, w * 0.3f, h,
-                    grad[0], grad[1], Shader.TileMode.CLAMP));
+            if (cachedGradient == null || gradW != w || gradH != h
+                    || gradC0 != grad[0] || gradC1 != grad[1]) {
+                cachedGradient = new LinearGradient(0, 0, w * 0.3f, h,
+                        grad[0], grad[1], Shader.TileMode.CLAMP);
+                gradW = w; gradH = h; gradC0 = grad[0]; gradC1 = grad[1];
+            }
+            paint.setShader(cachedGradient);
             paint.setStyle(Paint.Style.FILL);
             canvas.drawRect(rect, paint);
             paint.setShader(null);

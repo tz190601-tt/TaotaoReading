@@ -4,44 +4,44 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 全局线程调度：IO 缓存线程池、单线程串行池（DB/文件）、主线程 Handler。
+ * 全局线程调度：IO 有界线程池、主线程 Handler。
+ * IO 池线程数有上限（核心 8 / 最大 24，任务队列无界），避免上千书源并发搜索时
+ * 无界缓存池瞬间拉起大量线程与连接；线程为守护线程，不阻止进程退出。
  */
 public final class App {
 
     private static volatile ExecutorService ioPool;
-    private static volatile ExecutorService singlePool;
     private static volatile Handler mainHandler;
 
     private App() {
     }
 
-    /** 全局 IO 线程池（缓存线程池单例），适合网络等可并行任务。 */
+    /** 全局 IO 线程池（有界单例），适合网络等可并行任务。 */
     public static ExecutorService io() {
         ExecutorService p = ioPool;
         if (p == null) {
             synchronized (App.class) {
                 p = ioPool;
                 if (p == null) {
-                    p = Executors.newCachedThreadPool();
-                    ioPool = p;
-                }
-            }
-        }
-        return p;
-    }
+                    p = new ThreadPoolExecutor(8, 24, 60L, TimeUnit.SECONDS,
+                            new LinkedBlockingQueue<Runnable>(), new ThreadFactory() {
+                        private final AtomicInteger seq = new AtomicInteger();
 
-    /** 全局单线程池单例，供 DB/文件操作串行化，避免并发写冲突。 */
-    public static ExecutorService single() {
-        ExecutorService p = singlePool;
-        if (p == null) {
-            synchronized (App.class) {
-                p = singlePool;
-                if (p == null) {
-                    p = Executors.newSingleThreadExecutor();
-                    singlePool = p;
+                        @Override
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r, "taotao-io-" + seq.incrementAndGet());
+                            t.setDaemon(true);
+                            return t;
+                        }
+                    });
+                    ioPool = p;
                 }
             }
         }

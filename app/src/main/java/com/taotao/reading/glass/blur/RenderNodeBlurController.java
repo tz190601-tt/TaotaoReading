@@ -137,7 +137,9 @@ public class RenderNodeBlurController implements BlurController {
         softwareCanvas.save();
         setupCanvasMatrix(softwareCanvas, original, scaled);
         if (frameClearDrawable != null) {
-            frameClearDrawable.draw(canvas);
+            // 1.0 审查修复（vendor）：原代码误把清屏 drawable 画到目标 canvas，
+            // 软件路径下快照位图未被清屏、残留旧帧；应画到 softwareCanvas
+            frameClearDrawable.draw(softwareCanvas);
         }
         try {
             target.draw(softwareCanvas);
@@ -193,7 +195,15 @@ public class RenderNodeBlurController implements BlurController {
 
     @Override
     public void destroy() {
+        // 1.0 审查修复（vendor）：原 destroy 从不摘除构造时注册的 drawListener，
+        // 反复 setupWith（如阅读页每次改设置重建玻璃栏）会让已销毁的控制器
+        // 永久挂在 ViewTreeObserver 上逐个泄漏、且每帧仍执行定位逻辑
+        blurView.getViewTreeObserver().removeOnPreDrawListener(drawListener);
         blurNode.discardDisplayList();
+        if (cachedBitmap != null) {
+            cachedBitmap.recycle();
+            cachedBitmap = null;
+        }
         if (fallbackBlur != null) {
             fallbackBlur.destroy();
             fallbackBlur = null;

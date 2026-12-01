@@ -44,8 +44,15 @@ import java.util.zip.ZipInputStream;
  */
 public final class EpubImporter {
 
-    /** 文件大小上限 200MB，防止超大文件爆内存（与 TxtImporter 一致）。 */
-    private static final long MAX_BYTES = 200L * 1024 * 1024;
+    /** 原始文件大小上限 50MB（与 TxtImporter 一致，须与应用堆匹配）。 */
+    private static final long MAX_BYTES = 50L * 1024 * 1024;
+
+    /**
+     * 解包累计上限：按全书解压字节总量封顶（不是单条目），防高压缩比 ZIP 炸弹；
+     * 条目数同样设上限，防条目 Map 本身膨胀。
+     */
+    private static final long MAX_UNPACKED_TOTAL = 100L * 1024 * 1024;
+    private static final int MAX_ENTRIES = 5000;
 
     /** 块级标签集合：转纯文本时在其前后产生换行（与 SourceEngine 一致）。 */
     private static final Set<String> BLOCK_TAGS = new HashSet<>(Arrays.asList(
@@ -124,6 +131,9 @@ public final class EpubImporter {
         if (opfPath == null || opfPath.isEmpty()) {
             throw new Exception("EPUB 文件损坏：container.xml 中没有 rootfile");
         }
+        // container 给出的路径也要归一化（./ 前缀、百分号编码、多余斜杠），
+        // 与 manifest href 的处理一致，否则合法 EPUB 会误报找不到 OPF
+        opfPath = resolvePath("", opfPath);
         byte[] opfBytes = entries.get(opfPath);
         if (opfBytes == null) {
             throw new Exception("EPUB 文件损坏：找不到内容清单（OPF）文件 " + opfPath);
@@ -221,17 +231,20 @@ public final class EpubImporter {
         try {
             byte[] buf = new byte[64 * 1024];
             ZipEntry entry;
+            long unpackedTotal = 0;
             while ((entry = zin.getNextEntry()) != null) {
                 if (entry.isDirectory()) {
                     continue;
                 }
+                if (entries.size() >= MAX_ENTRIES) {
+                    throw new Exception("EPUB 文件条目过多，超过 " + MAX_ENTRIES + " 条上限");
+                }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                long total = 0;
                 int n;
                 while ((n = zin.read(buf)) != -1) {
-                    total += n;
-                    if (total > MAX_BYTES) {
-                        throw new Exception("EPUB 解包后内容过大，超过 200MB 上限");
+                    unpackedTotal += n;
+                    if (unpackedTotal > MAX_UNPACKED_TOTAL) {
+                        throw new Exception("EPUB 解包后内容过大，超过 100MB 上限");
                     }
                     baos.write(buf, 0, n);
                 }
@@ -532,7 +545,17 @@ public final class EpubImporter {
         return out.toString().trim();
     }
 
+    /** DOM 遍历深度上限：恶意 EPUB 用上万层嵌套标签可把递归打成栈溢出，超深即截断。 */
+    private static final int MAX_DOM_DEPTH = 256;
+
     private static void walkNode(Node node, StringBuilder sb) {
+        walkNode(node, sb, 0);
+    }
+
+    private static void walkNode(Node node, StringBuilder sb, int depth) {
+        if (depth > MAX_DOM_DEPTH) {
+            return;
+        }
         if (node instanceof TextNode) {
             sb.append(((TextNode) node).getWholeText());
             return;
@@ -552,7 +575,7 @@ public final class EpubImporter {
                 sb.append('\n');
             }
             for (Node child : el.childNodes()) {
-                walkNode(child, sb);
+                walkNode(child, sb, depth + 1);
             }
             if (block) {
                 sb.append('\n');
@@ -699,7 +722,7 @@ public final class EpubImporter {
             while ((n = in.read(buf)) != -1) {
                 total += n;
                 if (total > MAX_BYTES) {
-                    throw new Exception("文件过大，超过 200MB 上限");
+                    throw new Exception("文件过大，超过 50MB 上限");
                 }
                 baos.write(buf, 0, n);
             }

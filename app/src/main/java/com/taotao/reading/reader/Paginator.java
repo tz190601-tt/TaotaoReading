@@ -44,8 +44,21 @@ public final class Paginator {
                     try { fit = m.fitChars(text, pos, widthPx); } catch (Exception e) { fit = 1; }
                     if (fit <= 0) fit = 1;
                     int end = Math.min(paraEnd, pos + fit);
-                    // 行首禁则：下一行首若为收尾标点，并入本行（可连带多个）
-                    while (end < paraEnd && FORBIDDEN_HEAD.indexOf(text.charAt(end)) >= 0) end++;
+                    // 代理对保护：切点落在高/低代理之间会把 emoji 等字符拆成
+                    // 两行各画半个（乱码方块），把低代理并入本行
+                    if (end < paraEnd && end > pos
+                            && Character.isHighSurrogate(text.charAt(end - 1))
+                            && Character.isLowSurrogate(text.charAt(end))) {
+                        end++;
+                    }
+                    // 行首禁则：下一行首若为收尾标点，并入本行；
+                    // 并入数量设上限，防「整段都是标点」时一行吞掉全段、行宽失控
+                    int merged = 0;
+                    while (end < paraEnd && merged < 16
+                            && FORBIDDEN_HEAD.indexOf(text.charAt(end)) >= 0) {
+                        end++;
+                        merged++;
+                    }
                     all.add(new Line(pos, end));
                     pos = end;
                 }

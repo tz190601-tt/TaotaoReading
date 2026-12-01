@@ -16,7 +16,8 @@ import com.taotao.reading.util.Prefs;
  * 「夜间」主题 forceDark 恒深色。解析出的色板写入下方语义色静态字段，全 App 旧代码
  * 无感；同时把玻璃 tint / 底栏选色写入 {@link GlassHelper} 静态覆盖，让底栏、玻璃条、
  * 弹窗模糊跟随主题。Activity 在 onCreate 调用 apply 后再建 UI；切换主题/日夜后
- * recreate 生效，{@link #appliedStamp} 供各 Activity 在 onResume 比对、自动 recreate。</p>
+ * 各 Activity 在 onResume 用自己实例保存的指纹与 {@link #currentStamp} 比对、
+ * 不一致时自动 recreate 生效。</p>
  */
 public final class Design {
 
@@ -46,8 +47,13 @@ public final class Design {
     public static int cardStroke;
     /** 当前明暗下解析出的玻璃 tint；0 = 用 GlassHelper 定版 tint。 */
     public static int glassTint;
-    /** apply 时的主题指纹（主题 id|明暗），onResume 与 currentStamp 比对决定是否 recreate。 */
-    public static String appliedStamp = "";
+    /**
+     * 主题指纹的用法（1.0 修正）：不再用全局静态记录「最近一次 apply 的指纹」——
+     * 任何子 Activity 的 onCreate 调 apply() 都会刷新全局值，导致 MainActivity
+     * onResume 时误判「已是最新」而永不重建（换主题回主界面不变装）。
+     * 正确做法：每个 Activity 在自己 onCreate 里把 {@link #currentStamp} 存到
+     * 实例字段，onResume 时拿实例字段与 currentStamp 比对，不一致才 recreate。
+     */
 
     // ---- 语义色（apply 时按主题+明暗赋值） ----
     public static int bg;            // 页面背景
@@ -117,7 +123,6 @@ public final class Design {
         themeName = theme.name;
         deco = theme.deco;
         dark = theme.forceDark || resolveDark(ctx);
-        appliedStamp = theme.id + "|" + dark;
 
         AppThemes.Palette p = dark ? theme.dark : theme.light;
         bg = p.bg;

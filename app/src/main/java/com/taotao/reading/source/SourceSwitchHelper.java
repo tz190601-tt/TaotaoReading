@@ -75,7 +75,15 @@ public final class SourceSwitchHelper {
                 Thread.currentThread().interrupt();
             }
         }
-        return SourceChanger.rank(all, name, author, excludeSourceUrl);
+        // 快照拷贝：60 秒超时后未完成任务仍会往 all 里 addAll，
+        // synchronizedList 的迭代必须持锁手动同步——直接把 all 交给 rank 迭代
+        // 会抛 ConcurrentModificationException 或读到撕裂结果。
+        // 先在锁内拷贝一份稳定快照再排序；迟到的结果自然丢弃。
+        final List<SearchBook> snapshot;
+        synchronized (all) {
+            snapshot = new ArrayList<SearchBook>(all);
+        }
+        return SourceChanger.rank(snapshot, name, author, excludeSourceUrl);
     }
 
     /**

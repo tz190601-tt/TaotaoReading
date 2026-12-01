@@ -41,6 +41,8 @@ public class BookshelfPage extends PageView {
     private TextView countText;
     private LinearLayout header;
     private boolean loading;
+    /** 在途 reload 期间又被要求刷新时置位：原实现直接吞掉，完成後界面可能停在旧数据。 */
+    private boolean pendingReload;
 
     public BookshelfPage(Context context) {
         super(context);
@@ -154,18 +156,27 @@ public class BookshelfPage extends PageView {
     }
 
     public void reload() {
-        if (loading) return;
+        if (loading) {
+            pendingReload = true; // 在途期间的刷新请求排队，完成后补跑一次
+            return;
+        }
         loading = true;
         App.io().execute(() -> {
             List<Book> list = bookDao.listAll();
             App.onMain(() -> {
                 loading = false;
-                books.clear();
-                books.addAll(list);
-                adapter.notifyDataSetChanged();
-                countText.setText(list.isEmpty() ? "还没有书" : "共 " + list.size() + " 本");
-                emptyView.setVisibility(list.isEmpty() ? VISIBLE : GONE);
-                grid.setVisibility(list.isEmpty() ? GONE : VISIBLE);
+                if (isAttachedToWindow()) {
+                    books.clear();
+                    books.addAll(list);
+                    adapter.notifyDataSetChanged();
+                    countText.setText(list.isEmpty() ? "还没有书" : "共 " + list.size() + " 本");
+                    emptyView.setVisibility(list.isEmpty() ? VISIBLE : GONE);
+                    grid.setVisibility(list.isEmpty() ? GONE : VISIBLE);
+                }
+                if (pendingReload) {
+                    pendingReload = false;
+                    reload();
+                }
             });
         });
     }

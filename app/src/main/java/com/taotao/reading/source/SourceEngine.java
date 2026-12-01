@@ -32,6 +32,14 @@ public final class SourceEngine {
     private SourceEngine() {
     }
 
+    /**
+     * 引擎诊断日志：走 System.out（Android 上进 logcat，JVM 自测环境亦可见），
+     * 只打关键失败点（解析不出根节点等），避免逐源逐规则刷屏。
+     */
+    static void log(String msg) {
+        System.out.println("[TaotaoSource] " + msg);
+    }
+
     private static final int TIMEOUT_MS = 15000;
     private static final int MAX_TOC_PAGES = 20;
     private static final int MAX_CONTENT_PAGES = 10;
@@ -417,6 +425,9 @@ public final class SourceEngine {
 
     /** 抓取详情页，ruleBookInfo 为空时用搜索结果字段兜底。 */
     public static BookDetail fetchDetail(BookSource src, SearchBook book) throws Exception {
+        if (book == null) {
+            throw new Exception("书籍为空，无法抓取详情");
+        }
         BookDetail detail = new BookDetail();
         detail.name = safe(book.name);
         detail.author = safe(book.author);
@@ -454,6 +465,10 @@ public final class SourceEngine {
             String probe = firstNonEmpty(rule.get("name"), rule.get("tocUrl"), rule.get("intro"));
             Object root = prepareRoot(body, baseUrl, probe);
             if (root == null) {
+                // 详情页解析不出根节点（被拦截/页面结构变化）：返回搜索字段兜底，
+                // 但留一条日志便于排查，不再无声假成功
+                log("fetchDetail 解析失败（返回搜索字段兜底）: " + srcName(src)
+                        + " url=" + detail.bookUrl);
                 return detail;
             }
             String v;
@@ -494,6 +509,9 @@ public final class SourceEngine {
      * '+' 开头去掉即可。nextTocUrl 非空时循环抓取合并，最多 20 页。
      */
     public static List<TocItem> fetchToc(BookSource src, String tocUrl) throws Exception {
+        if (src == null) {
+            throw new Exception("书源为空，无法抓取目录");
+        }
         Map<String, String> rule = src.ruleToc;
         String listRule = rule == null ? null : rule.get("chapterList");
         if (listRule == null || listRule.trim().isEmpty()) {
@@ -549,6 +567,9 @@ public final class SourceEngine {
             }
         } catch (IOException e) {
             throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + e.getMessage(), e);
+        } catch (Exception e) {
+            // 解析期的 RuntimeException 也统一包装成带书源名的失败，避免裸异常穿透调用方
+            throw new Exception("书源[" + srcName(src) + "]目录解析失败: " + e.getMessage(), e);
         }
         if (reversed) {
             List<TocItem> rev = new ArrayList<>(out.size());
@@ -572,6 +593,9 @@ public final class SourceEngine {
      * 分页之间以换行连接。正文为空抛异常。
      */
     public static String fetchContent(BookSource src, String chapterUrl) throws Exception {
+        if (src == null) {
+            throw new Exception("书源为空，无法抓取正文");
+        }
         Map<String, String> rule = src.ruleContent;
         String contentRule = rule == null ? null : rule.get("content");
         if (contentRule == null || contentRule.trim().isEmpty()) {
@@ -614,6 +638,8 @@ public final class SourceEngine {
             }
         } catch (IOException e) {
             throw new Exception("书源[" + srcName(src) + "]正文抓取失败: " + e.getMessage(), e);
+        } catch (Exception e) {
+            throw new Exception("书源[" + srcName(src) + "]正文解析失败: " + e.getMessage(), e);
         }
         String text = all.toString().trim();
         // 书源净化：ruleContent.replaceRegex（pattern##replacement 或纯正则删除）
@@ -771,7 +797,8 @@ public final class SourceEngine {
         if (r.isEmpty()) {
             return "";
         }
-        if (r.startsWith("http://") || r.startsWith("https://")) {
+        if (r.regionMatches(true, 0, "http://", 0, 7)
+                || r.regionMatches(true, 0, "https://", 0, 8)) {
             return r;
         }
         if (base == null || base.isEmpty()) {

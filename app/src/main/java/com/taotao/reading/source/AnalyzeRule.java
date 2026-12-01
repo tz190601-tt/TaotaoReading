@@ -1,6 +1,7 @@
 package com.taotao.reading.source;
 
 import com.taotao.reading.util.Json;
+import com.taotao.reading.util.RegexGuard;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -271,9 +272,11 @@ public final class AnalyzeRule {
         }
         if (spec.pattern != null && !result.isEmpty()) {
             try {
-                result = result.replaceAll(spec.pattern, spec.replacement);
+                // 书源自带正则走超时防护：灾难性回溯超时即保留原文，不挂死线程
+                result = RegexGuard.replaceAll(Pattern.compile(spec.pattern),
+                        result, spec.replacement);
             } catch (Exception ignored) {
-                // 正则非法时保留原文
+                // 正则非法/超时时保留原文
             }
         }
         return result;
@@ -339,9 +342,19 @@ public final class AnalyzeRule {
         }
         if (spec.pattern != null) {
             List<String> cleaned = new ArrayList<>();
+            Pattern compiled = null;
+            try {
+                compiled = Pattern.compile(spec.pattern);
+            } catch (Exception ignored) {
+                // 正则非法：整段保留原文
+            }
             for (String s : result) {
+                if (compiled == null) {
+                    cleaned.add(s);
+                    continue;
+                }
                 try {
-                    cleaned.add(s.replaceAll(spec.pattern, spec.replacement));
+                    cleaned.add(RegexGuard.replaceAll(compiled, s, spec.replacement));
                 } catch (Exception ignored) {
                     cleaned.add(s);
                 }
@@ -653,7 +666,7 @@ public final class AnalyzeRule {
             return "";
         }
         try {
-            Matcher m = Pattern.compile(regex, Pattern.DOTALL).matcher(text);
+            Matcher m = RegexGuard.matcher(Pattern.compile(regex, Pattern.DOTALL), text);
             if (!m.find()) {
                 return "";
             }

@@ -1,5 +1,6 @@
 package com.taotao.reading.ui;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
@@ -207,6 +208,15 @@ public final class GlassDialog {
 
         public Dialog show() {
             Dialog d = build();
+            // 宿主 Activity 正在销毁时不再弹出：异步回调晚到（如发现页分类拉取
+            // 完成后弹框）会抛 BadTokenException。返回未显示的 dialog，
+            // 调用方对返回值的使用仅限 dismiss/isShowing，未 show 也安全
+            if (ctx instanceof Activity) {
+                Activity a = (Activity) ctx;
+                if (a.isFinishing() || a.isDestroyed()) {
+                    return d;
+                }
+            }
             d.show();
             return d;
         }
@@ -297,7 +307,7 @@ public final class GlassDialog {
             }
             row.setOnClickListener(v -> {
                 ItemListener l = itemListener;
-                dialog.dismiss();
+                dismissNow(dialog);
                 if (l != null) l.onItem(index);
             });
             return row;
@@ -315,7 +325,7 @@ public final class GlassDialog {
             b.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             b.setOnClickListener(v -> {
-                dialog.dismiss();
+                dismissNow(dialog);
                 if (listener != null) listener.onClick();
             });
             return b;
@@ -325,17 +335,25 @@ public final class GlassDialog {
             return new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
+
+        /**
+         * 点击后要立刻执行 listener 的场景用同步关闭：普通 dismiss() 是 140ms
+         * 退场动画，listener 若在这期间 recreate 宿主或弹下一个框，
+         * 旧窗会挂在正在销毁的窗口上（BadToken/窗口泄漏）。先同步关掉再回调。
+         */
+        private static void dismissNow(Dialog dialog) {
+            if (dialog instanceof GlassDialogImpl) {
+                ((GlassDialogImpl) dialog).dismissImmediately();
+            } else {
+                dialog.dismiss();
+            }
+        }
     }
 
     // ------------------------------------------------------------- 快捷入口
 
-    public static Dialog confirm(Context ctx, String title, String message, String positive,
-                                 ButtonListener onPos) {
-        return new Builder(ctx).title(title).message(message)
-                .negative("取消", null)
-                .positive(positive, onPos)
-                .show();
-    }
+    // 1.0 清理：confirm(...) 快捷入口零调用（全局检索确认，实际调用都走
+    // confirmDanger/info/menu/Builder），已删除
 
     public static Dialog confirmDanger(Context ctx, String title, String message, String positive,
                                        ButtonListener onPos) {
@@ -427,6 +445,18 @@ public final class GlassDialog {
             } catch (Throwable ignored) {
                 doDismiss();
             }
+        }
+
+        /** 跳过退场动画立即关闭（点击回调路径专用，见 Builder.dismissNow）。 */
+        void dismissImmediately() {
+            dismissing = true;
+            if (card != null) {
+                try {
+                    card.animate().cancel();
+                } catch (Throwable ignored) {
+                }
+            }
+            doDismiss();
         }
 
         private void doDismiss() {

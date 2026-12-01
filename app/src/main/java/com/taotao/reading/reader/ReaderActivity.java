@@ -46,6 +46,7 @@ import com.taotao.reading.util.Prefs;
 import com.taotao.reading.util.ReplaceRules;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -60,6 +61,10 @@ public class ReaderActivity extends Activity {
 
     private long bookId;
     private Book book;
+    /** 本实例 onCreate 时的主题指纹（实例级，防被其他 Activity 的 apply 污染）。 */
+    private String myThemeStamp = "";
+    /** 章节加载请求序号：快速连切时旧请求回调按序号丢弃，防乱序回填写错进度。 */
+    private int chapterLoadSeq = 0;
     private BookDao bookDao;
     private ContentCache contentCache;
     private ReaderSettings settings;
@@ -136,6 +141,7 @@ public class ReaderActivity extends Activity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
         Design.apply(this); // 保证 Design 静态色板已初始化（进程被系统重启直达阅读页时亦然）
+        myThemeStamp = Design.currentStamp(this);
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
         if (bookId < 0) { Widgets.toast(this, "书籍无效"); finish(); return; }
         bookDao = new BookDao(this);
@@ -431,17 +437,25 @@ public class ReaderActivity extends Activity {
         return out;
     }
 
+    /**
+     * 读本地书全文。落盘文件一律是 UTF-8（TxtImporter/EpubImporter 导入时统一
+     * 转码落盘），故这里恒按 UTF-8 解码——book.charset 存的是源文件探测编码
+     * （GBK/UTF-16 等），拿它解码 UTF-8 落盘文件会整本乱码且章节偏移错位
+     * （1.0 修复的根因）。charset 参数保留仅为兼容旧调用，不再参与解码。
+     * 全文驻留内存，文件过大时明确报错而不是 OOM 闪退。
+     */
     private static String readLocalText(String path, String charset) throws Exception {
         if (path == null) throw new Exception("本地文件路径为空");
-        InputStream in = new FileInputStream(path);
+        File f = new File(path);
+        if (f.length() > 80L * 1024 * 1024) {
+            throw new Exception("本地书籍文件过大（超过 80MB），无法打开");
+        }
+        InputStream in = new FileInputStream(f);
         try {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192]; int r;
             while ((r = in.read(buf)) > 0) bos.write(buf, 0, r);
-            byte[] bytes = bos.toByteArray();
-            String cs = (charset == null || charset.isEmpty()) ? "UTF-8" : charset;
-            try { return new String(bytes, cs); }
-            catch (Exception e) { return new String(bytes, "UTF-8"); }
+            return new String(bos.toByteArray(), "UTF-8");
         } finally { in.close(); }
     }
 
@@ -458,6 +472,7 @@ public class ReaderActivity extends Activity {
             pendingTts = true;
         }
         chapterIndex = idx;
+        final int seq = ++chapterLoadSeq;
         final Chapter ch = chapters.get(idx);
         if (chapterTv != null) chapterTv.setText(ch.title == null ? "" : ch.title);
         if (book.type == 0) {
@@ -486,10 +501,23 @@ public class ReaderActivity extends Activity {
                     // 缓存里存的是原文，展示前才净化（每次加载同一确定性结果）
                     final String ft = purify(txt == null ? "" : txt);
                     App.onMain(new Runnable() {
-                        @Override public void run() { if (alive()) { setLoading(false); showChapter(ft, ch, startOffset); } }
+                        @Override public void run() {
+                            // 序号校验：快速连切时旧请求后到，直接丢弃，
+                            // 否则会显示旧章内容却按新章号存进度
+                            if (alive() && seq == chapterLoadSeq) {
+                                setLoading(false);
+                                showChapter(ft, ch, startOffset);
+                            }
+                        }
                     });
                 } catch (final Exception e) {
-                    App.onMain(new Runnable() { @Override public void run() { if (alive()) showError("正文加载失败：" + errMsg(e)); } });
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            if (alive() && seq == chapterLoadSeq) {
+                                showError("正文加载失败：" + errMsg(e));
+                            }
+                        }
+                    });
                 }
             }
         });
@@ -558,9 +586,10 @@ public class ReaderActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         // 全局主题/明暗在别处被改动后，回到阅读页自动重建让玻璃栏与弹窗配色立即
-        // 生效（与 MainActivity 同款逻辑）；指纹为空说明 Design 尚未 apply，不处理。
-        if (!Design.appliedStamp.isEmpty()
-                && !Design.appliedStamp.equals(Design.currentStamp(this))) {
+        // 生效（与 MainActivity 同款逻辑）。比对用本实例保存的指纹：
+        // 全局静态会被其他 Activity 的 apply() 刷新而误判「已是最新」。
+        if (!myThemeStamp.isEmpty()
+                && !myThemeStamp.equals(Design.currentStamp(this))) {
             recreate();
             return;
         }
@@ -643,6 +672,12 @@ public class ReaderActivity extends Activity {
                 // 起播已由 TtsPlayer 的暂存机制在就绪后自动执行，这里无需重复 start
             }
             @Override public void onUnavailable(String reason) {
+                // 先释放并置空播放器：否则旧 player 永久处于 unavailable 态，
+                // 用户装好语音数据再点朗读也会被静默吞掉、本页朗读永久卡死
+                if (ttsPlayer != null) {
+                    try { ttsPlayer.shutdown(); } catch (Exception ignored) {}
+                    ttsPlayer = null;
+                }
                 if (!alive()) return;
                 Widgets.toast(ReaderActivity.this, reason == null ? "朗读不可用" : reason);
                 try {

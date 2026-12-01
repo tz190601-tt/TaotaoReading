@@ -106,7 +106,26 @@ public final class Json {
             pos += lit.length();
         }
 
+        /** 嵌套深度上限：防恶意深层嵌套 JSON 把递归解析打成 StackOverflowError。 */
+        private static final int MAX_DEPTH = 256;
+        private int depth;
+
+        private void enterDepth() {
+            if (++depth > MAX_DEPTH) {
+                throw error("JSON nesting deeper than " + MAX_DEPTH);
+            }
+        }
+
         private Map<String, Object> parseObject() {
+            enterDepth();
+            try {
+                return parseObjectInner();
+            } finally {
+                depth--;
+            }
+        }
+
+        private Map<String, Object> parseObjectInner() {
             LinkedHashMap<String, Object> map = new LinkedHashMap<String, Object>();
             pos++; // '{'
             skipWs();
@@ -141,6 +160,15 @@ public final class Json {
         }
 
         private List<Object> parseArray() {
+            enterDepth();
+            try {
+                return parseArrayInner();
+            } finally {
+                depth--;
+            }
+        }
+
+        private List<Object> parseArrayInner() {
             ArrayList<Object> list = new ArrayList<Object>();
             pos++; // '['
             skipWs();
@@ -280,7 +308,12 @@ public final class Json {
             }
             String num = s.substring(start, pos);
             try {
-                return Double.parseDouble(num);
+                double d = Double.parseDouble(num);
+                if (Double.isInfinite(d)) {
+                    // 1e999 之类：不静默变 Infinity（stringify 会输出 null 篡改数据）
+                    throw error("number out of range '" + num + "'");
+                }
+                return d;
             } catch (NumberFormatException e) {
                 throw error("invalid number '" + num + "'");
             }
@@ -296,11 +329,15 @@ public final class Json {
     /** 把 Map/List/String/Number/Boolean/null 序列化为 JSON 文本。 */
     public static String stringify(Object o) {
         StringBuilder sb = new StringBuilder();
-        writeValue(sb, o);
+        writeValue(sb, o, 0);
         return sb.toString();
     }
 
-    private static void writeValue(StringBuilder sb, Object o) {
+    private static void writeValue(StringBuilder sb, Object o, int depth) {
+        if (depth > 256) {
+            // 深层/自引用结构：抛错而非栈溢出
+            throw new IllegalArgumentException("JSON structure too deep (cyclic?)");
+        }
         if (o == null) {
             sb.append("null");
         } else if (o instanceof String) {
@@ -319,7 +356,7 @@ public final class Json {
                 first = false;
                 writeString(sb, String.valueOf(e.getKey()));
                 sb.append(':');
-                writeValue(sb, e.getValue());
+                writeValue(sb, e.getValue(), depth + 1);
             }
             sb.append('}');
         } else if (o instanceof Iterable) {
@@ -330,7 +367,7 @@ public final class Json {
                     sb.append(',');
                 }
                 first = false;
-                writeValue(sb, item);
+                writeValue(sb, item, depth + 1);
             }
             sb.append(']');
         } else {

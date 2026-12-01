@@ -25,8 +25,12 @@ import java.util.List;
  */
 public final class TxtImporter {
 
-    /** 文件大小上限 200MB，防止超大文件爆内存。 */
-    private static final long MAX_BYTES = 200L * 1024 * 1024;
+    /**
+     * 文件大小上限 50MB。导入全程要同时持有原始字节、解码 String 与 UTF-8 输出
+     * 多份副本（峰值约为文件大小的 3–4 倍），上限须与安卓应用堆（常 256–512MB）匹配，
+     * 200MB 级文件在解码/落盘阶段必然 OOM。
+     */
+    private static final long MAX_BYTES = 50L * 1024 * 1024;
 
     private TxtImporter() {
     }
@@ -136,7 +140,7 @@ public final class TxtImporter {
             while ((n = in.read(buf)) != -1) {
                 total += n;
                 if (total > MAX_BYTES) {
-                    throw new Exception("文件过大，超过 200MB 上限");
+                    throw new Exception("文件过大，超过 50MB 上限");
                 }
                 baos.write(buf, 0, n);
             }
@@ -189,9 +193,19 @@ public final class TxtImporter {
         } catch (CharacterCodingException e) {
             // 不是合法 UTF-8，回退 GBK
         }
-        d.charsetName = "GBK";
-        d.text = new String(bytes, Charset.forName("GBK"));
-        return d;
+        // GBK 同样严格解码：宽容解码对任意字节都不报错，二进制/其他编码文件
+        // 会被静默导入成乱码书；严格失败则明确报错让用户知道文件不可用。
+        try {
+            d.text = Charset.forName("GBK").newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+            d.charsetName = "GBK";
+            return d;
+        } catch (CharacterCodingException e) {
+            throw new Exception("无法识别文件编码（仅支持 UTF-8 / UTF-16 / GBK 文本）");
+        }
     }
 
     /** 去掉文件名扩展名（最后一个 '.' 之后的部分）；无扩展名或为空时给默认名。 */

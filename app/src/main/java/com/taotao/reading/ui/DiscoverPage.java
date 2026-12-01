@@ -500,15 +500,35 @@ public class DiscoverPage extends PageView {
         InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
 
-        List<BookSource> sources = new ArrayList<>();
-        for (SourceDao.SourceRow row : sourceDao.listAll()) {
-            if (!row.enabled) continue;
-            try {
-                sources.add(BookSource.parse(row.rawJson));
-            } catch (Exception ignored) {
+        // 1.0 审查修复：listAll + 逐份 parse 在 1735 源规模下是几百 ms 级的
+        // 同步开销，原实现跑在主线程，点击搜索必然冻屏。移到后台线程，
+        // 备好书源后回主线程走原有搜索流程；token 先行递增，备源期间的
+        // 新搜索会让本次备源结果作废
+        final int token = ++searchToken;
+        progress.setVisibility(VISIBLE);
+        statusText.setText("正在准备书源…");
+        App.io().execute(() -> {
+            List<BookSource> parsed = new ArrayList<>();
+            for (SourceDao.SourceRow row : sourceDao.listAll()) {
+                if (!row.enabled) continue;
+                try {
+                    parsed.add(BookSource.parse(row.rawJson));
+                } catch (Exception ignored) {
+                }
             }
-        }
+            final List<BookSource> sources = parsed;
+            App.onMain(() -> {
+                if (token != searchToken || !isAttachedToWindow()) return;
+                startSearchWithSources(keyword, sources);
+            });
+        });
+    }
+
+    /** 书源备好后在主线程正式发起搜索（原 doSearch 后半段，语义不变）。 */
+    private void startSearchWithSources(String keyword, List<BookSource> sources) {
+        Context ctx = getContext();
         if (sources.isEmpty()) {
+            progress.setVisibility(GONE);
             statusText.setText("还没有启用的书源，先去「书源」页导入");
             Widgets.toast(ctx, "还没有启用的书源");
             return;
@@ -518,7 +538,7 @@ public class DiscoverPage extends PageView {
         mode = Mode.SEARCH;
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
-        final int token = ++searchToken;
+        final int token = searchToken; // doSearch 已递增并捕获校验，此处沿用同一 token
         clearResults();
         adapter.notifyDataSetChanged();
         progress.setVisibility(VISIBLE);

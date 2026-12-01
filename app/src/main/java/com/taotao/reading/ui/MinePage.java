@@ -170,7 +170,9 @@ public class MinePage extends PageView {
         App.io().execute(() -> {
             long bytes = cache.approxSizeBytes();
             App.onMain(() -> {
-                if (cacheValue != null) cacheValue.setText(formatSize(bytes));
+                if (isAttachedToWindow() && cacheValue != null) {
+                    cacheValue.setText(formatSize(bytes));
+                }
             });
         });
     }
