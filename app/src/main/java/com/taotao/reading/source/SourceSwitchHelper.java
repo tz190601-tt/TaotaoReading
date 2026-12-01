@@ -35,10 +35,18 @@ public final class SourceSwitchHelper {
         public String sourceName;
     }
 
+    /** 换源候选搜索总等待上限（秒）：到点以已汇聚候选收尾，不再无限等。 */
+    private static final long CANDIDATE_WAIT_SECONDS = 30L;
+
     /**
      * 并发搜索全部 enabled 书源（排除 excludeSourceUrl）找同名书，
      * 单源失败忽略，结果经 SourceChanger.rank 过滤排序（score&gt;=50）。
-     * 内部用 App.io 线程池并发、CountDownLatch 汇总，最长等 60 秒。
+     *
+     * <p>1.0.1 修复：内层扇出改投搜索专用池 {@link App#searchIo()}（原先投全局
+     * 交互池，与发现页搜索洪水共用一条 FIFO 队列时，外层任务和这批内层任务
+     * 会互相排队饿死，弹窗「正在搜索其他书源…」永不结束）；CountDownLatch
+     * 总等待 60 秒降为 30 秒，且排队任务过了截止期直接免跑，
+     * 让搜索池在收尾后快速排空。本方法本身仍须在后台线程（交互池）调用。</p>
      */
     public static List<SourceChanger.Scored> searchCandidates(Context ctx, final String name,
                                                                String author, String excludeSourceUrl) {
@@ -52,10 +60,16 @@ public final class SourceSwitchHelper {
         final List<SearchBook> all = Collections.synchronizedList(new ArrayList<SearchBook>());
         if (!targets.isEmpty()) {
             final CountDownLatch latch = new CountDownLatch(targets.size());
+            final long deadlineMs = System.currentTimeMillis()
+                    + CANDIDATE_WAIT_SECONDS * 1000L + 5000L;
             for (final SourceDao.SourceRow row : targets) {
-                App.io().execute(new Runnable() {
+                App.searchIo().execute(new Runnable() {
                     @Override public void run() {
                         try {
+                            // 过期免跑：latch 已超时收尾的排队任务不再真跑
+                            if (System.currentTimeMillis() > deadlineMs) {
+                                return;
+                            }
                             BookSource src = BookSource.parse(row.rawJson);
                             List<SearchBook> found = SourceEngine.search(src, name);
                             if (found != null) {
@@ -70,12 +84,12 @@ public final class SourceSwitchHelper {
                 });
             }
             try {
-                latch.await(60, TimeUnit.SECONDS);
+                latch.await(CANDIDATE_WAIT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-        // 快照拷贝：60 秒超时后未完成任务仍会往 all 里 addAll，
+        // 快照拷贝：30 秒超时后未完成任务仍会往 all 里 addAll，
         // synchronizedList 的迭代必须持锁手动同步——直接把 all 交给 rank 迭代
         // 会抛 ConcurrentModificationException 或读到撕裂结果。
         // 先在锁内拷贝一份稳定快照再排序；迟到的结果自然丢弃。

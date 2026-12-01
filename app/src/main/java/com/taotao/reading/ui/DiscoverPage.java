@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ├ 搜索全部完成且有结果                   → 共找到 X 本（F 个书源失败）
  * ├ 搜索全部完成且无结果                   → 全部失败：所有书源都搜索失败，检查网络或书源可用性；
  * │                                          否则：没有搜到相关书籍，换个关键词试试
+ * ├ 搜索超过总预算（45 秒）强制收尾        → 共找到 X 本（N 个书源超时未响应）；无结果时同上但带超时说明
  * └ 搜索时无启用书源                       → 还没有启用的书源，先去「书源」页导入（不切模式）
  */
 public class DiscoverPage extends PageView {
@@ -81,7 +83,11 @@ public class DiscoverPage extends PageView {
     /** 已收录结果的去重 key 集合，与 results 同步增清（搜索汇聚与分类分页共用）。 */
     private final Set<String> resultKeys = new HashSet<>();
     private ResultAdapter adapter;
-    private int searchToken;
+    /** 搜索/浏览代次：主线程递增，搜索池后台任务也会读它做「过期免跑」判断，故 volatile。 */
+    private volatile int searchToken;
+
+    /** 搜索总预算（毫秒）：到点以已汇聚结果强制收尾，未返回的源记「超时未响应」。 */
+    private static final long SEARCH_TOTAL_TIMEOUT_MS = 45_000L;
 
     // 发现分类浏览状态（与搜索共用结果列表与详情跳转；searchToken 同时作废两类在途回调，
     // exploreLoading 只由主线程在发起/匹配回调里复位，过期回调不碰它，防竞态卡死）
@@ -543,39 +549,74 @@ public class DiscoverPage extends PageView {
         adapter.notifyDataSetChanged();
         progress.setVisibility(VISIBLE);
         statusText.setText("正在从 " + sources.size() + " 个书源搜索…");
-        AtomicInteger done = new AtomicInteger(0);
-        AtomicInteger failed = new AtomicInteger(0);
+        final AtomicInteger done = new AtomicInteger(0);
+        final AtomicInteger failed = new AtomicInteger(0);
+        final AtomicBoolean searchDone = new AtomicBoolean(false);
+        final long deadlineMs = System.currentTimeMillis() + SEARCH_TOTAL_TIMEOUT_MS;
+        // 1.0.1：扇出改走搜索专用池（24 线程），不再灌满交互池饿死详情/阅读/换源
         for (BookSource src : sources) {
-            App.io().execute(() -> {
+            App.searchIo().execute(() -> {
+                // 过期免跑：已被新搜索顶替、或已过总预算的排队任务直接空转计完——
+                // 收尾后搜索池能在秒级排空，死站源不再逐个耗 15 秒连接超时
+                boolean skip = token != searchToken
+                        || System.currentTimeMillis() > deadlineMs;
                 List<SearchBook> found = null;
-                try {
-                    found = SourceEngine.search(src, keyword);
-                } catch (Exception e) {
-                    failed.incrementAndGet();
+                if (!skip) {
+                    try {
+                        found = SourceEngine.search(src, keyword);
+                    } catch (Exception e) {
+                        failed.incrementAndGet();
+                    }
                 }
                 List<SearchBook> finalFound = found;
                 App.onMain(() -> {
                     if (token != searchToken || mode != Mode.SEARCH) return; // 已有新搜索 / 已切走
                     int finished = done.incrementAndGet();
-                    if (finalFound != null && !finalFound.isEmpty()
+                    if (!searchDone.get() && finalFound != null && !finalFound.isEmpty()
                             && addUniqueResults(finalFound) > 0) { // 同源重复、跨批重复都在此过滤
                         adapter.notifyDataSetChanged();
                     }
                     if (finished >= sources.size()) {
-                        progress.setVisibility(GONE);
-                        if (results.isEmpty()) {
-                            statusText.setText(failed.get() >= sources.size()
-                                    ? "所有书源都搜索失败，检查网络或书源可用性"
-                                    : "没有搜到相关书籍，换个关键词试试");
-                        } else {
-                            statusText.setText("共找到 " + results.size() + " 本"
-                                    + (failed.get() > 0 ? "（" + failed.get() + " 个书源失败）" : ""));
+                        if (searchDone.compareAndSet(false, true)) {
+                            finishSearch(token, sources.size(), failed.get(), 0);
                         }
-                    } else {
+                    } else if (!searchDone.get()) {
                         statusText.setText("已找到 " + results.size() + " 本，继续搜索中…");
                     }
                 });
             });
+        }
+        // 总超时看门狗：45 秒到点以已汇聚结果强制收尾（原实现等全部源回调，
+        // 个别源永不返回时进度圈永不消失——1.0.1 修复）
+        App.mainHandler().postDelayed(() -> {
+            if (token != searchToken || mode != Mode.SEARCH) return;
+            if (searchDone.compareAndSet(false, true)) {
+                int pending = Math.max(0, sources.size() - done.get());
+                finishSearch(token, sources.size(), failed.get(), pending);
+            }
+        }, SEARCH_TOTAL_TIMEOUT_MS);
+    }
+
+    /** 搜索收尾（主线程）：关进度圈并按结果/失败/超时未响应写最终文案。 */
+    private void finishSearch(int token, int total, int failedCount, int pendingCount) {
+        if (token != searchToken || mode != Mode.SEARCH) return;
+        progress.setVisibility(GONE);
+        if (results.isEmpty()) {
+            if (failedCount >= total) {
+                statusText.setText("所有书源都搜索失败，检查网络或书源可用性");
+            } else if (pendingCount > 0) {
+                statusText.setText("搜索超时，没有搜到相关书籍，换个关键词试试");
+            } else {
+                statusText.setText("没有搜到相关书籍，换个关键词试试");
+            }
+        } else {
+            StringBuilder sb = new StringBuilder("共找到 ").append(results.size()).append(" 本");
+            if (pendingCount > 0) {
+                sb.append("（").append(pendingCount).append(" 个书源超时未响应）");
+            } else if (failedCount > 0) {
+                sb.append("（").append(failedCount).append(" 个书源失败）");
+            }
+            statusText.setText(sb.toString());
         }
     }
 

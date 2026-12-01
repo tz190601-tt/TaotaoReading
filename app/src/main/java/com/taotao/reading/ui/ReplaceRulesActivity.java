@@ -159,22 +159,23 @@ public class ReplaceRulesActivity extends Activity {
         content.addView(addBtn, alp);
 
         // 导入/导出行：从文件导入 / 粘贴导入 / 导出（Legado 格式互通）
+        // 1.0.1 对齐修复：原三按钮 WRAP_CONTENT 高度 + 默认横向内边距，
+        // 「从文件导入」在等宽三等分下放不下而折行、按钮被撑高，整排不齐。
+        // 改为三按钮统一固定高度、单行、收紧横向内边距，与上方主按钮同高同距。
         LinearLayout ioRow = new LinearLayout(this);
         ioRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView fileBtn = Widgets.ghostButton(this, "从文件导入");
+        int ioBtnH = Dimen.dp(this, 48);
+        TextView fileBtn = ioButton("从文件导入");
         fileBtn.setOnClickListener(v -> startFileImport());
-        TextView pasteBtn = Widgets.ghostButton(this, "粘贴导入");
+        TextView pasteBtn = ioButton("粘贴导入");
         pasteBtn.setOnClickListener(v -> showPasteImportDialog());
-        TextView exportBtn = Widgets.ghostButton(this, "导出");
+        TextView exportBtn = ioButton("导出");
         exportBtn.setOnClickListener(v -> startExport());
-        ioRow.addView(fileBtn, new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ioRow.addView(fileBtn, new LinearLayout.LayoutParams(0, ioBtnH, 1f));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, ioBtnH, 1f);
         midLp.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         ioRow.addView(pasteBtn, midLp);
-        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(0, ioBtnH, 1f);
         expLp.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         ioRow.addView(exportBtn, expLp);
         LinearLayout.LayoutParams iolp = new LinearLayout.LayoutParams(
@@ -517,6 +518,14 @@ public class ReplaceRulesActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ 小工具
+
+    /** 导入/导出行专用次按钮：单行不折行、横向内边距收紧，高度由布局固定为与主按钮一致。 */
+    private TextView ioButton(String label) {
+        TextView b = Widgets.ghostButton(this, label);
+        b.setSingleLine(true);
+        b.setPadding(Dimen.dp(this, 6), 0, Dimen.dp(this, 6), 0);
+        return b;
+    }
 
     private EditText field(String hint, String value) {
         EditText et = new EditText(this);

@@ -164,8 +164,7 @@ public final class JsEngine {
                 ensureScope(cx);
                 SCOPE_HOLDER.set(scope);
                 bindCommon(cx, result);
-                cx.putThreadLocal("deadlineMs",
-                        System.currentTimeMillis() + Math.max(200L, ctx.jsTimeoutMs));
+                cx.putThreadLocal("deadlineMs", evalDeadlineMs());
                 Object raw = cx.evaluateString(scope, script, "rule", 1, null);
                 return fromJs(raw);
             } catch (Throwable t) {
@@ -258,6 +257,19 @@ public final class JsEngine {
     // 作用域与绑定
     // ------------------------------------------------------------------
 
+    /**
+     * 本次求值的 deadline：单次超时与操作级累计预算（{@link RuleContext#jsBudgetEndMs}）
+     * 取更早者；预算已耗尽时只给 200ms 宽限，让观察者尽快掐断而不是放行新一轮 10 秒。
+     */
+    private long evalDeadlineMs() {
+        long single = System.currentTimeMillis() + Math.max(200L, ctx.jsTimeoutMs);
+        if (ctx.jsBudgetEndMs > 0L) {
+            return Math.min(single, Math.max(ctx.jsBudgetEndMs,
+                    System.currentTimeMillis() + 200L));
+        }
+        return single;
+    }
+
     private void ensureScope(Context cx) {
         if (scope == null) {
             scope = cx.initStandardObjects();
@@ -269,8 +281,7 @@ public final class JsEngine {
             String lib = ctx.source == null ? "" : ctx.source.jsLib;
             if (lib != null && !lib.trim().isEmpty()) {
                 try {
-                    cx.putThreadLocal("deadlineMs",
-                            System.currentTimeMillis() + Math.max(200L, ctx.jsTimeoutMs));
+                    cx.putThreadLocal("deadlineMs", evalDeadlineMs());
                     cx.evaluateString(scope, lib, "jsLib", 1, null);
                 } catch (Throwable ignored) {
                     // jsLib 报错不影响后续规则求值

@@ -23,6 +23,7 @@ import android.widget.TextView;
 import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.glass.blur.BlurView;
 import com.taotao.reading.glass.blur.BlurViewFacade;
+import com.taotao.reading.ui.Icons;
 
 /**
  * 悬浮胶囊底部导航栏（液态玻璃「背景模糊」档）。
@@ -337,6 +338,8 @@ public class GlassTabBar extends FrameLayout {
             }
             if (tabIcons[i] != null && tabIcons[i].getDrawable() != null) {
                 tabIcons[i].setColorFilter(color, PorterDuff.Mode.SRC_IN);
+                // Kitty 主题：选中项图标右上角亮一枚小蝴蝶结（非 Kitty 图标内部自动忽略）
+                Icons.setTabDeco(tabIcons[i].getDrawable(), i == selectedIndex);
             }
         }
     }

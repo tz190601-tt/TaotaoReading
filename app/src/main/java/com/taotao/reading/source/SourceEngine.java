@@ -63,6 +63,9 @@ public final class SourceEngine {
     public static List<SearchBook> search(BookSource src, String keyword) throws Exception {
         try {
             RuleContext ctx = new RuleContext(src);
+            // 1.0.1：给单源搜索设 25 秒 JS 累计预算——字段级 @js 规则逐条重置
+            // 单次 10 秒 deadline，几十条结果的源能连跑数分钟拖住搜索池
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + 25_000L;
             ctx.key = keyword == null ? "" : keyword;
             ctx.page = 1;
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
@@ -168,15 +171,16 @@ public final class SourceEngine {
      * 网络请求（JS 内部调用 java.ajax 的属书源自身行为）。
      */
     public static List<ExploreKind> exploreKinds(BookSource src) {
+        return cleanKinds(exploreKindsRaw(src));
+    }
+
+    private static List<ExploreKind> exploreKindsRaw(BookSource src) {
         List<ExploreKind> out = new ArrayList<>();
         if (src == null) {
             return out;
         }
         if (src.exploreKinds != null && !src.exploreKinds.trim().isEmpty()) {
-            out.addAll(parseKindsJson(src.exploreKinds));
-            if (out.isEmpty()) {
-                out.addAll(parseKindsText(src.exploreKinds));
-            }
+            out.addAll(parseKindsAuto(src.exploreKinds));
             if (!out.isEmpty()) {
                 return out;
             }
@@ -194,18 +198,29 @@ public final class SourceEngine {
                 return out;
             }
             evaluated = evaluated.trim();
-            out.addAll(parseKindsJson(evaluated));
-            if (out.isEmpty()) {
-                out.addAll(parseKindsText(evaluated));
-            }
+            out.addAll(parseKindsAuto(evaluated));
             return out;
         }
-        out.addAll(parseKindsJson(raw));
-        if (out.isEmpty()) {
-            out.addAll(parseKindsText(raw));
-        }
-        if (out.isEmpty()) {
+        out.addAll(parseKindsAuto(raw));
+        if (out.isEmpty() && !raw.startsWith("[") && !raw.startsWith("{")) {
             out.add(new ExploreKind("全部", raw));
+        }
+        return out;
+    }
+
+    /**
+     * 分类文本统一入口：先 JSON 解析（含坏条目抢救），解析不出才回退文本
+     * 形态——但 JSON 形态（[ / { 开头）绝不回退文本切行：多行美化 JSON 一旦
+     * 整串解析失败，逐行切开会把每个 JSON 碎片行造一条假分类（真实数据
+     * 「免费小说1」曾产出 1778 条碎片行，真机上即整屏无用条目）。
+     */
+    private static List<ExploreKind> parseKindsAuto(String text) {
+        List<ExploreKind> out = new ArrayList<>(parseKindsJson(text));
+        if (out.isEmpty() && text != null) {
+            String t = text.trim();
+            if (!t.startsWith("[") && !t.startsWith("{")) {
+                out.addAll(parseKindsText(text));
+            }
         }
         return out;
     }
@@ -286,6 +301,24 @@ public final class SourceEngine {
         try {
             root = Json.parse(text);
         } catch (RuntimeException e) {
+            // 容错抢救：合集数据里个别条目损坏（如标题缺了个引号）会让整串
+            // 解析失败——逐个顶层对象单独解析、坏的跳过，别让一个坏条目
+            // 拖垮整个源的分类（实测「免费小说1」40517 字节数组因此全废）
+            if (text != null && text.trim().startsWith("[")) {
+                for (String frag : splitTopLevelObjects(text)) {
+                    try {
+                        Object o = Json.parse(frag);
+                        if (o instanceof Map) {
+                            ExploreKind k = kindFromMap(Json.asObject(o));
+                            if (k != null) {
+                                out.add(k);
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 坏条目跳过，其余继续
+                    }
+                }
+            }
             return out;
         }
         if (root instanceof Map) {
@@ -306,6 +339,235 @@ public final class SourceEngine {
             }
         }
         return out;
+    }
+
+    /** 把文本按顶层 {@code {...}} 对象切开（跟踪字符串与转义），供 JSON 抢救解析用。 */
+    private static List<String> splitTopLevelObjects(String text) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        int start = -1;
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inStr = true;
+            } else if (c == '{') {
+                if (depth == 0) {
+                    start = i;
+                }
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0 && start >= 0) {
+                    out.add(text.substring(start, i + 1));
+                    start = -1;
+                } else if (depth < 0) {
+                    depth = 0;
+                }
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // 分类标题清洗与回退命名（1.0.1）
+    //
+    // 背景（真实数据 1735 源 / 29763 分类全量复现）：解析器结构上不会产出
+    // 空标题，但 3720 个分类（12.5%）都叫兜底名「全部」、31 个源过半分类
+    // 同名，弹窗里整列无区分度的行被用户感知为「空白」；另有 JS 源写死的
+    // 纯符号分隔行（"------"、url 含 undefined）混在列表里。此处在
+    // exploreKinds 唯一出口统一处理：清洗不可见字符 → 丢坏行 →
+    // 「全部」按 URL 回退命名/编号 → 同名消歧。
+    // ------------------------------------------------------------------
+
+    /** 分类列表出口清洗：丢弃坏行、清洗标题、回退命名、同名消歧。包内可见以便自测。 */
+    static List<ExploreKind> cleanKinds(List<ExploreKind> in) {
+        List<ExploreKind> out = new ArrayList<>();
+        if (in != null) {
+            for (ExploreKind k : in) {
+                if (k == null) {
+                    continue;
+                }
+                String url = k.url == null ? "" : k.url.trim();
+                if (url.isEmpty()) {
+                    continue;
+                }
+                if (url.contains("undefined")) {
+                    continue; // JS 产物坏行（书源脚本未定义变量拼出的 URL）
+                }
+                if (!url.contains("/")) {
+                    continue; // 不是 URL：书源文本里的装饰分隔行（如「----分类----」
+                    // 「.*.*.*人气.*.*.」）被当成纯 URL 行解析了进来，点开必然无数据
+                }
+                String title = cleanKindTitle(k.title);
+                if (!title.isEmpty() && isSymbolOnly(title)) {
+                    continue; // 纯符号分隔行（如 "------"）
+                }
+                out.add(new ExploreKind(title, url));
+            }
+        }
+        if (out.size() > 1) {
+            // 回退命名：空标题必改；「全部」只保留第一条（多为作者写的真·全分类，
+            // 如八一中文首行），其余同名「全部」是逐行缺标题兜底出来的，
+            // 整列同名无区分度——按 URL 末段回退命名，取不到就编号
+            int seq = 0;
+            boolean quanbuKept = false;
+            for (ExploreKind k : out) {
+                if ("全部".equals(k.title) && !quanbuKept) {
+                    quanbuKept = true;
+                    continue;
+                }
+                if (k.title.isEmpty() || "全部".equals(k.title)) {
+                    String derived = deriveKindName(k.url);
+                    k.title = derived != null ? derived : ("分类 " + (++seq));
+                }
+            }
+        } else if (out.size() == 1 && out.get(0).title.isEmpty()) {
+            out.get(0).title = "全部";
+        }
+        // 去完全重复（同名同址）；同名不同址的后续条目加序号消歧
+        List<ExploreKind> dedup = new ArrayList<>();
+        Set<String> seenPair = new HashSet<>();
+        Map<String, Integer> seenTitle = new LinkedHashMap<>();
+        for (ExploreKind k : out) {
+            if (!seenPair.add(k.title + "\n" + k.url)) {
+                continue;
+            }
+            Integer n = seenTitle.get(k.title);
+            if (n == null) {
+                seenTitle.put(k.title, 1);
+            } else {
+                seenTitle.put(k.title, n + 1);
+                k.title = k.title + "（" + (n + 1) + "）";
+            }
+            dedup.add(k);
+        }
+        return dedup;
+    }
+
+    /**
+     * 分类标题清洗：剥零宽/格式/控制字符，Unicode 空白（U+00A0、U+3000 等
+     * Java trim 处理不了的）统一成普通空格并折叠，含标签时去 HTML。
+     */
+    static String cleanKindTitle(String title) {
+        if (title == null) {
+            return "";
+        }
+        String t = title;
+        if (t.contains("<")) {
+            t = AnalyzeRule.stripHtml(t);
+        }
+        StringBuilder sb = new StringBuilder(t.length());
+        boolean lastWasSpace = true; // 顺带去首部空格
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\uFEFF'
+                    || c == '\u2060' || c == '\u00AD') {
+                continue; // 零宽与格式符：肉眼不可见但会让标题“看起来是空的”
+            }
+            if (c < 0x20 || c == 0x7F || c == '\u00A0' || c == '\u3000') {
+                c = ' ';
+            }
+            if (c == ' ') {
+                if (lastWasSpace) {
+                    continue;
+                }
+                lastWasSpace = true;
+            } else {
+                lastWasSpace = false;
+            }
+            sb.append(c);
+        }
+        int len = sb.length();
+        if (len > 0 && sb.charAt(len - 1) == ' ') {
+            sb.setLength(len - 1);
+        }
+        return sb.toString();
+    }
+
+    /** 标题是否纯符号（无任何字母/数字）：这类行是分隔符而非分类。 */
+    private static boolean isSymbolOnly(String s) {
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            if (Character.isLetterOrDigit(cp)) {
+                return false;
+            }
+            i += Character.charCount(cp);
+        }
+        return true;
+    }
+
+    /** URL 路径通用段（无分类语义），回退命名时跳过。 */
+    private static final Set<String> GENERIC_SEGMENTS = new HashSet<>(Arrays.asList(
+            "class", "sort", "list", "category", "type", "channel", "index", "page",
+            "book", "novel", "show", "more", "fenlei", "html", "htm", "php", "aspx"));
+
+    /**
+     * 从分类 URL 回退推导名字：取路径自末尾起第一个有语义的段（跳过
+     * {{page}} 模板、扩展名、纯数字段与通用段名）；全是无语义段返回 null，
+     * 由调用方编号。拼音段（如 xuanhuan）保留——对中文用户即分类名。
+     */
+    private static String deriveKindName(String url) {
+        String u = url;
+        int q = u.indexOf('?');
+        if (q >= 0) {
+            u = u.substring(0, q);
+        }
+        int h = u.indexOf('#');
+        if (h >= 0) {
+            u = u.substring(0, h);
+        }
+        u = u.replaceAll("\\{\\{[^}]*\\}\\}", "");
+        String[] parts = u.split("/");
+        for (int i = parts.length - 1; i >= 0; i--) {
+            String seg = parts[i].trim();
+            if (seg.isEmpty()) {
+                continue;
+            }
+            int dot = seg.lastIndexOf('.');
+            if (dot > 0) {
+                seg = seg.substring(0, dot);
+            }
+            seg = cleanKindTitle(seg);
+            // 剥掉两端的装饰字符（横线/星点等）：「----排行----」应还原为「排行」
+            int a = 0, b = seg.length();
+            while (a < b && !Character.isLetterOrDigit(seg.charAt(a))) {
+                a++;
+            }
+            while (b > a && !Character.isLetterOrDigit(seg.charAt(b - 1))) {
+                b--;
+            }
+            seg = seg.substring(a, b);
+            if (seg.isEmpty() || isSymbolOnly(seg)) {
+                continue;
+            }
+            if (GENERIC_SEGMENTS.contains(seg.toLowerCase())) {
+                continue;
+            }
+            boolean allDigits = true;
+            for (int j = 0; j < seg.length(); j++) {
+                if (!Character.isDigit(seg.charAt(j))) {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (allDigits) {
+                continue;
+            }
+            return seg.length() > 12 ? seg.substring(0, 12) : seg;
+        }
+        return null;
     }
 
     private static ExploreKind kindFromMap(Map<String, Object> m) {

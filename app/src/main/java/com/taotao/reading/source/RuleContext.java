@@ -42,6 +42,15 @@ public final class RuleContext {
     /** 单次 JS 求值超时（毫秒）。 */
     public long jsTimeoutMs = 10_000L;
 
+    /**
+     * 本次操作的 JS 累计预算截止时刻（epoch 毫秒，0 = 不设累计上限）。
+     * 1.0.1 新增：单次求值每次都重置 10 秒 deadline，一个源的结果列表里
+     * 几十条字段级 @js 规则可以合法地连跑数分钟。搜索场景由 SourceEngine
+     * 设为「开始 + 25 秒」，JsEngine 每次求值的 deadline 取
+     * min(单次超时, 累计预算剩余)，到点后该源后续 JS 直接超时收尾。
+     */
+    public long jsBudgetEndMs = 0L;
+
     /** 变量表：java.put/get 与后续 @put/@get 共用。 */
     public final Map<String, Object> vars = new HashMap<>();
 

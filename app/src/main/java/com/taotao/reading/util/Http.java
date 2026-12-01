@@ -151,7 +151,12 @@ public final class Http {
                     }
                 }
 
-                byte[] raw = readBody(conn, code);
+                // 读体总时长上限：socket 读超时只是「单次 read 不活动超时」，慢速滴漏型
+                // 服务器不断吐字节就能把一条连接拖到无限长（1.0.1 修复）。按本次超时
+                // 的 3 倍（至少 30 秒）给整段读体设绝对截止期，超期直接断开报错。
+                long bodyDeadlineMs = System.currentTimeMillis()
+                        + Math.max(30_000L, timeoutMs * 3L);
+                byte[] raw = readBody(conn, code, bodyDeadlineMs);
                 Response resp = new Response();
                 resp.code = code;
                 resp.finalUrl = conn.getURL().toExternalForm();
@@ -166,8 +171,9 @@ public final class Http {
         }
     }
 
-    /** 读取响应字节：2xx/3xx 读 input stream，其余读 error stream；处理 gzip。 */
-    private static byte[] readBody(HttpURLConnection conn, int code) throws IOException {
+    /** 读取响应字节：2xx/3xx 读 input stream，其余读 error stream；处理 gzip。
+     *  deadlineMs 为整段读体的绝对截止期（慢速滴漏防护），超期抛 IOException。 */
+    private static byte[] readBody(HttpURLConnection conn, int code, long deadlineMs) throws IOException {
         InputStream in = null;
         try {
             if (code >= 200 && code < 400) {
@@ -198,6 +204,9 @@ public final class Http {
                 total += n;
                 if (total > MAX_BODY_BYTES) {
                     throw new IOException("响应体超过上限 " + MAX_BODY_BYTES + " 字节");
+                }
+                if (System.currentTimeMillis() > deadlineMs) {
+                    throw new IOException("响应读取总时长超时");
                 }
                 baos.write(buf, 0, n);
             }

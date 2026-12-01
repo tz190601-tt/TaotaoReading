@@ -15,19 +15,17 @@ import com.taotao.reading.util.Dimen;
 /**
  * 主题装饰元素：全部用 Canvas/Path 代码自绘的原创简笔造型，不使用任何外部图片素材。
  *
- * <p>当前提供：粉色蝴蝶结、简笔小猫脸（圆脸 + 三角耳 + 胡须 + 鼻尖，右耳别蝴蝶结）、
- * 小爱心。绘制在 48x48 网格内，颜色取粉系定值（奶油粉填充 + 深粉描线），
- * 深色模式下描线自动提亮。固有尺寸在构造时定死（吸取 Icons 的教训：
+ * <p>当前提供：粉色蝴蝶结、白猫脸（1.0.1 重绘：白宽椭圆脸 + 竖椭圆黑眼 + 黄椭圆鼻 +
+ * 无嘴 + 每侧三根胡须 + 右耳大蝴蝶结）。绘制在 48x48 网格内，颜色取粉系定值。
+ * 固有尺寸在构造时定死（吸取 Icons 的教训：
  * 不依赖 bounds，否则框架复制出的实例会画不出来）。</p>
  */
 public final class DecoArt {
 
     // 粉系定值
-    private static final int PINK_FILL = 0xFFF78FB3;   // 蝴蝶结主填充
+    private static final int PINK_FILL = 0xFFF971A5;   // 蝴蝶结主填充（1.0.1 略加深，更接近经典红粉）
     private static final int PINK_DEEP = 0xFFE7548A;   // 描线 / 结心
     private static final int PINK_LIGHT = 0xFFFFC7D9;  // 高光 / 内耳
-    private static final int LINE_LIGHT = 0xFF7A4A56;  // 浅色模式猫脸描线（棕粉）
-    private static final int LINE_DARK = 0xFFF3C6D3;   // 深色模式猫脸描线
 
     private DecoArt() {}
 
@@ -194,68 +192,75 @@ public final class DecoArt {
             c.restore();
         }
 
-        /** 简笔小猫脸：圆脸、三角耳、点眼、粉鼻、小嘴、三对胡须，右耳一枚蝴蝶结。 */
+        /**
+         * 小猫脸（1.0.1 按经典白猫形象重绘）：白色宽椭圆脸、深色轮廓、竖椭圆黑眼、
+         * 黄色椭圆小鼻子、没有嘴巴、每侧三根胡须、右耳上方一枚大蝴蝶结。
+         * 深色模式下脸保持奶白（经典形象在深底上更醒目），不随底色变深。
+         */
         private void drawCat(Canvas c) {
-            int lineColor = Design.dark ? LINE_DARK : LINE_LIGHT;
+            int lineColor = 0xFF46303A; // 深梅棕轮廓（近黑但带暖意，浅/深底都成立）
             line.setColor(lineColor);
-            line.setStrokeWidth(2.4f);
 
-            // 耳朵（先画，压在脸轮廓下层）
+            // 耳朵（先画，压在脸轮廓下层）：略圆的三角耳
             Path earL = new Path();
-            earL.moveTo(11f, 15f);
-            earL.lineTo(9.6f, 5.4f);
-            earL.lineTo(19.5f, 9.6f);
+            earL.moveTo(10.5f, 14.5f);
+            earL.lineTo(8.6f, 4.6f);
+            earL.lineTo(20f, 9.2f);
             earL.close();
             Path earR = new Path();
-            earR.moveTo(37f, 15f);
-            earR.lineTo(38.4f, 5.4f);
-            earR.lineTo(28.5f, 9.6f);
+            earR.moveTo(37.5f, 14.5f);
+            earR.lineTo(39.4f, 4.6f);
+            earR.lineTo(28f, 9.2f);
             earR.close();
-            fill.setColor(Design.dark ? 0xFF3C2B32 : Color.WHITE);
+            fill.setColor(0xFFFFFBFC);
             c.drawPath(earL, fill);
             c.drawPath(earR, fill);
+            // 内耳（浅粉小三角）
             fill.setColor(PINK_LIGHT);
             Path earInL = new Path();
-            earInL.moveTo(12.6f, 13.4f);
-            earInL.lineTo(11.8f, 8.2f);
-            earInL.lineTo(17.4f, 10.6f);
+            earInL.moveTo(12.2f, 12.6f);
+            earInL.lineTo(11.2f, 7.6f);
+            earInL.lineTo(17.2f, 10.2f);
             earInL.close();
             c.drawPath(earInL, fill);
+            Path earInR = new Path();
+            earInR.moveTo(35.8f, 12.6f);
+            earInR.lineTo(36.8f, 7.6f);
+            earInR.lineTo(30.8f, 10.2f);
+            earInR.close();
+            c.drawPath(earInR, fill);
+            line.setStrokeWidth(2.5f);
             c.drawPath(earL, line);
             c.drawPath(earR, line);
 
-            // 脸（圆润椭圆）
-            fill.setColor(Design.dark ? 0xFF3C2B32 : Color.WHITE);
-            c.drawOval(6.5f, 11f, 41.5f, 41f, fill);
-            c.drawOval(6.5f, 11f, 41.5f, 41f, line);
+            // 脸：圆润的宽椭圆（横宽纵扁，比例更接近经典形象）
+            fill.setColor(0xFFFFFBFC);
+            c.drawOval(5f, 10.5f, 43f, 42f, fill);
+            c.drawOval(5f, 10.5f, 43f, 42f, line);
 
-            // 眼睛（圆点）
-            fill.setColor(lineColor);
-            c.drawCircle(17.5f, 25f, 1.9f, fill);
-            c.drawCircle(30.5f, 25f, 1.9f, fill);
+            // 眼睛：竖椭圆黑点（高大于宽）
+            fill.setColor(0xFF2B1B21);
+            c.drawOval(16.1f, 22.6f, 18.7f, 27.8f, fill);
+            c.drawOval(29.3f, 22.6f, 31.9f, 27.8f, fill);
 
-            // 鼻子（粉色小椭圆）+ 嘴（两瓣小弧）
-            fill.setColor(PINK_DEEP);
-            c.drawOval(22.2f, 29.2f, 25.8f, 32f, fill);
+            // 鼻子：黄色小椭圆，居中、略低于眼睛，细描边
+            fill.setColor(0xFFFFC93C);
+            c.drawOval(21.5f, 28.1f, 26.5f, 31.5f, fill);
+            line.setStrokeWidth(1.1f);
+            c.drawOval(21.5f, 28.1f, 26.5f, 31.5f, line);
+            // 经典形象没有嘴巴：鼻下不画任何线条
+
+            // 胡须：每侧三根（上扬 / 水平 / 下斜），深色、中等粗细
             line.setStrokeWidth(1.7f);
-            Path mouth = new Path();
-            mouth.moveTo(24f, 32f);
-            mouth.cubicTo(22.8f, 34.2f, 20.4f, 34.4f, 19.2f, 33f);
-            mouth.moveTo(24f, 32f);
-            mouth.cubicTo(25.2f, 34.2f, 27.6f, 34.4f, 28.8f, 33f);
-            c.drawPath(mouth, line);
+            c.drawLine(2.6f, 24.2f, 11f, 25.8f, line);
+            c.drawLine(2.2f, 28.8f, 11f, 29.2f, line);
+            c.drawLine(3f, 33.4f, 11.2f, 32.4f, line);
+            c.drawLine(45.4f, 24.2f, 37f, 25.8f, line);
+            c.drawLine(45.8f, 28.8f, 37f, 29.2f, line);
+            c.drawLine(45f, 33.4f, 36.8f, 32.4f, line);
 
-            // 胡须（左右各三根）
-            line.setStrokeWidth(1.6f);
-            c.drawLine(3.4f, 27.5f, 11.5f, 28.6f, line);
-            c.drawLine(3.8f, 31.6f, 11.5f, 31.4f, line);
-            c.drawLine(4.6f, 35.4f, 11.8f, 34f, line);
-            c.drawLine(44.6f, 27.5f, 36.5f, 28.6f, line);
-            c.drawLine(44.2f, 31.6f, 36.5f, 31.4f, line);
-            c.drawLine(43.4f, 35.4f, 36.2f, 34f, line);
-
-            // 右耳蝴蝶结（缩小版，落在右耳根部）
-            drawBow(c, 36.5f, 9.5f, 0.42f);
+            // 右耳上方的大蝴蝶结（经典位置：压在右耳尖外侧）
+            drawBow(c, 36.8f, 7.6f, 0.55f);
         }
     }
 }
