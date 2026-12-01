@@ -15,9 +15,7 @@ import java.util.zip.ZipOutputStream;
  * 书名/作者/章节数/NCX 章节标题/正文/封面，并断言损坏字节与缺
  * container 的 zip 抛异常。
  *
- * <p>运行：javac -cp app/libs/jsoup-1.18.3.jar（另需 android.jar 供
- * EpubImporter 的 Android 入口签名编译）编译 data 包相关类后，
- * java 运行本类 main。</p>
+ * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
  */
 public class EpubImporterTest {
 

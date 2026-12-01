@@ -1,8 +1,6 @@
 package com.taotao.reading.glass.blur;
 
-import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -14,8 +12,8 @@ import android.graphics.Shader;
 class Noise {
     private static Paint noisePaint;
 
-    static void apply(Canvas canvas, Context context, int width, int height) {
-        initPaint(context);
+    static void apply(Canvas canvas, int width, int height) {
+        initPaint();
         if (noisePaint == null) {
             // 噪点图资源解码失败时跳过噪点层，不让装饰效果拖垮绘制
             return;
@@ -23,9 +21,9 @@ class Noise {
         canvas.drawRect(0, 0, width, height, noisePaint);
     }
 
-    private static void initPaint(Context context) {
+    private static void initPaint() {
         if (noisePaint == null) {
-            Bitmap alphaBitmap = getNoiseBitmap(context);
+            Bitmap alphaBitmap = getNoiseBitmap();
             if (alphaBitmap == null) {
                 return;
             }
@@ -36,17 +34,17 @@ class Noise {
         }
     }
 
-        private static Bitmap getNoiseBitmap(Context context) {
-        Bitmap bitmap = BitmapFactory.decodeResource(context.getResources(), com.taotao.reading.R.drawable.blue_noise);
-        // 1.0 审查修复（vendor）：解码失败返回 null 时原代码直接 NPE
-        if (bitmap == null) {
-            return null;
+    private static Bitmap getNoiseBitmap() {
+        final int size = 64;
+        int[] pixels = new int[size * size];
+        int seed = 0x6D2B79F5;
+        for (int i = 0; i < pixels.length; i++) {
+            seed ^= seed << 13;
+            seed ^= seed >>> 17;
+            seed ^= seed << 5;
+            int alpha = 6 + ((seed >>> 24) & 15);
+            pixels[i] = (alpha << 24) | 0x59D7FF;
         }
-        Bitmap alphaBitmap = Bitmap.createBitmap(bitmap.getWidth(), bitmap.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(alphaBitmap);
-        Paint paint = new Paint();
-        paint.setAlpha(38); // 15% opacity
-        canvas.drawBitmap(bitmap, 0, 0, paint);
-        return alphaBitmap;
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);
     }
 }

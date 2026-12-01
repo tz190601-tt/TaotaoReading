@@ -3,6 +3,7 @@ package com.taotao.reading.data;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 
 import com.taotao.reading.util.ReplaceRules;
 
@@ -99,6 +100,30 @@ public class ReplaceDao {
                         new String[]{String.valueOf(id)});
             } catch (Exception ignored) {
                 // 兜底不崩溃
+            }
+        }
+    }
+
+    /** 在同一事务中删除一组规则；全部成功才提交。 */
+    public boolean deleteAll(List<ReplaceRule> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return true;
+        }
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
+            try {
+                for (ReplaceRule rule : rules) {
+                    if (rule != null) {
+                        db.delete("replace_rules", "id=?", new String[]{String.valueOf(rule.id)});
+                    }
+                }
+                db.setTransactionSuccessful();
+                return true;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                db.endTransaction();
             }
         }
     }

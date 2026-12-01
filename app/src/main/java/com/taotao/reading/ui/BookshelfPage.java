@@ -19,6 +19,7 @@ import android.widget.TextView;
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
+import com.taotao.reading.data.BookDownloader;
 import com.taotao.reading.data.DownloadedStore;
 import com.taotao.reading.data.EpubImporter;
 import com.taotao.reading.data.TxtImporter;
@@ -221,15 +222,22 @@ public class BookshelfPage extends PageView {
     private void confirmDelete(Book b) {
         Context ctx = getContext();
         GlassDialog.confirmDanger(ctx, "删除书籍",
-                "确定要删除《" + safe(b.name) + "》吗？本地文件与阅读进度会一并删除。",
+                "确定要删除《" + safe(b.name) + "》吗？本地文件、阅读进度与离线下载会一并删除。",
                 "删除", () -> {
-                    App.io().execute(() -> {
-                        bookDao.delete(b.id);
+                    Runnable remove = () -> {
+                        final boolean removed = bookDao.delete(b.id);
                         App.onMain(() -> {
-                            Widgets.toast(ctx, "已删除");
-                            reload();
+                            Widgets.toast(ctx, removed ? "已删除" : "删除失败，请稍后重试");
+                            if (removed) {
+                                reload();
+                            }
                         });
-                    });
+                    };
+                    if (BookDownloader.get().isDownloading(b.id)) {
+                        BookDownloader.get().cancelAndThen(remove);
+                    } else {
+                        App.io().execute(remove);
+                    }
                 });
     }
 

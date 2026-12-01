@@ -10,6 +10,7 @@ import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -302,7 +303,7 @@ public final class Http {
                 return new byte[0];
             }
             String encoding = conn.getContentEncoding();
-            if (encoding != null && encoding.toLowerCase().contains("gzip")) {
+            if (encoding != null && encoding.toLowerCase(Locale.ROOT).contains("gzip")) {
                 in = new GZIPInputStream(in);
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -421,7 +422,7 @@ public final class Http {
         }
         for (String part : contentType.split(";")) {
             String p = part.trim();
-            if (p.toLowerCase().startsWith("charset=")) {
+            if (p.toLowerCase(Locale.ROOT).startsWith("charset=")) {
                 String v = p.substring("charset=".length()).trim();
                 if (v.startsWith("\"") && v.endsWith("\"") && v.length() >= 2) {
                     v = v.substring(1, v.length() - 1);

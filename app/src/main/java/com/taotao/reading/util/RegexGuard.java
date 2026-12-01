@@ -20,6 +20,8 @@ public final class RegexGuard {
 
     /** 正则执行超时（被灾难性回溯触发）。RuntimeException，沿用各调用方既有兜底路径。 */
     public static final class RegexTimeoutException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
         public RegexTimeoutException() {
             super("正则执行超时（疑似灾难性回溯）");
         }

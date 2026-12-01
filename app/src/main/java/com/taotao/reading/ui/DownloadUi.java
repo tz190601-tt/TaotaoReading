@@ -11,6 +11,7 @@ import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDownloader;
 import com.taotao.reading.data.DownloadLogic;
 import com.taotao.reading.data.DownloadedStore;
+import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 
 /**
@@ -52,9 +53,15 @@ public final class DownloadUi {
                             + " 章），无网络也可阅读。")
                     .negative("关闭", null)
                     .positiveDanger("删除下载", () -> {
-                        store.deleteBook(book.id);
-                        Widgets.toast(act, "已删除本地下载（书架记录保留）");
-                        if (onChanged != null) onChanged.run();
+                        App.io().execute(() -> {
+                            final boolean removed = store.deleteBook(book.id);
+                            App.onMain(() -> {
+                                Widgets.toast(act, removed
+                                        ? "已删除本地下载（书架记录保留）"
+                                        : "删除下载失败，请稍后重试");
+                                if (removed && onChanged != null) onChanged.run();
+                            });
+                        });
                     });
             applyColors(b, colorsOrNull);
             b.show();

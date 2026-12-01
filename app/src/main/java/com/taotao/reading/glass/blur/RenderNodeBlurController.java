@@ -1,5 +1,6 @@
 package com.taotao.reading.glass.blur;
 
+import android.annotation.TargetApi;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,6 +17,7 @@ import android.view.ViewTreeObserver;
 import com.taotao.reading.glass.blur.SizeScaler.Size;
 
 
+@TargetApi(Build.VERSION_CODES.S)
 public class RenderNodeBlurController implements BlurController {
     private final int[] targetLocation = new int[2];
     private final int[] blurViewLocation = new int[2];
@@ -76,8 +78,6 @@ public class RenderNodeBlurController implements BlurController {
     // https://cs.android.com/android/platform/superproject/main/+/main:external/skia/src/core/SkImageFilterTypes.cpp;drc=61197364367c9e404c7da6900658f1b16c42d0da;l=2103
     // https://cs.android.com/android/platform/superproject/main/+/main:frameworks/base/libs/hwui/jni/RenderEffect.cpp;l=39;drc=61197364367c9e404c7da6900658f1b16c42d0da?q=nativeCreateBlurEffect&ss=android%2Fplatform%2Fsuperproject%2Fmain
     private void hardwarePath(Canvas canvas) {
-        // TODO would be good to keep it the size of the BlurView instead of the target, but then the animation
-        //  like translation and rotation would go out of bounds. Not sure if there's a good fix for this
         blurNode.setPosition(0, 0, target.getWidth(), target.getHeight());
         updateRenderNodeProperties();
 
@@ -89,7 +89,7 @@ public class RenderNodeBlurController implements BlurController {
         // Draw on the system canvas
         canvas.drawRenderNode(blurNode);
         if (applyNoise) {
-            Noise.apply(canvas, blurView.getContext(), blurView.getWidth(), blurView.getHeight());
+            Noise.apply(canvas, blurView.getWidth(), blurView.getHeight());
         }
         if (overlayColor != Color.TRANSPARENT) {
             canvas.drawColor(overlayColor);
@@ -158,7 +158,7 @@ public class RenderNodeBlurController implements BlurController {
         fallbackBlur.render(canvas, cachedBitmap);
         canvas.restore();
         if (applyNoise) {
-            Noise.apply(canvas, blurView.getContext(), blurView.getWidth(), blurView.getHeight());
+            Noise.apply(canvas, blurView.getWidth(), blurView.getHeight());
         }
         if (overlayColor != Color.TRANSPARENT) {
             canvas.drawColor(overlayColor);

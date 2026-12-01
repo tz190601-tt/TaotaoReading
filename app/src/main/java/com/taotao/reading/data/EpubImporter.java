@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -414,12 +415,12 @@ public final class EpubImporter {
         String href = mi.href == null ? "" : stripFragment(mi.href);
         int dot = href.lastIndexOf('.');
         if (dot >= 0 && dot < href.length() - 1) {
-            String ext = href.substring(dot + 1).toLowerCase();
+            String ext = href.substring(dot + 1).toLowerCase(Locale.ROOT);
             if (ext.matches("[a-z0-9]{2,5}")) {
                 return "jpeg".equals(ext) ? "jpg" : ext;
             }
         }
-        String mt = mi.mediaType == null ? "" : mi.mediaType.toLowerCase();
+        String mt = mi.mediaType == null ? "" : mi.mediaType.toLowerCase(Locale.ROOT);
         if (mt.contains("png")) return "png";
         if (mt.contains("gif")) return "gif";
         if (mt.contains("webp")) return "webp";
@@ -430,7 +431,7 @@ public final class EpubImporter {
         if (mediaType == null) {
             return false;
         }
-        String mt = mediaType.trim().toLowerCase();
+        String mt = mediaType.trim().toLowerCase(Locale.ROOT);
         return mt.equals("application/xhtml+xml") || mt.equals("text/html");
     }
 
@@ -562,7 +563,7 @@ public final class EpubImporter {
         }
         if (node instanceof Element) {
             Element el = (Element) node;
-            String tag = el.tagName().toLowerCase();
+            String tag = el.tagName().toLowerCase(Locale.ROOT);
             if (tag.equals("script") || tag.equals("style")) {
                 return;
             }

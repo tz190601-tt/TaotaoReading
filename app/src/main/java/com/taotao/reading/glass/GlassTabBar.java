@@ -530,6 +530,9 @@ public class GlassTabBar extends FrameLayout {
                     target = Math.round((center - indicatorWidth / 2f - indicatorBaseLeft) / itemWidth);
                 } else {
                     target = indexAtX(event.getX());
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        performClick();
+                    }
                 }
                 target = clampInt(target, 0, tabItems.length - 1);
                 commitSelection(target, true);
@@ -538,6 +541,12 @@ public class GlassTabBar extends FrameLayout {
             default:
                 return super.onTouchEvent(event);
         }
+    }
+
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
     }
 
     private int indexAtX(float x) {

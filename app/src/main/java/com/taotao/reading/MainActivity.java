@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
@@ -28,9 +29,12 @@ import com.taotao.reading.ui.PageView;
 import com.taotao.reading.ui.SourcesPage;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.ReplaceRule;
+import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
 import com.taotao.reading.util.ReplaceRuleMigration;
+
+import java.util.List;
 
 /**
  * 涛涛阅读主框架：edge-to-edge 沉浸式 + 四 Tab（书架/发现/书源/我的）+ 悬浮玻璃底栏。
@@ -38,6 +42,7 @@ import com.taotao.reading.util.ReplaceRuleMigration;
  */
 public class MainActivity extends Activity {
 
+    private static final String TAG = "TaotaoReading";
     public static final int REQ_IMPORT_TXT = 1001;
     public static final int REQ_IMPORT_SOURCE = 1002;
 
@@ -56,21 +61,30 @@ public class MainActivity extends Activity {
      * v1.0.3 一次性迁移：旧版导入误入的 28 条标题/目录专用净化规则会搅乱正文，
      * 升级后首次启动按 {@link ReplaceRuleMigration} 名单从存量中剔除。
      * Prefs 标记保证只跑一次；名单匹配本身幂等，标记丢失重跑也无副作用。
-     * 全程兜底，失败不阻塞启动（下次启动会重试）。
+     * 迁移放到交互池执行，删除使用单事务；失败只记录日志，下次启动重试。
      */
     private void migrateReplaceRulesOnce() {
-        try {
-            if (Prefs.getBool(this, KEY_MIG_TITLE_RULES, false)) {
-                return;
-            }
-            ReplaceDao dao = new ReplaceDao(this);
-            for (ReplaceRule r : ReplaceRuleMigration.filterTitleOnly(dao.listAll())) {
-                dao.delete(r.id);
-            }
-            Prefs.putBool(this, KEY_MIG_TITLE_RULES, true);
-        } catch (Throwable ignored) {
-            // 迁移失败不阻塞启动
+        if (Prefs.getBool(this, KEY_MIG_TITLE_RULES, false)) {
+            return;
         }
+        final Context appContext = getApplicationContext();
+        App.io().execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ReplaceDao dao = new ReplaceDao(appContext);
+                    List<ReplaceRule> doomed =
+                            ReplaceRuleMigration.filterTitleOnly(dao.listAll());
+                    if (dao.deleteAll(doomed)) {
+                        Prefs.putBool(appContext, KEY_MIG_TITLE_RULES, true);
+                    } else {
+                        Log.w(TAG, "净化规则迁移未提交，将在下次启动重试");
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "净化规则迁移失败，将在下次启动重试", e);
+                }
+            }
+        });
     }
 
     @Override

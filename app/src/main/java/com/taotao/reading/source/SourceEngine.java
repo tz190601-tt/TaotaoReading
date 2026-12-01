@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -197,7 +198,7 @@ public final class SourceEngine {
         if (raw.isEmpty()) {
             return out;
         }
-        String lower = raw.toLowerCase();
+        String lower = raw.toLowerCase(Locale.ROOT);
         if (lower.startsWith("@js:") || lower.contains("<js>")) {
             RuleContext ctx = new RuleContext(src);
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
@@ -280,7 +281,7 @@ public final class SourceEngine {
             return "";
         }
         String t = urlPart.trim();
-        String lower = t.toLowerCase();
+        String lower = t.toLowerCase(Locale.ROOT);
         try {
             if (lower.startsWith("@js:")) {
                 return JsEngine.stringify(ctx.js().eval(t.substring(4), null));
@@ -560,7 +561,7 @@ public final class SourceEngine {
             if (seg.isEmpty() || isSymbolOnly(seg)) {
                 continue;
             }
-            if (GENERIC_SEGMENTS.contains(seg.toLowerCase())) {
+            if (GENERIC_SEGMENTS.contains(seg.toLowerCase(Locale.ROOT))) {
                 continue;
             }
             boolean allDigits = true;
@@ -622,7 +623,7 @@ public final class SourceEngine {
         if (t.isEmpty()) {
             return "";
         }
-        String lower = t.toLowerCase();
+        String lower = t.toLowerCase(Locale.ROOT);
         if (lower.startsWith("@js:") || lower.contains("<js>")) {
             return t;
         }
@@ -1054,7 +1055,7 @@ public final class SourceEngine {
         }
         if (node instanceof Element) {
             Element el = (Element) node;
-            String tag = el.tagName().toLowerCase();
+            String tag = el.tagName().toLowerCase(Locale.ROOT);
             if (tag.equals("script") || tag.equals("style")) {
                 return;
             }
@@ -1169,7 +1170,7 @@ public final class SourceEngine {
                 Map<String, Object> opt = Json.asObject(Json.parse(optJson));
                 String method = Json.getString(opt, "method", "");
                 if (!method.isEmpty()) {
-                    spec.method = method.toUpperCase();
+                    spec.method = method.toUpperCase(Locale.ROOT);
                 }
                 String body = Json.getString(opt, "body", "");
                 if (!body.isEmpty()) {
@@ -1216,7 +1217,7 @@ public final class SourceEngine {
             return "";
         }
         String t = urlPart.trim();
-        String lower = t.toLowerCase();
+        String lower = t.toLowerCase(Locale.ROOT);
         try {
             if (lower.startsWith("@js:")) {
                 return JsEngine.stringify(ctx.js().eval(t.substring(4), null));

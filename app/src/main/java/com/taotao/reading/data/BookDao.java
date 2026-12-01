@@ -64,9 +64,10 @@ public class BookDao {
         }
     }
 
-    /** 删除书籍：同时删其章节行与本地文件（localPath 存在时）。 */
-    public void delete(long bookId) {
+    /** 删除书籍：同时删章节、整本下载与本地文件。 */
+    public boolean delete(long bookId) {
         Book book = get(bookId);
+        boolean removed = false;
         synchronized (LOCK) {
             try {
                 SQLiteDatabase d = db();
@@ -74,17 +75,22 @@ public class BookDao {
                 try {
                     d.delete("chapters", "book_id=?",
                             new String[]{String.valueOf(bookId)});
+                    d.delete("downloaded_chapters", "book_id=?",
+                            new String[]{String.valueOf(bookId)});
+                    d.delete("downloads", "book_id=?",
+                            new String[]{String.valueOf(bookId)});
                     d.delete("books", "id=?",
                             new String[]{String.valueOf(bookId)});
                     d.setTransactionSuccessful();
+                    removed = true;
                 } finally {
                     d.endTransaction();
                 }
             } catch (Exception ignored) {
-                // 兜底不崩溃
+                return false;
             }
         }
-        if (book != null && book.localPath != null) {
+        if (removed && book != null && book.localPath != null) {
             try {
                 File f = new File(book.localPath);
                 if (f.exists()) {
@@ -95,7 +101,7 @@ public class BookDao {
                 // 忽略文件删除异常
             }
         }
-        if (book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")) {
+        if (removed && book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")) {
             try {
                 File cf = new File(book.coverUrl.substring("file://".length()));
                 if (cf.exists()) {
@@ -106,6 +112,7 @@ public class BookDao {
                 // 忽略文件删除异常
             }
         }
+        return removed;
     }
 
     /** 全部书籍：最近阅读优先，其次最近添加优先。 */

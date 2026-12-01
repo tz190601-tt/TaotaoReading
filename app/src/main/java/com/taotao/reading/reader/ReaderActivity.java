@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -48,12 +49,12 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Prefs;
 import com.taotao.reading.util.ReplaceRules;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 阅读页：沉浸全屏 + 玻璃顶/底栏 + 目录抽屉(Dialog) + 设置面板(Dialog)。
@@ -104,16 +105,7 @@ public class ReaderActivity extends Activity {
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
-    /** 状态栏高度（px）：阅读页 edge-to-edge 绘制，页眉/顶栏必须避开这条区域。 */
-    private int statusBarHeightPx() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        if (id > 0) {
-            int h = getResources().getDimensionPixelSize(id);
-            if (h > 0) return h;
-        }
-        return dp(24);
-    }
-    private boolean alive() { return !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed()); }
+    private boolean alive() { return !isFinishing() && !isDestroyed(); }
 
     /** 阅读主题主文字色：ReaderSettings 无 textColor 方法，用其主题文字色 fgColor()。 */
     private int primaryColor() { return settings.fgColor(); }
@@ -142,10 +134,8 @@ public class ReaderActivity extends Activity {
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 21) {
-            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-        }
+        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         Design.apply(this); // 保证 Design 静态色板已初始化（进程被系统重启直达阅读页时亦然）
         myThemeStamp = Design.currentStamp(this);
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
@@ -185,7 +175,6 @@ public class ReaderActivity extends Activity {
         // 内容层：BlurTarget 包住 ReaderView，供玻璃栏采样
         blurTarget = new BlurTarget(this);
         readerView = new ReaderView(this);
-        readerView.setTopInset(statusBarHeightPx());
         blurTarget.addView(readerView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
         readerView.setListener(new ReaderView.Listener() {
@@ -222,7 +211,7 @@ public class ReaderActivity extends Activity {
         topIn.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        tp.setMargins(dp(Design.SPACE_ITEM), statusBarHeightPx() + dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), 0);
+        tp.setMargins(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), 0);
         root.addView(topBar, tp);
 
         // 底栏
@@ -344,6 +333,18 @@ public class ReaderActivity extends Activity {
         topBar.setVisibility(View.GONE);
         bottomBar.setVisibility(View.GONE);
         setContentView(root);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = Build.VERSION.SDK_INT >= 30
+                    ? insets.getInsets(WindowInsets.Type.statusBars()).top
+                    : insets.getSystemWindowInsetTop();
+            readerView.setTopInset(top);
+            FrameLayout.LayoutParams params =
+                    (FrameLayout.LayoutParams) topBar.getLayoutParams();
+            params.topMargin = top + dp(Design.SPACE_SM);
+            topBar.setLayoutParams(params);
+            return insets;
+        });
+        root.requestApplyInsets();
     }
 
     // ---------- 沉浸/菜单 ----------
@@ -409,7 +410,7 @@ public class ReaderActivity extends Activity {
                 try {
                     List<Chapter> list = bookDao.chapters(bookId);
                     if (book.type == 0) {
-                        fullText = readLocalText(book.localPath, book.charset);
+                        fullText = readLocalText(book.localPath);
                         if (list == null || list.isEmpty()) {
                             list = new ArrayList<Chapter>();
                             List<ChapterSplitter.Part> parts = ChapterSplitter.split(fullText);
@@ -462,24 +463,21 @@ public class ReaderActivity extends Activity {
 
     /**
      * 读本地书全文。落盘文件一律是 UTF-8（TxtImporter/EpubImporter 导入时统一
-     * 转码落盘），故这里恒按 UTF-8 解码——book.charset 存的是源文件探测编码
-     * （GBK/UTF-16 等），拿它解码 UTF-8 落盘文件会整本乱码且章节偏移错位
-     * （1.0 修复的根因）。charset 参数保留仅为兼容旧调用，不再参与解码。
-     * 全文驻留内存，文件过大时明确报错而不是 OOM 闪退。
+     * 转码落盘），故这里恒按 UTF-8 解码。全文驻留内存；直接读取原始字节，
+     * 并在分配前依据应用堆预算拒绝明显无法安全承载的文件。
      */
-    private static String readLocalText(String path, String charset) throws Exception {
+    private static String readLocalText(String path) throws Exception {
         if (path == null) throw new Exception("本地文件路径为空");
         File f = new File(path);
-        if (f.length() > 80L * 1024 * 1024) {
-            throw new Exception("本地书籍文件过大（超过 80MB），无法打开");
+        if (!f.isFile()) {
+            throw new Exception("本地书籍文件不存在");
         }
-        InputStream in = new FileInputStream(f);
-        try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192]; int r;
-            while ((r = in.read(buf)) > 0) bos.write(buf, 0, r);
-            return new String(bos.toByteArray(), "UTF-8");
-        } finally { in.close(); }
+        long size = f.length();
+        long maxHeap = Runtime.getRuntime().maxMemory();
+        if (size > 80L * 1024 * 1024 || size * 3L > maxHeap * 3L / 5L) {
+            throw new Exception("本地书籍过大，当前设备内存不足以保证稳定打开");
+        }
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
     private void loadChapter(final int idx, final int startOffset) {
@@ -499,13 +497,33 @@ public class ReaderActivity extends Activity {
         final Chapter ch = chapters.get(idx);
         if (chapterTv != null) chapterTv.setText(ch.title == null ? "" : ch.title);
         if (book.type == 0) {
-            // 本地：全文已缓存，直接截取
             if (fullText == null) { loadBook(); return; }
-            int s = Math.max(0, Math.min(ch.startOffset, fullText.length()));
-            int e = Math.max(s, Math.min(ch.endOffset, fullText.length()));
-            if (ch.endOffset <= 0) e = fullText.length();
-            String txt = purify(fullText.substring(s, e));
-            showChapter(txt, ch, startOffset);
+            setLoading(true);
+            App.io().execute(new Runnable() {
+                @Override public void run() {
+                    try {
+                        int s = Math.max(0, Math.min(ch.startOffset, fullText.length()));
+                        int e = Math.max(s, Math.min(ch.endOffset, fullText.length()));
+                        if (ch.endOffset <= 0) e = fullText.length();
+                        final String txt = purify(fullText.substring(s, e));
+                        App.onMain(new Runnable() {
+                            @Override public void run() {
+                                if (alive() && seq == chapterLoadSeq) {
+                                    showChapter(txt, ch, startOffset);
+                                }
+                            }
+                        });
+                    } catch (final Exception error) {
+                        App.onMain(new Runnable() {
+                            @Override public void run() {
+                                if (alive() && seq == chapterLoadSeq) {
+                                    showError("正文加载失败：" + errMsg(error));
+                                }
+                            }
+                        });
+                    }
+                }
+            });
             return;
         }
         setLoading(true);
@@ -615,7 +633,7 @@ public class ReaderActivity extends Activity {
             progressChapterTv.setText(t == null ? "" : t);
         }
         if (progressPercentTv != null) {
-            progressPercentTv.setText(String.format("%.1f%%", frac * 100));
+            progressPercentTv.setText(String.format(Locale.getDefault(), "%.1f%%", frac * 100));
         }
     }
 
@@ -997,7 +1015,8 @@ public class ReaderActivity extends Activity {
         SeekBar fontSeek = new SeekBar(this);
         fontSeek.setMax(26 - 14); fontSeek.setProgress((int) settings.fontSizeSp - 14);
         box.addView(fontSeek);
-        final TextView lineValue = settingValue(String.format("%.1f", settings.lineSpacing));
+        final TextView lineValue = settingValue(
+                String.format(Locale.getDefault(), "%.1f", settings.lineSpacing));
         box.addView(settingHeader("行距", lineValue), headerParams(false));
         SeekBar lineSeek = new SeekBar(this);
         lineSeek.setMax(10); lineSeek.setProgress(Math.round((settings.lineSpacing - 1.2f) / 0.1f));
@@ -1024,7 +1043,7 @@ public class ReaderActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         lineSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); lineValue.setText(String.format("%.1f", settings.lineSpacing)); } }
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); lineValue.setText(String.format(Locale.getDefault(), "%.1f", settings.lineSpacing)); } }
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         marginSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

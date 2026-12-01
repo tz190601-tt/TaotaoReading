@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -52,6 +53,8 @@ public final class JsEngine {
 
     /** JS 超时时由指令观察者抛出的错误（内部使用）。 */
     static final class JsTimeoutError extends Error {
+        private static final long serialVersionUID = 1L;
+
         JsTimeoutError() {
             super("JS 执行超时");
         }
@@ -634,7 +637,7 @@ public final class JsEngine {
                         .digest(s.getBytes(StandardCharsets.UTF_8));
                 StringBuilder sb = new StringBuilder();
                 for (byte b : digest) {
-                    sb.append(String.format("%02x", b & 0xff));
+                    sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
                 }
                 String hex = sb.toString();
                 return len == 16 ? hex.substring(8, 24) : hex;
@@ -679,7 +682,7 @@ public final class JsEngine {
             }
             StringBuilder sb = new StringBuilder();
             for (byte b : s.getBytes(StandardCharsets.UTF_8)) {
-                sb.append(String.format("%02x", b & 0xff));
+                sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
             }
             return sb.toString();
         }

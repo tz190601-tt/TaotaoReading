@@ -34,4 +34,34 @@ public final class Color {
     public static int red(int color) { return (color >> 16) & 0xFF; }
     public static int green(int color) { return (color >> 8) & 0xFF; }
     public static int blue(int color) { return color & 0xFF; }
+
+    public static int HSVToColor(float[] hsv) {
+        return HSVToColor(0xFF, hsv);
+    }
+
+    public static int HSVToColor(int alpha, float[] hsv) {
+        if (hsv == null || hsv.length < 3) {
+            throw new IllegalArgumentException("hsv");
+        }
+        float hue = ((hsv[0] % 360f) + 360f) % 360f;
+        float saturation = Math.max(0f, Math.min(1f, hsv[1]));
+        float value = Math.max(0f, Math.min(1f, hsv[2]));
+        int sector = (int) (hue / 60f) % 6;
+        float fraction = hue / 60f - (float) Math.floor(hue / 60f);
+        float p = value * (1f - saturation);
+        float q = value * (1f - saturation * fraction);
+        float t = value * (1f - saturation * (1f - fraction));
+        float r;
+        float g;
+        float b;
+        switch (sector) {
+            case 0: r = value; g = t; b = p; break;
+            case 1: r = q; g = value; b = p; break;
+            case 2: r = p; g = value; b = t; break;
+            case 3: r = p; g = q; b = value; break;
+            case 4: r = t; g = p; b = value; break;
+            default: r = value; g = p; b = q; break;
+        }
+        return argb(alpha, Math.round(r * 255f), Math.round(g * 255f), Math.round(b * 255f));
+    }
 }

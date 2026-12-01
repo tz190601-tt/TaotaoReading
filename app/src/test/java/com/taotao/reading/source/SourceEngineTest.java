@@ -14,8 +14,7 @@ import java.util.Map;
  * 覆盖 AnalyzeRule 的默认简写、@css:、## 替换、&&、||、%%、JSONPath、
  * XPath（JsoupXpath）、JS（Rhino：@js:/&lt;js&gt;/{{}}、java 工具、jsLib、超时隔离）等。
  *
- * <p>运行：javac -cp app/libs 全部 jar 编译 source 包与 util 的 Json/Http 后，
- * java 运行本类 main。</p>
+ * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
  */
 public class SourceEngineTest {
 

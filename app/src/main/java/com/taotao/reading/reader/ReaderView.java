@@ -384,6 +384,7 @@ public class ReaderView extends View {
                 float dy = e.getY() - downY;
                 long dt = Math.max(1, System.currentTimeMillis() - downTime);
                 if (!dragging && Math.abs(dx) < dp(10) && Math.abs(dy) < dp(10)) {
+                    performClick();
                     handleTap(e.getX());
                 } else if (dragging && dragMode == 2) {
                     float vel = Math.abs(dx) / dt; // px/ms
@@ -414,6 +415,12 @@ public class ReaderView extends View {
                 return true;
         }
         return super.onTouchEvent(e);
+    }
+
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
     }
 
     private boolean tryAnimFromDrag(int dir) {

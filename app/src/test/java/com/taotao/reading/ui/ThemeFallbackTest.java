@@ -3,22 +3,11 @@ package com.taotao.reading.ui;
 import com.taotao.reading.reader.ReaderSettings;
 
 /**
- * 主题兜底的 JVM 自测（1.0.5 新增）：覆盖「设备上存着已被移除的主题标识时
+ * 主题兜底的 JVM 自测：覆盖「设备上存着已被移除的主题标识时
  * 升级后必须回落默认主题、不崩不白屏」场景。
  *
- * <p>运行方式（在项目根目录下；AppThemes 静态初始化要调 Color.rgb，
- * android.jar 的桩实现会抛 Stub!，故先编译 teststubs 里的功能桩并让它
- * 在 classpath 上排在 android.jar 之前）：</p>
- * <pre>
- * javac -cp $HOME/tools/android-sdk/platforms/android-35/android.jar \
- *   -d /tmp/theme-fallback-test \
- *   teststubs/android/graphics/Color.java \
- *   app/src/main/java/com/taotao/reading/ui/AppThemes.java \
- *   app/src/main/java/com/taotao/reading/reader/ReaderSettings.java \
- *   app/src/main/java/com/taotao/reading/ui/ThemeFallbackTest.java
- * java -cp /tmp/theme-fallback-test com.taotao.reading.ui.ThemeFallbackTest
- * </pre>
- * 全部断言通过打印 PASS 并以 0 退出；任一失败打印 FAIL 并以 1 退出。
+ * <p>构建脚本会编译 teststubs 中的 Android 功能桩，并让它优先于
+ * android.jar 进入自测 classpath。运行：{@code .\build.ps1 -SkipBuild}。</p>
  */
 public final class ThemeFallbackTest {
 
@@ -36,7 +25,7 @@ public final class ThemeFallbackTest {
     }
 
     public static void main(String[] args) {
-        // --- 全局主题兜底：已移除的 Kitty 标识（v1.0.5 前用户可能已选中） ---
+        // --- 全局主题兜底：已移除的 Kitty 标识（旧版用户可能已选中） ---
         check("已移除主题 id 'kitty' 回落默认晴空",
                 AppThemes.byId("kitty") == AppThemes.SKY);
         check("未知 id 回落默认晴空",

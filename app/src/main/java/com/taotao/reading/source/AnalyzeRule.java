@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -1087,7 +1088,7 @@ public final class AnalyzeRule {
             return null;
         }
         String r = rule.trim();
-        String lower = r.toLowerCase();
+        String lower = r.toLowerCase(Locale.ROOT);
         if (lower.startsWith("@js:")) {
             JsParts parts = new JsParts();
             parts.code = r.substring(4);
@@ -1144,7 +1145,8 @@ public final class AnalyzeRule {
         if (at < 0) {
             return false;
         }
-        return TEXT_EXTRACTORS.contains(p.substring(at + 1).trim().toLowerCase());
+        return TEXT_EXTRACTORS.contains(
+                p.substring(at + 1).trim().toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -1297,7 +1299,7 @@ public final class AnalyzeRule {
             return false;
         }
         String r = rule.trim();
-        return r.toLowerCase().startsWith("@xpath:") || r.startsWith("//");
+        return r.toLowerCase(Locale.ROOT).startsWith("@xpath:") || r.startsWith("//");
     }
 
     /** XPath 求值产物：节点列表（Element 或 String）+ 尾部提取器（可为 null）。 */
@@ -1339,14 +1341,15 @@ public final class AnalyzeRule {
     private static XPathOutcome evalXPathNodes(Object base, String rule) {
         XPathOutcome out = new XPathOutcome();
         String r = rule.trim();
-        if (r.toLowerCase().startsWith("@xpath:")) {
+        if (r.toLowerCase(Locale.ROOT).startsWith("@xpath:")) {
             r = r.substring(7).trim();
         }
         // 拆尾部提取器
         int at = findTrailingExtractorAt(r);
         if (at > 0) {
-            out.extractor = canonicalExtractor(r.substring(at + 1).toLowerCase());
-            if (!TEXT_EXTRACTORS.contains(out.extractor.toLowerCase())) {
+            out.extractor = canonicalExtractor(
+                    r.substring(at + 1).toLowerCase(Locale.ROOT));
+            if (!TEXT_EXTRACTORS.contains(out.extractor.toLowerCase(Locale.ROOT))) {
                 out.extractor = r.substring(at + 1); // 属性名保留原样
             }
             r = r.substring(0, at);
@@ -1442,7 +1445,7 @@ public final class AnalyzeRule {
             return -1;
         }
         String suffix = xpath.substring(lastAt + 1);
-        String lower = suffix.toLowerCase();
+        String lower = suffix.toLowerCase(Locale.ROOT);
         if (TEXT_EXTRACTORS.contains(lower) || KNOWN_ATTRS.contains(lower)
                 || lower.startsWith("data-")) {
             return lastAt;
@@ -1466,7 +1469,7 @@ public final class AnalyzeRule {
         boolean css = false;
         if (r.startsWith("@@")) {
             r = r.substring(2);
-        } else if (r.toLowerCase().startsWith("@css:")) {
+        } else if (r.toLowerCase(Locale.ROOT).startsWith("@css:")) {
             css = true;
             r = r.substring(5);
         }
@@ -1486,7 +1489,7 @@ public final class AnalyzeRule {
         // 必然落空，导致整表目录/字段被判空（v1.0.2 修复：速读谷目录为空）。
         if (steps.size() == 1) {
             String only = steps.get(0);
-            String onlyLower = only.toLowerCase();
+            String onlyLower = only.toLowerCase(Locale.ROOT);
             if (TEXT_EXTRACTORS.contains(onlyLower)) {
                 result.extractor = canonicalExtractor(onlyLower);
                 result.elements.add(base);
@@ -1501,7 +1504,7 @@ public final class AnalyzeRule {
             }
         }
         String last = steps.get(steps.size() - 1);
-        String lastLower = last.toLowerCase();
+        String lastLower = last.toLowerCase(Locale.ROOT);
         if (TEXT_EXTRACTORS.contains(lastLower) && steps.size() > 1) {
             result.extractor = canonicalExtractor(lastLower);
             result.elements.addAll(evalSteps(base, steps.subList(0, steps.size() - 1), css));
@@ -1648,7 +1651,7 @@ public final class AnalyzeRule {
                     return el.text();
                 default: {
                     // 属性提取：href/src 优先取绝对地址
-                    String lower = extractor.toLowerCase();
+                    String lower = extractor.toLowerCase(Locale.ROOT);
                     if (lower.equals("href") || lower.equals("src")) {
                         String abs = el.absUrl(extractor);
                         if (abs != null && !abs.isEmpty()) {
@@ -1674,7 +1677,7 @@ public final class AnalyzeRule {
         }
         String r = rule.trim();
         return r.startsWith("$.") || r.startsWith("$[")
-                || r.toLowerCase().startsWith("@json:");
+                || r.toLowerCase(Locale.ROOT).startsWith("@json:");
     }
 
     /** JSONPath 求值，返回命中的节点列表（Map/List/标量）。 */
@@ -1692,7 +1695,7 @@ public final class AnalyzeRule {
             return out;
         }
         String path = rule.trim();
-        if (path.toLowerCase().startsWith("@json:")) {
+        if (path.toLowerCase(Locale.ROOT).startsWith("@json:")) {
             path = path.substring(6).trim();
         }
         if (path.startsWith("$")) {

@@ -14,7 +14,7 @@ import java.util.Set;
 /**
  * 整本下载的持久层（downloads + downloaded_chapters 表，DbHelper v3）。
  * 与 {@link ContentCache} 的区别：这里存的是用户明确下载的整本正文，
- * 永久有效（无 TTL、无条数淘汰），删书架记录与删下载互不影响。
+ * 永久有效（无 TTL、无条数淘汰）；删除下载保留书架，删除书架则一并清理下载。
  * 与 BookDao 共用 DbHelper 单例与静态锁；异常一律兜底，不向上抛。
  */
 public class DownloadedStore {
@@ -58,8 +58,8 @@ public class DownloadedStore {
     }
 
     /** 写入/覆盖一章已下载正文（存原文，展示时与在线阅读一样走净化）。 */
-    public void put(long bookId, int idx, String url, String content) {
-        if (content == null) return;
+    public boolean put(long bookId, int idx, String url, String content) {
+        if (content == null) return false;
         synchronized (BookDao.lock()) {
             try {
                 ContentValues v = new ContentValues();
@@ -69,8 +69,9 @@ public class DownloadedStore {
                 v.put("content", content);
                 BookDao.db().insertWithOnConflict("downloaded_chapters", null, v,
                         SQLiteDatabase.CONFLICT_REPLACE);
+                return true;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+                return false;
             }
         }
     }
@@ -186,35 +187,23 @@ public class DownloadedStore {
     }
 
     /** 删除一本书的全部下载（正文 + 元数据）；不触碰书架记录与阅读进度。 */
-    public void deleteBook(long bookId) {
+    public boolean deleteBook(long bookId) {
         synchronized (BookDao.lock()) {
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
             try {
-                BookDao.db().delete("downloaded_chapters", "book_id=?",
+                db.delete("downloaded_chapters", "book_id=?",
                         new String[]{String.valueOf(bookId)});
-                BookDao.db().delete("downloads", "book_id=?",
+                db.delete("downloads", "book_id=?",
                         new String[]{String.valueOf(bookId)});
+                db.setTransactionSuccessful();
+                return true;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+                return false;
+            } finally {
+                db.endTransaction();
             }
         }
     }
 
-    /** 全部已下载正文的总字节数估算（按字符数近似），异常返回 0。 */
-    public long approxSizeBytes() {
-        synchronized (BookDao.lock()) {
-            Cursor c = null;
-            try {
-                c = BookDao.db().rawQuery(
-                        "SELECT SUM(LENGTH(content)) FROM downloaded_chapters", null);
-                if (c.moveToFirst() && !c.isNull(0)) {
-                    return c.getLong(0);
-                }
-                return 0;
-            } catch (Exception e) {
-                return 0;
-            } finally {
-                BookDao.closeQuietly(c);
-            }
-        }
-    }
 }

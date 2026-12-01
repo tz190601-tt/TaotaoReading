@@ -72,6 +72,14 @@ public final class BookDownloader {
         cancelRequested = true;
     }
 
+    /** 取消当前任务，并在下载线程真正退出后执行清理动作。 */
+    public void cancelAndThen(Runnable action) {
+        cancelRequested = true;
+        if (action != null) {
+            exec.execute(action);
+        }
+    }
+
     /**
      * 开始/续下整本。已在下载同一本书时只换监听器（进度不断）；
      * 正在下另一本书时以 error 回调拒绝，避免多任务并发打源站。
@@ -141,7 +149,7 @@ public final class BookDownloader {
             result.total = total;
             Set<Integer> have = store.downloadedIndexes(book.id);
             List<Integer> queue = DownloadLogic.pending(total, have);
-            int done = have.size();
+            int done = total - queue.size();
             List<Integer> failed = new ArrayList<Integer>();
             store.saveMeta(book.id, total, done, DownloadedStore.STATUS_DOWNLOADING, failed);
             notifyProgress(book.id, done, total, 0);
@@ -165,8 +173,7 @@ public final class BookDownloader {
                         fromNetwork = true;
                     }
                     if (txt != null && !txt.isEmpty()) {
-                        store.put(book.id, idx, ch.url, txt);
-                        ok = true;
+                        ok = store.put(book.id, idx, ch.url, txt);
                     }
                     if (fromNetwork) {
                         try { Thread.sleep(FETCH_GAP_MS); } catch (InterruptedException ignored) {}
@@ -188,7 +195,7 @@ public final class BookDownloader {
                 }
             }
 
-            result.done = store.count(book.id);
+            result.done = Math.min(total, store.count(book.id));
             result.failed = failed;
             int status = result.cancelled
                     ? DownloadedStore.STATUS_PARTIAL

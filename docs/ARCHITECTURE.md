@@ -4,21 +4,21 @@
 
 ## 技术选型（结合本机构建约束）
 
-- 语言/框架：Java + Android 原生 View 体系自绘。原因：本机 Gradle 守护进程不可用，构建走 SDK 手动管线（aapt2/javac/d8）；Compose 与 AndroidX 依赖链无法在此环境可靠构建。原生 View + Canvas 自绘反而更适合阅读器（排版、翻页、玻璃采样都需要自绘）。
-- 依赖策略：只引入可独立打包的纯 Java jar 并随仓库 vendor 管理（libs/）：
+- 语言/框架：Java + Android 原生 View 体系自绘。项目提供 Gradle Wrapper，同时保留 SDK 手动管线（aapt2/javac/d8），用于无法启动 Gradle 的环境；不引入 Compose 与 AndroidX。原生 View + Canvas 自绘更适合阅读器的排版、翻页和玻璃采样。
+- 依赖策略：只引入可独立打包的纯 Java 库；Gradle 从 Maven Central 解析，Windows 手动构建脚本按固定版本下载到 `.build/cache/` 并校验 SHA-256：
   - Jsoup（HTML 解析 + CSS 选择器）
   - JsoupXpath（XPath 规则）
   - Rhino（JS 规则引擎，与 Legado 生态 100% 兼容的决定性选择）
   - JSON 解析优先用 Android 内置 org.json；JSONPath 视需要再引 Jayway
   - 网络用 HttpURLConnection 自封装（超时、限速、CookieJar、GBK 等编码处理）
-- 数据：SQLite（框架 SQLiteOpenHelper）存书架/进度/书源/规则；正文按「书源+章节URL」落盘缓存。
+- 数据：SQLite（框架 SQLiteOpenHelper）存书架/进度/书源/规则/整本下载；临时正文按「书源+章节URL」缓存，永久下载正文独立保存。
 
 ## 分层架构
 
 - `ui`：书架 / 发现 / 书源 / 我的 四 Tab；阅读页；设置 Sheet；液态玻璃组件库（GlassView 家族）。
 - `reader`：排版分页引擎（字符偏移进度模型）、翻页动画（可插拔 PageAnim：滑动/覆盖/滚动/仿真/无动画）、阅读设置（全局默认 + 单书覆盖、主题预设可保存）。
 - `source`：Legado 兼容规则引擎——AnalyzeUrl（URL 模板 + `,{}` 选项）、AnalyzeRule（Default/CSS/XPath/JSONPath/Regex/JS 五种分发 + `##` 替换 + `&&/||/%%` 组合）、多源并发搜索（单源限速+超时隔离）、详情/目录/正文抓取与分页拼接、换源。
-- `data`：书架与进度、本地导入（TXT 智能分章、EPUB 解析）、净化规则、缓存与预下载、WebDAV 备份（后置）。
+- `data`：书架与进度、本地导入（TXT 智能分章、EPUB 解析）、净化规则、临时缓存、整本下载与离线正文、WebDAV 备份（后置）。
 
 ## 液态玻璃落地（控件层专用，正文层不用）
 

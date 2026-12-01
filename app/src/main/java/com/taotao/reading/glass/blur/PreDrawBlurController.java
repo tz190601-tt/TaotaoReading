@@ -181,7 +181,7 @@ public final class PreDrawBlurController implements BlurController {
         // restore scale so we don't upscale the noise texture
         canvas.restore();
         if (applyNoise) {
-            Noise.apply(canvas, blurView.getContext(), blurView.getWidth(), blurView.getHeight());
+            Noise.apply(canvas, blurView.getWidth(), blurView.getHeight());
         }
         if (overlayColor != TRANSPARENT) {
             canvas.drawColor(overlayColor);

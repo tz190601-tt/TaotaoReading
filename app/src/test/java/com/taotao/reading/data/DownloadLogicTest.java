@@ -6,14 +6,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * DownloadLogic 的 JVM 自测（非单测框架，直接 javac/java 运行）。
- * 运行方式（在 app/src/main/java 目录下）：
- * javac -d /tmp/download-logic-test com/taotao/reading/data/DownloadLogic.java \
- *       com/taotao/reading/data/DownloadLogicTest.java
- * java -cp /tmp/download-logic-test com.taotao.reading.data.DownloadLogicTest
- * 全部断言通过打印 PASS 并以 0 退出；任一失败打印 FAIL 并以 1 退出。
+ * DownloadLogic 的 JVM 自测，运行：{@code .\build.ps1 -SkipBuild}。
  *
- * 覆盖 1.0.5 整本下载的纯逻辑：本地优先读取判定（已下载 > 缓存 > 网络）、
+     * 覆盖整本下载的纯逻辑：本地优先读取判定（已下载 > 缓存 > 网络）、
  * 待下载队列规划（跳过已下、断点续下）、进度与完成判定、失败章 CSV 往返。
  */
 public final class DownloadLogicTest {

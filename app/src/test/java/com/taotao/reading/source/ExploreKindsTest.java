@@ -16,12 +16,10 @@ import java.util.Map;
  * 文本形态（行 / &&）分类、JSON 数组含 null url、ruleExplore 回退 ruleSearch、
  * kind.url 的 ,{...} 后缀与相对地址处理，以及真实夹具 HTML 的规则解析。
  *
- * <p>真实数据目录：系统属性 {@code testdata.dir}，默认 {@code ../testdata}
- * （即仓库同级的 testdata/，含 books.json 与 explore_*.html）；文件不存在时
- * 打印 SKIP 且不计失败。</p>
+ * <p>真实数据目录由系统属性 {@code testdata.dir} 指定；构建脚本会传入项目
+ * 的 testdata/。文件不存在时打印 SKIP 且不计失败。</p>
  *
- * <p>运行：javac -cp app/libs 全部 jar 编译 source 包纯 JVM 类与 util 的
- * Json/Http/ReplaceRules 后，java 运行本类 main。</p>
+ * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
  */
 public class ExploreKindsTest {
 
