@@ -21,14 +21,12 @@ import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
-import com.taotao.reading.util.Json;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 发现页：多书源并发搜索（结果实时回填）+ 书源分类入口（exploreUrl 简单列举）。 */
+/** 发现页：多书源并发搜索（结果实时回填）+ 书源发现分类浏览（ruleExplore 分页加载）。 */
 public class DiscoverPage extends PageView {
 
     private final SourceDao sourceDao;
@@ -41,6 +39,15 @@ public class DiscoverPage extends PageView {
     private final List<SearchBook> results = new ArrayList<>();
     private ResultAdapter adapter;
     private int searchToken;
+
+    // 发现分类浏览状态（与搜索共用结果列表与详情跳转；searchToken 同时作废两类在途回调，
+    // exploreLoading 只由主线程在发起/匹配回调里复位，过期回调不碰它，防竞态卡死）
+    private boolean exploreMode;
+    private BookSource exploreSource;
+    private SourceEngine.ExploreKind exploreKind;
+    private int explorePage;
+    private boolean exploreLoading;
+    private boolean exploreEnded;
 
     public DiscoverPage(Context context) {
         super(context);
@@ -122,6 +129,20 @@ public class DiscoverPage extends PageView {
         adapter = new ResultAdapter(ctx);
         resultList.setAdapter(adapter);
         resultList.setOnItemClickListener((p, v, pos, id) -> openDetail(results.get(pos)));
+        resultList.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(android.widget.AbsListView view, int state) {
+            }
+
+            @Override
+            public void onScroll(android.widget.AbsListView view, int firstVisible,
+                                 int visibleCount, int totalCount) {
+                if (exploreMode && !exploreLoading && !exploreEnded
+                        && totalCount > 0 && firstVisible + visibleCount >= totalCount - 2) {
+                    loadExplorePage(explorePage + 1);
+                }
+            }
+        });
         root.addView(resultList, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
@@ -164,32 +185,92 @@ public class DiscoverPage extends PageView {
         for (BookSource s : withExplore) {
             LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "来自书源的分类浏览");
             Widgets.rowValue(ctx, row, "");
-            row.setOnClickListener(v -> showExploreCategories(s));
+            row.setOnClickListener(v -> onExploreSourceClicked(s));
             exploreBox.addView(row);
             exploreBox.addView(Widgets.divider(ctx));
         }
     }
 
-    private void showExploreCategories(BookSource source) {
+    /** 点击带 explore 的书源：后台解析其分类（可能含 JS 求值），单个直接进入，多个弹窗选择。 */
+    private void onExploreSourceClicked(BookSource source) {
         Context ctx = getContext();
-        List<String> titles = new ArrayList<>();
-        try {
-            Object parsed = Json.parse(source.exploreUrl.trim());
-            for (Object item : Json.asArray(parsed)) {
-                Map<String, Object> m = Json.asObject(item);
-                String t = Json.getString(m, "title", "");
-                if (!t.isEmpty()) titles.add(t);
+        statusText.setText("正在读取「" + source.bookSourceName + "」的分类…");
+        App.io().execute(() -> {
+            List<SourceEngine.ExploreKind> kinds = SourceEngine.exploreKinds(source);
+            App.onMain(() -> {
+                if (kinds.isEmpty()) {
+                    statusText.setText("");
+                    Widgets.toast(ctx, "该书源没有可用的发现分类");
+                    return;
+                }
+                if (kinds.size() == 1) {
+                    openExplore(source, kinds.get(0));
+                    return;
+                }
+                List<String> titles = new ArrayList<>();
+                for (SourceEngine.ExploreKind k : kinds) titles.add(k.title);
+                GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
+                        titles.toArray(new String[0]),
+                        which -> openExplore(source, kinds.get(which)));
+            });
+        });
+    }
+
+    /** 进入分类浏览：重置结果列表并加载第一页。 */
+    private void openExplore(BookSource source, SourceEngine.ExploreKind kind) {
+        exploreMode = true;
+        exploreSource = source;
+        exploreKind = kind;
+        explorePage = 0;
+        exploreEnded = false;
+        exploreLoading = false;
+        searchToken++; // 作废在途的搜索 / 上一分类回调
+        results.clear();
+        adapter.notifyDataSetChanged();
+        loadExplorePage(1);
+    }
+
+    /** 加载分类的某一页并追加到结果列表（复用搜索结果的渲染与详情跳转链路）。 */
+    private void loadExplorePage(final int page) {
+        if (exploreLoading || exploreSource == null || exploreKind == null) return;
+        exploreLoading = true;
+        final int token = searchToken;
+        final BookSource src = exploreSource;
+        final SourceEngine.ExploreKind kind = exploreKind;
+        progress.setVisibility(VISIBLE);
+        statusText.setText("正在加载「" + kind.title + "」第 " + page + " 页…");
+        App.io().execute(() -> {
+            List<SearchBook> found = null;
+            String error = null;
+            try {
+                found = SourceEngine.explore(src, kind, page);
+            } catch (Exception e) {
+                error = e.getMessage();
             }
-        } catch (Exception ignored) {
-            // exploreUrl 不是 JSON 分类数组时走兜底提示
-        }
-        if (titles.isEmpty()) {
-            Widgets.toast(ctx, "该书源的分类浏览将在后续版本完善，可直接用上方搜索");
-            return;
-        }
-        GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
-                titles.toArray(new String[0]), w ->
-                        Widgets.toast(ctx, "分类浏览将在后续版本完善，可先用搜索找书"));
+            final List<SearchBook> f = found;
+            final String err = error;
+            App.onMain(() -> {
+                if (token != searchToken) return; // 已切走（新搜索 / 新分类），不碰状态位
+                exploreLoading = false;
+                progress.setVisibility(GONE);
+                if (err != null) {
+                    statusText.setText("加载失败：" + err);
+                    return;
+                }
+                if (f == null || f.isEmpty()) {
+                    exploreEnded = true;
+                    statusText.setText(results.isEmpty()
+                            ? "「" + kind.title + "」暂无数据"
+                            : "已加载全部 " + results.size() + " 本");
+                    return;
+                }
+                results.addAll(f);
+                adapter.notifyDataSetChanged();
+                explorePage = page;
+                statusText.setText(src.bookSourceName + " · " + kind.title
+                        + " — 已加载 " + results.size() + " 本，滑动到底加载更多");
+            });
+        });
     }
 
     // ---------- 搜索 ----------
@@ -218,6 +299,8 @@ public class DiscoverPage extends PageView {
             return;
         }
 
+        exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
+        exploreLoading = false;
         final int token = ++searchToken;
         results.clear();
         adapter.notifyDataSetChanged();

@@ -1,0 +1,153 @@
+package com.taotao.reading.source;
+
+import android.content.Context;
+
+import com.taotao.reading.data.Book;
+import com.taotao.reading.data.BookDao;
+import com.taotao.reading.data.Chapter;
+import com.taotao.reading.data.SourceDao;
+import com.taotao.reading.util.App;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 换源共享逻辑（ReaderActivity 与 BookDetailActivity 复用）：
+ * 候选并发搜索（{@link #searchCandidates}）与切换落库（{@link #switchBook}）。
+ * 两个方法都是同步阻塞的，必须在后台线程调用。
+ *
+ * <p>switchBook 的原子性：先把新源详情/目录全部抓取成功、章节映射算好，
+ * 最后才更新 Book 行 + 章节表 + 进度；抓取阶段抛异常时原书源数据完全不动。</p>
+ */
+public final class SourceSwitchHelper {
+
+    private SourceSwitchHelper() {
+    }
+
+    /** 切换结果：更新后的 Book（已落库）、新章节列表、章节映射结果、新源名称。 */
+    public static class Result {
+        public Book book;
+        public List<Chapter> chapters;
+        public SourceChanger.MapResult map;
+        public String sourceName;
+    }
+
+    /**
+     * 并发搜索全部 enabled 书源（排除 excludeSourceUrl）找同名书，
+     * 单源失败忽略，结果经 SourceChanger.rank 过滤排序（score&gt;=50）。
+     * 内部用 App.io 线程池并发、CountDownLatch 汇总，最长等 60 秒。
+     */
+    public static List<SourceChanger.Scored> searchCandidates(Context ctx, final String name,
+                                                               String author, String excludeSourceUrl) {
+        List<SourceDao.SourceRow> rows = new SourceDao(ctx).listAll();
+        final List<SourceDao.SourceRow> targets = new ArrayList<SourceDao.SourceRow>();
+        for (SourceDao.SourceRow r : rows) {
+            if (r == null || !r.enabled || r.rawJson == null) continue;
+            if (excludeSourceUrl != null && excludeSourceUrl.equals(r.url)) continue;
+            targets.add(r);
+        }
+        final List<SearchBook> all = Collections.synchronizedList(new ArrayList<SearchBook>());
+        if (!targets.isEmpty()) {
+            final CountDownLatch latch = new CountDownLatch(targets.size());
+            for (final SourceDao.SourceRow row : targets) {
+                App.io().execute(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            BookSource src = BookSource.parse(row.rawJson);
+                            List<SearchBook> found = SourceEngine.search(src, name);
+                            if (found != null) {
+                                all.addAll(found);
+                            }
+                        } catch (Exception ignored) {
+                            // 单源失败忽略
+                        } finally {
+                            latch.countDown();
+                        }
+                    }
+                });
+            }
+            try {
+                latch.await(60, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return SourceChanger.rank(all, name, author, excludeSourceUrl);
+    }
+
+    /**
+     * 把 book 切换到 target 候选所在书源：抓新源详情校正 bookUrl/tocUrl → 抓新目录 →
+     * SourceChanger.mapChapter 映射当前章 → 一次性落库（update Book 行、saveChapters、
+     * updateProgress 到映射章 offset=0）。抓取任一步失败抛异常且不落库。
+     *
+     * @param oldChapters 切换前的章节列表（可为 null/空，此时按从第一章开始处理）
+     * @param oldIndex    切换前正在读的章节下标
+     */
+    public static Result switchBook(Context ctx, Book book, List<Chapter> oldChapters,
+                                    int oldIndex, SearchBook target) throws Exception {
+        if (book == null || target == null) {
+            throw new Exception("换源参数无效");
+        }
+        SourceDao.SourceRow row = new SourceDao(ctx).getByUrl(target.sourceUrl);
+        if (row == null || row.rawJson == null) {
+            throw new Exception("目标书源不存在");
+        }
+        BookSource src = BookSource.parse(row.rawJson);
+        // 1) 详情校正 bookUrl / tocUrl
+        BookDetail detail = SourceEngine.fetchDetail(src, target);
+        String newBookUrl = detail.bookUrl != null && !detail.bookUrl.isEmpty()
+                ? detail.bookUrl : target.bookUrl;
+        String newTocUrl = detail.tocUrl != null && !detail.tocUrl.isEmpty()
+                ? detail.tocUrl : newBookUrl;
+        // 2) 新目录
+        List<TocItem> toc = SourceEngine.fetchToc(src, newTocUrl);
+        if (toc == null || toc.isEmpty()) {
+            throw new Exception("新书源目录为空");
+        }
+        List<Chapter> newChapters = new ArrayList<Chapter>();
+        List<String> newTitles = new ArrayList<String>();
+        for (int i = 0; i < toc.size(); i++) {
+            Chapter c = new Chapter();
+            c.bookId = book.id;
+            c.index = i;
+            c.title = toc.get(i).title;
+            c.url = toc.get(i).url;
+            newChapters.add(c);
+            newTitles.add(c.title);
+        }
+        // 3) 章节映射
+        List<String> oldTitles = new ArrayList<String>();
+        if (oldChapters != null) {
+            for (Chapter c : oldChapters) {
+                oldTitles.add(c == null ? "" : c.title);
+            }
+        }
+        SourceChanger.MapResult map = SourceChanger.mapChapter(oldTitles, oldIndex, newTitles);
+        int mapped = map.index < 0 ? 0 : map.index;
+        // 4) 全部抓取成功后才落库（原子性）
+        book.sourceUrl = target.sourceUrl;
+        book.bookUrl = newBookUrl;
+        book.tocUrl = newTocUrl;
+        if (detail.lastChapter != null && !detail.lastChapter.isEmpty()) {
+            book.lastChapterTitle = detail.lastChapter;
+        } else {
+            book.lastChapterTitle = newTitles.get(newTitles.size() - 1);
+        }
+        book.totalChapters = newChapters.size();
+        BookDao dao = new BookDao(ctx);
+        dao.update(book);
+        dao.saveChapters(book.id, newChapters);
+        dao.updateProgress(book.id, mapped, 0);
+
+        Result r = new Result();
+        r.book = book;
+        r.chapters = newChapters;
+        r.map = new SourceChanger.MapResult(mapped, map.exact);
+        r.sourceName = target.sourceName != null && !target.sourceName.isEmpty()
+                ? target.sourceName : target.sourceUrl;
+        return r;
+    }
+}

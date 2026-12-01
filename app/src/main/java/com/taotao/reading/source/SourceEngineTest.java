@@ -10,10 +10,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 规则层 JVM 自测（无网络）：内嵌样例 HTML + 样例 Legado 规则，
- * 覆盖 AnalyzeRule 的默认简写、@css:、## 替换、&&、||、%%、JSONPath、JS 跳过等。
+ * 规则层 JVM 自测（无网络）：内嵌样例 HTML/JSON + 样例 Legado 规则，
+ * 覆盖 AnalyzeRule 的默认简写、@css:、## 替换、&&、||、%%、JSONPath、
+ * XPath（JsoupXpath）、JS（Rhino：@js:/&lt;js&gt;/{{}}、java 工具、jsLib、超时隔离）等。
  *
- * <p>运行：javac -cp jsoup.jar 编译 source 包与 util 后，java 运行本类 main。</p>
+ * <p>运行：javac -cp app/libs 全部 jar 编译 source 包与 util 的 Json/Http 后，
+ * java 运行本类 main。</p>
  */
 public class SourceEngineTest {
 
@@ -142,12 +144,91 @@ public class SourceEngineTest {
         checkEq("正则 : 取第1捕获组", "斗破苍穹",
                 AnalyzeRule.getString(SEARCH_HTML, ":<a class=\"name\" href=\"/book/1.html\">([^<]+)</a>"));
 
-        // --- JS 跳过 ---
-        checkEq("@js: 段返回空", "", AnalyzeRule.getString(doc, "@js:java.hex"));
-        checkEq("{{}} 段跳过后回退", "斗破苍穹",
+        // --- JS 基础（Rhino） ---
+        checkEq("@js: 无效表达式返回空", "", AnalyzeRule.getString(doc, "@js:java.hex"));
+        checkEq("{{}} 未定义变量回退", "斗破苍穹",
                 AnalyzeRule.getString(doc, "{{title}}||class.name@text"));
-        check("<js> 段 getElements 为空",
+        check("<js> 无返回 getElements 为空",
                 AnalyzeRule.getElements(doc, "<js>var a=1;</js>").isEmpty());
+
+        RuleContext jsCtx = new RuleContext(null);
+        Element firstItem = first;
+        checkEq("@js: 对 result 元素求值", "斗破苍穹!",
+                AnalyzeRule.getString(jsCtx, firstItem,
+                        "@js:result.select('.name').text() + '!'"));
+        checkEq("<js> 整段求值", "斗破苍穹",
+                AnalyzeRule.getString(jsCtx, firstItem,
+                        "<js>result.select('.name').text()</js>"));
+        checkEq("尾部 <js> 加工前段结果", "天蚕土豆",
+                AnalyzeRule.getString(jsCtx, firstItem,
+                        "class.author<js>result.replace('作者：','')</js>"));
+        checkEq("java.base64Encode", "YWJj",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.base64Encode('abc')"));
+        checkEq("java.base64Decode", "abc",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.base64Decode('YWJj')"));
+        checkEq("java.md5Encode", "900150983cd24fb0d6963f7d28e17f72",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.md5Encode('abc')"));
+        checkEq("java.put/get 变量", "v1",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.put('k','v1');java.get('k')"));
+        checkEq("java.encodeURIComponent", "a%20b%26c",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.encodeURIComponent('a b&c')"));
+        checkEq("java.hexDecodeToString", "abc",
+                AnalyzeRule.getString(jsCtx, doc, "@js:java.hexDecodeToString('616263')"));
+        List<Object> jsElems = AnalyzeRule.getElements(jsCtx, doc, "@js:result.select('.item')");
+        check("JS 返回 Elements 转元素列表", jsElems.size() == 2);
+        List<String> jsStrs = AnalyzeRule.getStrings(jsCtx, doc, "@js:['甲','乙']");
+        check("JS 返回数组转字符串列表", jsStrs.size() == 2 && "乙".equals(jsStrs.get(1)));
+
+        // --- {{}} 表达式（JSON result） ---
+        Object item42 = Json.parse("{\"id\":42,\"name\":\"斗破苍穹\"}");
+        checkEq("{{}} 整段表达式取属性", "斗破苍穹",
+                AnalyzeRule.getString(jsCtx, item42, "{{result.name}}"));
+        checkEq("{{}} 整段表达式构造 URL", "https://example.com/book/42.html",
+                AnalyzeRule.getString(jsCtx, item42,
+                        "{{'https://example.com/book/' + result.id + '.html'}}"));
+        checkEq("{{}} 内嵌替换构造 URL", "/book/42.html",
+                AnalyzeRule.getString(jsCtx, item42, "/book/{{result.id}}.html"));
+
+        // --- jsLib ---
+        BookSource libSrc = BookSource.parse("{\"bookSourceUrl\":\"https://lib.example.com\","
+                + "\"bookSourceName\":\"库源\","
+                + "\"jsLib\":\"function shout(s){ return s.toUpperCase(); }\","
+                + "\"ruleSearch\":{}}");
+        checkEq("BookSource 解析 jsLib",
+                "function shout(s){ return s.toUpperCase(); }", libSrc.jsLib);
+        checkEq("jsLib 函数可被规则调用", "ABC",
+                AnalyzeRule.getString(new RuleContext(libSrc), doc, "@js:shout('abc')"));
+
+        // --- JS 异常隔离与超时 ---
+        checkEq("JS 抛异常返回空", "",
+                AnalyzeRule.getString(jsCtx, doc, "@js:throw new Error('boom')"));
+        checkEq("JS 异常后引擎仍可用", "斗破苍穹",
+                AnalyzeRule.getString(jsCtx, doc, "class.name@text"));
+        RuleContext slowCtx = new RuleContext(null);
+        slowCtx.jsTimeoutMs = 300;
+        long t0 = System.currentTimeMillis();
+        String slowResult = AnalyzeRule.getString(slowCtx, doc, "@js:while(true){}");
+        long elapsed = System.currentTimeMillis() - t0;
+        checkEq("JS 死循环超时返回空", "", slowResult);
+        check("JS 超时在 5 秒内放弃（实际 " + elapsed + "ms）", elapsed < 5000);
+
+        // --- XPath（JsoupXpath） ---
+        check("XPath // 列表数量",
+                AnalyzeRule.getElements(doc, "//div[@class='item']").size() == 2);
+        check("XPath @xpath: 前缀列表",
+                AnalyzeRule.getElements(doc, "@xpath://div[@class='list']/div").size() == 2);
+        checkEq("XPath text()", "斗破苍穹",
+                AnalyzeRule.getString(doc, "//div[@class='item'][1]/a/text()"));
+        checkEq("XPath /@href 属性（转绝对地址）", "https://example.com/book/2.html",
+                AnalyzeRule.getString(doc, "//div[@class='item'][2]/a/@href"));
+        checkEq("XPath 尾部提取器 @text", "武动乾坤",
+                AnalyzeRule.getString(doc, "@xpath://div[@class='item'][2]/a@text"));
+        checkEq("XPath 元素相对求值", "作者：天蚕土豆",
+                AnalyzeRule.getString(firstItem, "//span[@class='author']/text()"));
+        List<String> xNames = AnalyzeRule.getStrings(doc, "//div[@class='item']/a/text()");
+        check("XPath getStrings", xNames.size() == 2 && "武动乾坤".equals(xNames.get(1)));
+        checkEq("XPath 无匹配返回空", "",
+                AnalyzeRule.getString(doc, "//div[@class='nope']/text()"));
 
         // --- 健壮性 ---
         checkEq("null 规则返回空", "", AnalyzeRule.getString(doc, null));
@@ -217,6 +298,167 @@ public class SourceEngineTest {
         Map<String, String> tocRule = src.ruleToc;
         checkEq("样例源目录规则", "第一章 开始",
                 AnalyzeRule.getString(chapters.get(0), tocRule.get("chapterName")));
+
+        // --- 假书源甲：XPath + JS 混合（HTML 站，离线全链路规则层模拟） ---
+        String fakeA = "{\"bookSourceUrl\":\"https://fake.example.com\","
+                + "\"bookSourceName\":\"假源甲\","
+                + "\"searchUrl\":\"https://fake.example.com/search?q={{key}}\","
+                + "\"ruleSearch\":{\"bookList\":\"//div[@class='item']\","
+                + "\"name\":\"class.name\","
+                + "\"author\":\"//span[@class='author']/text()##作者：##\","
+                + "\"bookUrl\":\"class.name@href\"},"
+                + "\"ruleToc\":{\"chapterList\":\"//ul[@class='toc']/li\","
+                + "\"chapterName\":\"tag.a\",\"chapterUrl\":\"tag.a@href\"},"
+                + "\"ruleContent\":{\"content\":\"@js:result.select('#content').text()\"}}";
+        BookSource srcA = BookSource.parse(fakeA);
+        RuleContext ctxA = new RuleContext(srcA);
+        ctxA.baseUrl = "https://fake.example.com/search?q=x";
+        List<SearchBook> foundA = new java.util.ArrayList<>();
+        for (Object item : AnalyzeRule.getElements(ctxA, doc, srcA.ruleSearch.get("bookList"))) {
+            SearchBook b = new SearchBook();
+            b.name = AnalyzeRule.getString(ctxA, item, srcA.ruleSearch.get("name"));
+            b.author = AnalyzeRule.getString(ctxA, item, srcA.ruleSearch.get("author"));
+            b.bookUrl = SourceEngine.resolve(ctxA.baseUrl,
+                    AnalyzeRule.getString(ctxA, item, srcA.ruleSearch.get("bookUrl")));
+            if (!b.name.isEmpty() && !b.bookUrl.isEmpty()) {
+                foundA.add(b);
+            }
+        }
+        check("假源甲 XPath bookList 提取 2 本", foundA.size() == 2);
+        checkEq("假源甲 书名", "斗破苍穹", foundA.isEmpty() ? "" : foundA.get(0).name);
+        checkEq("假源甲 作者（XPath+##）", "天蚕土豆",
+                foundA.isEmpty() ? "" : foundA.get(0).author);
+        checkEq("假源甲 bookUrl", "https://example.com/book/1.html",
+                foundA.isEmpty() ? "" : foundA.get(0).bookUrl);
+        List<Object> tocA = AnalyzeRule.getElements(ctxA, toc, srcA.ruleToc.get("chapterList"));
+        check("假源甲 XPath 目录 2 章", tocA.size() == 2);
+        checkEq("假源甲 目录章名", "第二章 继续",
+                tocA.size() == 2 ? AnalyzeRule.getString(ctxA, tocA.get(1),
+                        srcA.ruleToc.get("chapterName")) : "");
+        Document contentDocA = Jsoup.parse(SEARCH_HTML, "https://fake.example.com/book/1/c1.html");
+        String contentA = AnalyzeRule.getString(ctxA, contentDocA, srcA.ruleContent.get("content"));
+        check("假源甲 JS 正文提取", contentA.contains("第一段正文") && contentA.contains("第二段正文"));
+
+        // --- 假书源乙：JSON + JS（searchUrl 为 JS、bookUrl 为 {{}}） ---
+        String fakeB = "{\"bookSourceUrl\":\"https://json.example.com\","
+                + "\"bookSourceName\":\"假源乙\","
+                + "\"searchUrl\":\"@js:'https://json.example.com/api?q=' + java.encodeURIComponent(key)\","
+                + "\"ruleSearch\":{\"bookList\":\"$.data.list[*]\",\"name\":\"$.name\","
+                + "\"author\":\"$.author\","
+                + "\"bookUrl\":\"{{'https://json.example.com/book/' + result.id + '.html'}}\"}}";
+        BookSource srcB = BookSource.parse(fakeB);
+        RuleContext ctxB = new RuleContext(srcB);
+        ctxB.key = "斗 破";
+        SourceEngine.RequestSpec specB = SourceEngine.buildSearchRequest(ctxB, srcB, "斗 破");
+        checkEq("假源乙 JS searchUrl 构建",
+                "https://json.example.com/api?q=%E6%96%97%20%E7%A0%B4", specB.url);
+        List<SearchBook> foundB = new java.util.ArrayList<>();
+        for (Object item : AnalyzeRule.getElements(ctxB, data, srcB.ruleSearch.get("bookList"))) {
+            SearchBook b = new SearchBook();
+            b.name = AnalyzeRule.getString(ctxB, item, srcB.ruleSearch.get("name"));
+            b.author = AnalyzeRule.getString(ctxB, item, srcB.ruleSearch.get("author"));
+            b.bookUrl = AnalyzeRule.getString(ctxB, item, srcB.ruleSearch.get("bookUrl"));
+            if (!b.name.isEmpty() && !b.bookUrl.isEmpty()) {
+                foundB.add(b);
+            }
+        }
+        check("假源乙 JSON bookList 提取 2 本", foundB.size() == 2);
+        checkEq("假源乙 {{}} bookUrl", "https://json.example.com/book/42.html",
+                foundB.isEmpty() ? "" : foundB.get(0).bookUrl);
+
+        // --- searchUrl 的 {{JS}} 模板 ---
+        BookSource srcC = BookSource.parse("{\"bookSourceUrl\":\"https://tpl.example.com\","
+                + "\"bookSourceName\":\"模板源\","
+                + "\"searchUrl\":\"https://tpl.example.com/s?k={{java.base64Encode(key)}}\","
+                + "\"ruleSearch\":{}}");
+        RuleContext ctxC = new RuleContext(srcC);
+        ctxC.key = "abc";
+        SourceEngine.RequestSpec specC = SourceEngine.buildSearchRequest(ctxC, srcC, "abc");
+        checkEq("searchUrl {{java.base64Encode(key)}} 模板",
+                "https://tpl.example.com/s?k=YWJj", specC.url);
+
+        // --- @put / @get 变量规则（与 java.put/get 共用 ctx.vars） ---
+        RuleContext putCtx = new RuleContext(null);
+        putCtx.baseUrl = "https://example.com/search?q=x";
+        checkEq("@put 不影响主规则结果", "斗破苍穹",
+                AnalyzeRule.getString(putCtx, first,
+                        "class.name@text@put:{bid:class.name@href}"));
+        checkEq("@get 取回 @put 的值", "https://example.com/book/1.html",
+                AnalyzeRule.getString(putCtx, first, "@get:{bid}"));
+        checkEq("同规则内 @put 后 @get", "斗破苍穹",
+                AnalyzeRule.getString(putCtx, first,
+                        "@put:{x:class.name@text}@get:{x}"));
+        checkEq("@put 值带 ## 净化", "天蚕土豆",
+                AnalyzeRule.getString(putCtx, first,
+                        "@put:{au:class.author@text##作者：}@get:{au}"));
+        checkEq("@put 引号字面量", "novel",
+                AnalyzeRule.getString(putCtx, first, "@put:{type:'novel'}@get:{type}"));
+        checkEq("@put 值用 {{}} 表达式", "abcd",
+                AnalyzeRule.getString(putCtx, first, "@put:{s:{{'ab'+'cd'}}}@get:{s}"));
+        checkEq("@get 未定义变量为空", "",
+                AnalyzeRule.getString(putCtx, first, "@get:{notExist}"));
+        checkEq("@get 在新上下文为空（变量随上下文隔离）", "",
+                AnalyzeRule.getString(new RuleContext(null), first, "@get:{bid}"));
+        // JSON base 上多键 @put
+        RuleContext jsonCtx = new RuleContext(null);
+        AnalyzeRule.getString(jsonCtx, data, "@put:{n:$.data.list[0].name,t:$.data.total}");
+        checkEq("@put 多键 JSON 值一", "斗破苍穹",
+                AnalyzeRule.getString(jsonCtx, data, "@get:{n}"));
+        checkEq("@put 多键 JSON 值二", "2",
+                AnalyzeRule.getString(jsonCtx, data, "@get:{t}"));
+        // getElements / getStrings 的 @get
+        List<Object> gotEls = AnalyzeRule.getElements(putCtx, first, "@get:{bid}");
+        check("@get 用于 getElements 返回单元素", gotEls.size() == 1);
+        checkEq("@get getElements 元素值", "https://example.com/book/1.html",
+                gotEls.isEmpty() ? "" : String.valueOf(gotEls.get(0)));
+        List<String> gotStrs = AnalyzeRule.getStrings(putCtx, first, "@get:{bid}");
+        check("@get 用于 getStrings 返回单元素", gotStrs.size() == 1);
+        // 与 java.put/get 互通
+        AnalyzeRule.getString(putCtx, doc, "@js:java.put('jk','jv')");
+        checkEq("java.put 后 @get 可取", "jv",
+                AnalyzeRule.getString(putCtx, first, "@get:{jk}"));
+        checkEq("@put 后 java.get 可取", "https://example.com/book/1.html",
+                AnalyzeRule.getString(putCtx, doc, "@js:java.get('bid')"));
+        // @get 剩余链对变量值继续求值（变量里存 HTML 片段）
+        AnalyzeRule.getString(putCtx, first,
+                "@put:{frag:'<div class=\"z\">hi</div>'}");
+        checkEq("@get 剩余链 @css 求值", "hi",
+                AnalyzeRule.getString(putCtx, first, "@get:{frag}@css:.z@text"));
+        // 括号不配对的 @put：不崩溃，该规则返回空
+        checkEq("@put 语法不完整时返回空（不崩溃）", "",
+                AnalyzeRule.getString(putCtx, first, "class.name@text@put:{bad:class.name"));
+
+        // --- 发现分类解析 exploreKinds（离线，不发网络） ---
+        BookSource kindSrc1 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
+                + "\"bookSourceName\":\"分类源\","
+                + "\"exploreUrl\":\"[{\\\"title\\\":\\\"玄幻\\\",\\\"url\\\":\\\"/xh/{{page}}.html\\\"},"
+                + "{\\\"title\\\":\\\"都市\\\",\\\"url\\\":\\\"/ds/{{page}}.html\\\"}]\"}");
+        List<SourceEngine.ExploreKind> kinds1 = SourceEngine.exploreKinds(kindSrc1);
+        check("exploreUrl JSON 数组解析出 2 个分类", kinds1.size() == 2);
+        checkEq("分类标题", "玄幻", kinds1.isEmpty() ? "" : kinds1.get(0).title);
+        checkEq("分类 URL 模板", "/xh/{{page}}.html", kinds1.isEmpty() ? "" : kinds1.get(0).url);
+        BookSource kindSrc2 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
+                + "\"bookSourceName\":\"单分类源\","
+                + "\"exploreUrl\":\"https://k.example.com/all/{{page}}.html\"}");
+        List<SourceEngine.ExploreKind> kinds2 = SourceEngine.exploreKinds(kindSrc2);
+        check("普通 exploreUrl 归一为单个分类", kinds2.size() == 1);
+        checkEq("单分类标题为「全部」", "全部", kinds2.isEmpty() ? "" : kinds2.get(0).title);
+        BookSource kindSrc3 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
+                + "\"bookSourceName\":\"自带分类源\","
+                + "\"exploreUrl\":\"https://k.example.com/explore\","
+                + "\"exploreKinds\":[{\"title\":\"男生\",\"url\":\"/male/{{page}}.html\"}]}");
+        List<SourceEngine.ExploreKind> kinds3 = SourceEngine.exploreKinds(kindSrc3);
+        check("exploreKinds 字段优先于 exploreUrl", kinds3.size() == 1);
+        checkEq("exploreKinds 字段标题", "男生", kinds3.isEmpty() ? "" : kinds3.get(0).title);
+        BookSource kindSrc4 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
+                + "\"bookSourceName\":\"JS 分类源\","
+                + "\"exploreUrl\":\"@js:'[{\\\"title\\\":\\\"科幻\\\",\\\"url\\\":\\\"https://k.example.com/kh\\\"}]'\"}");
+        List<SourceEngine.ExploreKind> kinds4 = SourceEngine.exploreKinds(kindSrc4);
+        check("JS exploreUrl 求值后解析分类", kinds4.size() == 1);
+        checkEq("JS 分类标题", "科幻", kinds4.isEmpty() ? "" : kinds4.get(0).title);
+        BookSource kindSrc5 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
+                + "\"bookSourceName\":\"无发现源\"}");
+        check("无 exploreUrl 返回空分类", SourceEngine.exploreKinds(kindSrc5).isEmpty());
 
         System.out.println("==================================");
         System.out.println("PASS: " + passed + "  FAIL: " + failed);

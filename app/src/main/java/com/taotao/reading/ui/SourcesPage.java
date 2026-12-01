@@ -87,7 +87,10 @@ public class SourcesPage extends PageView {
         emptyView = Widgets.emptyState(ctx, Icons.TAB_SOURCE, "还没有书源",
                 "导入书源后，就能在「发现」里搜书了");
         emptyView.setVisibility(GONE);
-        addView(emptyView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        // 空状态必须进 root 的纵向流（占列表的剩余空间），不能整页覆盖，
+        // 否则会与头部标题/说明和导入按钮行重叠（v0.2 真机截图实锤）。
+        root.addView(emptyView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
     @Override

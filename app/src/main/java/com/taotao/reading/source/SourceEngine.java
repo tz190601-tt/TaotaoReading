@@ -2,6 +2,7 @@ package com.taotao.reading.source;
 
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
+import com.taotao.reading.util.ReplaceRules;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -53,11 +54,16 @@ public final class SourceEngine {
      */
     public static List<SearchBook> search(BookSource src, String keyword) throws Exception {
         try {
-            RequestSpec spec = buildSearchRequest(src, keyword == null ? "" : keyword);
+            RuleContext ctx = new RuleContext(src);
+            ctx.key = keyword == null ? "" : keyword;
+            ctx.page = 1;
+            ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
+            RequestSpec spec = buildSearchRequest(ctx, src, ctx.key);
             Http.Response resp = doRequest(spec);
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : spec.url;
+            ctx.baseUrl = baseUrl;
 
             Map<String, String> rule = src.ruleSearch;
             String bookListRule = rule.get("bookList");
@@ -69,15 +75,15 @@ public final class SourceEngine {
             if (root == null) {
                 return out;
             }
-            for (Object item : AnalyzeRule.getElements(root, bookListRule)) {
+            for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
                 SearchBook book = new SearchBook();
-                book.name = AnalyzeRule.getString(item, rule.get("name"));
-                book.author = AnalyzeRule.getString(item, rule.get("author"));
-                book.intro = AnalyzeRule.getString(item, rule.get("intro"));
-                book.coverUrl = resolve(baseUrl, AnalyzeRule.getString(item, rule.get("coverUrl")));
-                book.bookUrl = resolve(baseUrl, AnalyzeRule.getString(item, rule.get("bookUrl")));
-                book.lastChapter = AnalyzeRule.getString(item, rule.get("lastChapter"));
-                book.kind = AnalyzeRule.getString(item, rule.get("kind"));
+                book.name = AnalyzeRule.getString(ctx, item, rule.get("name"));
+                book.author = AnalyzeRule.getString(ctx, item, rule.get("author"));
+                book.intro = AnalyzeRule.getString(ctx, item, rule.get("intro"));
+                book.coverUrl = resolve(baseUrl, AnalyzeRule.getString(ctx, item, rule.get("coverUrl")));
+                book.bookUrl = resolve(baseUrl, AnalyzeRule.getString(ctx, item, rule.get("bookUrl")));
+                book.lastChapter = AnalyzeRule.getString(ctx, item, rule.get("lastChapter"));
+                book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
                 book.sourceUrl = src.bookSourceUrl;
                 book.sourceName = src.bookSourceName;
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
@@ -88,6 +94,164 @@ public final class SourceEngine {
             return out;
         } catch (Exception e) {
             throw new Exception("书源[" + srcName(src) + "]搜索失败: " + e.getMessage(), e);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 发现（explore）
+    // ------------------------------------------------------------------
+
+    /** 发现分类：标题 + URL 模板（可含 {{page}}，可为相对地址，拉取时解析）。 */
+    public static class ExploreKind {
+        public String title = "";
+        public String url = "";
+
+        public ExploreKind() {
+        }
+
+        public ExploreKind(String title, String url) {
+            this.title = title == null ? "" : title;
+            this.url = url == null ? "" : url;
+        }
+    }
+
+    /**
+     * 解析书源的发现分类，优先级：
+     * 1) 书源 JSON 自带 exploreKinds 字段（数组 [{title,url}] 或单个对象）；
+     * 2) exploreUrl 本身是 JSON 数组（Legado 常见写法）；
+     * 3) exploreUrl 是 JS（@js:/&lt;js&gt;），求值结果是 JSON 数组则解析、是普通
+     *    字符串则作为单个分类的 URL；
+     * 4) exploreUrl 是普通 URL 模板 → 单个「全部」分类。
+     * 无 exploreUrl 返回空列表。本方法只做本地解析（JS 求值除外），不发网络请求。
+     */
+    public static List<ExploreKind> exploreKinds(BookSource src) {
+        List<ExploreKind> out = new ArrayList<>();
+        if (src == null) {
+            return out;
+        }
+        if (src.exploreKinds != null && !src.exploreKinds.trim().isEmpty()) {
+            out.addAll(parseKindsJson(src.exploreKinds));
+            if (!out.isEmpty()) {
+                return out;
+            }
+        }
+        String raw = src.exploreUrl == null ? "" : src.exploreUrl.trim();
+        if (raw.isEmpty()) {
+            return out;
+        }
+        String lower = raw.toLowerCase();
+        if (lower.startsWith("@js:") || lower.contains("<js>")) {
+            RuleContext ctx = new RuleContext(src);
+            ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
+            String evaluated = evalUrlJs(ctx, raw).trim();
+            if (evaluated.isEmpty()) {
+                return out;
+            }
+            out.addAll(parseKindsJson(evaluated));
+            if (out.isEmpty()) {
+                out.add(new ExploreKind("全部", evaluated));
+            }
+            return out;
+        }
+        out.addAll(parseKindsJson(raw));
+        if (out.isEmpty()) {
+            out.add(new ExploreKind("全部", raw));
+        }
+        return out;
+    }
+
+    /** 把 JSON 文本解析为分类列表：数组逐项取 title/name 与 url；单对象视为一个分类。 */
+    private static List<ExploreKind> parseKindsJson(String text) {
+        List<ExploreKind> out = new ArrayList<>();
+        Object root;
+        try {
+            root = Json.parse(text);
+        } catch (RuntimeException e) {
+            return out;
+        }
+        if (root instanceof Map) {
+            ExploreKind k = kindFromMap(Json.asObject(root));
+            if (k != null) {
+                out.add(k);
+            }
+            return out;
+        }
+        if (root instanceof List) {
+            for (Object item : (List<?>) root) {
+                if (item instanceof Map) {
+                    ExploreKind k = kindFromMap(Json.asObject(item));
+                    if (k != null) {
+                        out.add(k);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static ExploreKind kindFromMap(Map<String, Object> m) {
+        String url = Json.getString(m, "url", "");
+        if (url.trim().isEmpty()) {
+            return null;
+        }
+        String title = Json.getString(m, "title", "");
+        if (title.trim().isEmpty()) {
+            title = Json.getString(m, "name", "全部");
+        }
+        return new ExploreKind(title, url);
+    }
+
+    /**
+     * 拉取某发现分类的第 page 页（从 1 起），按 ruleExplore 解析（字段与 ruleSearch
+     * 同名：bookList/name/author/intro/coverUrl/bookUrl/lastChapter/kind），
+     * 规则管线与搜索完全一致（含 JS/XPath/JSONPath/@put/@get）。
+     * 返回空列表表示无更多数据（分页到底）或规则缺失。
+     *
+     * @throws Exception 请求失败时抛出，消息带书源名
+     */
+    public static List<SearchBook> explore(BookSource src, ExploreKind kind, int page)
+            throws Exception {
+        try {
+            Map<String, String> rule = src.ruleExplore;
+            String bookListRule = rule == null ? null : rule.get("bookList");
+            List<SearchBook> out = new ArrayList<>();
+            if (kind == null || kind.url == null || kind.url.trim().isEmpty()
+                    || bookListRule == null || bookListRule.trim().isEmpty()) {
+                return out;
+            }
+            RuleContext ctx = new RuleContext(src);
+            ctx.page = Math.max(1, page);
+            ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
+            String template = resolve(ctx.baseUrl, kind.url);
+            RequestSpec spec = buildListRequest(ctx, src, template, "", ctx.page);
+            Http.Response resp = doRequest(spec);
+            String body = resp.body == null ? "" : resp.body;
+            String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                    ? resp.finalUrl : spec.url;
+            ctx.baseUrl = baseUrl;
+            Object root = prepareRoot(body, baseUrl, bookListRule);
+            if (root == null) {
+                return out;
+            }
+            for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
+                SearchBook book = new SearchBook();
+                book.name = AnalyzeRule.getString(ctx, item, rule.get("name"));
+                book.author = AnalyzeRule.getString(ctx, item, rule.get("author"));
+                book.intro = AnalyzeRule.getString(ctx, item, rule.get("intro"));
+                book.coverUrl = resolve(baseUrl, AnalyzeRule.getString(ctx, item, rule.get("coverUrl")));
+                book.bookUrl = resolve(baseUrl, AnalyzeRule.getString(ctx, item, rule.get("bookUrl")));
+                book.lastChapter = AnalyzeRule.getString(ctx, item, rule.get("lastChapter"));
+                book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
+                book.sourceUrl = src.bookSourceUrl;
+                book.sourceName = src.bookSourceName;
+                if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
+                    continue;
+                }
+                out.add(book);
+            }
+            return out;
+        } catch (Exception e) {
+            throw new Exception("书源[" + srcName(src) + "]发现加载失败: " + e.getMessage(), e);
         }
     }
 
@@ -110,13 +274,24 @@ public final class SourceEngine {
         detail.tocUrl = !safe(book.tocUrl).isEmpty() ? book.tocUrl : detail.bookUrl;
 
         if (src == null || src.ruleBookInfo == null || src.ruleBookInfo.isEmpty()) {
+            // 无详情规则时用搜索结果字段兜底，简介仍过一遍书源净化
+            if (src != null && src.ruleContent != null && !detail.intro.isEmpty()) {
+                String rr = src.ruleContent.get("replaceRegex");
+                if (rr != null && !rr.isEmpty()) {
+                    detail.intro = applySourceReplace(detail.intro, rr);
+                }
+            }
             return detail;
         }
         try {
+            RuleContext ctx = bookContext(src, detail.name, detail.author, detail.bookUrl,
+                    detail.tocUrl, detail.kind, detail.intro, detail.coverUrl,
+                    detail.lastChapter);
             Http.Response resp = Http.get(detail.bookUrl, parseHeader(src.header), TIMEOUT_MS);
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : detail.bookUrl;
+            ctx.baseUrl = baseUrl;
             Map<String, String> rule = src.ruleBookInfo;
             // 以任一主要字段规则判断 JSON / HTML 路径
             String probe = firstNonEmpty(rule.get("name"), rule.get("tocUrl"), rule.get("intro"));
@@ -125,20 +300,26 @@ public final class SourceEngine {
                 return detail;
             }
             String v;
-            v = AnalyzeRule.getString(root, rule.get("name"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("name"));
             if (!v.isEmpty()) detail.name = v;
-            v = AnalyzeRule.getString(root, rule.get("author"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("author"));
             if (!v.isEmpty()) detail.author = v;
-            v = AnalyzeRule.getString(root, rule.get("intro"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("intro"));
             if (!v.isEmpty()) detail.intro = v;
-            v = AnalyzeRule.getString(root, rule.get("coverUrl"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("coverUrl"));
             if (!v.isEmpty()) detail.coverUrl = resolve(baseUrl, v);
-            v = AnalyzeRule.getString(root, rule.get("lastChapter"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("lastChapter"));
             if (!v.isEmpty()) detail.lastChapter = v;
-            v = AnalyzeRule.getString(root, rule.get("kind"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("kind"));
             if (!v.isEmpty()) detail.kind = v;
-            v = AnalyzeRule.getString(root, rule.get("tocUrl"));
+            v = AnalyzeRule.getString(ctx, root, rule.get("tocUrl"));
             detail.tocUrl = v.isEmpty() ? detail.bookUrl : resolve(baseUrl, v);
+            // 书源净化同样作用于简介（ruleContent.replaceRegex）
+            String replaceRegex = src.ruleContent == null
+                    ? null : src.ruleContent.get("replaceRegex");
+            if (replaceRegex != null && !replaceRegex.isEmpty() && !detail.intro.isEmpty()) {
+                detail.intro = applySourceReplace(detail.intro, replaceRegex);
+            }
             return detail;
         } catch (Exception e) {
             throw new Exception("书源[" + srcName(src) + "]详情抓取失败: " + e.getMessage(), e);
@@ -175,6 +356,9 @@ public final class SourceEngine {
         Set<String> visited = new HashSet<>();
         String current = tocUrl;
         int pages = 0;
+        RuleContext ctx = new RuleContext(src);
+        ctx.bookUrl = tocUrl == null ? "" : tocUrl;
+        ctx.tocUrl = ctx.bookUrl;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_TOC_PAGES) {
                 if (!visited.add(current)) {
@@ -185,13 +369,14 @@ public final class SourceEngine {
                 String body = resp.body == null ? "" : resp.body;
                 String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                         ? resp.finalUrl : current;
+                ctx.baseUrl = baseUrl;
                 Object root = prepareRoot(body, baseUrl, listRule);
                 if (root == null) {
                     break;
                 }
-                for (Object item : AnalyzeRule.getElements(root, listRule)) {
-                    String title = AnalyzeRule.getString(item, nameRule);
-                    String url = resolve(baseUrl, AnalyzeRule.getString(item, urlRule));
+                for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
+                    String title = AnalyzeRule.getString(ctx, item, nameRule);
+                    String url = resolve(baseUrl, AnalyzeRule.getString(ctx, item, urlRule));
                     if (url.isEmpty()) {
                         continue;
                     }
@@ -199,7 +384,7 @@ public final class SourceEngine {
                 }
                 String next = "";
                 if (nextRule != null && !nextRule.trim().isEmpty()) {
-                    next = resolve(baseUrl, AnalyzeRule.getString(root, nextRule));
+                    next = resolve(baseUrl, AnalyzeRule.getString(ctx, root, nextRule));
                 }
                 current = next;
             }
@@ -238,6 +423,8 @@ public final class SourceEngine {
         Set<String> visited = new HashSet<>();
         String current = chapterUrl;
         int pages = 0;
+        RuleContext ctx = new RuleContext(src);
+        ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
                 if (!visited.add(current)) {
@@ -248,7 +435,9 @@ public final class SourceEngine {
                 String body = resp.body == null ? "" : resp.body;
                 String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                         ? resp.finalUrl : current;
-                String pageText = extractContent(body, baseUrl, contentRule);
+                ctx.baseUrl = baseUrl;
+                ctx.chapterUrl = current;
+                String pageText = extractContent(ctx, body, baseUrl, contentRule);
                 if (!pageText.isEmpty()) {
                     if (all.length() > 0) {
                         all.append('\n');
@@ -259,7 +448,7 @@ public final class SourceEngine {
                 if (nextRule != null && !nextRule.trim().isEmpty()) {
                     Object root = prepareRoot(body, baseUrl, nextRule);
                     if (root != null) {
-                        next = resolve(baseUrl, AnalyzeRule.getString(root, nextRule));
+                        next = resolve(baseUrl, AnalyzeRule.getString(ctx, root, nextRule));
                     }
                 }
                 current = next;
@@ -268,19 +457,33 @@ public final class SourceEngine {
             throw new Exception("书源[" + srcName(src) + "]正文抓取失败: " + e.getMessage(), e);
         }
         String text = all.toString().trim();
+        // 书源净化：ruleContent.replaceRegex（pattern##replacement 或纯正则删除）
+        String replaceRegex = rule == null ? null : rule.get("replaceRegex");
+        if (replaceRegex != null && !replaceRegex.isEmpty()) {
+            text = applySourceReplace(text, replaceRegex);
+        }
         if (text.isEmpty()) {
             throw new Exception("书源[" + srcName(src) + "]正文为空: " + chapterUrl);
         }
         return text;
     }
 
+    /**
+     * 应用书源的 replaceRegex 净化：{@code pattern##replacement} 按首个 "##" 切分，
+     * 无 "##" 时为纯删除。核心逻辑在 ReplaceRules.applySourceStyle（非法正则自动跳过）。
+     */
+    public static String applySourceReplace(String text, String replaceRegex) {
+        return ReplaceRules.applySourceStyle(text, replaceRegex);
+    }
+
     /** 单页正文提取：JSON 模式取字符串并还原字面 \n；HTML 模式取元素后转带换行纯文本。 */
-    private static String extractContent(String body, String baseUrl, String contentRule) {
+    private static String extractContent(RuleContext ctx, String body, String baseUrl,
+                                         String contentRule) {
         boolean jsonRule = AnalyzeRule.isJsonRule(contentRule.trim());
         if (jsonRule || looksLikeJson(body)) {
             try {
                 Object data = Json.parse(body);
-                String s = AnalyzeRule.getString(data, contentRule);
+                String s = AnalyzeRule.getString(ctx, data, contentRule);
                 if (!s.isEmpty()) {
                     // JSON 正文里的字面转义换行还原为真实换行
                     return s.replace("\\r\\n", "\n").replace("\\n", "\n")
@@ -297,7 +500,7 @@ public final class SourceEngine {
             }
         }
         Document doc = Jsoup.parse(body, baseUrl);
-        List<Object> elements = AnalyzeRule.getElements(doc, contentRule);
+        List<Object> elements = AnalyzeRule.getElements(ctx, doc, contentRule);
         StringBuilder sb = new StringBuilder();
         boolean anyElement = false;
         for (Object o : elements) {
@@ -315,8 +518,24 @@ public final class SourceEngine {
         if (anyElement) {
             return sb.toString();
         }
-        // 兜底：规则直接给出字符串（如以 text 提取或正则）
-        return AnalyzeRule.getString(doc, contentRule);
+        // 兜底：规则直接给出字符串（如以 text 提取、JS 或正则）
+        return AnalyzeRule.getString(ctx, doc, contentRule);
+    }
+
+    /** 组装带书籍字段绑定的上下文（详情等场景的 JS book 绑定来源）。 */
+    private static RuleContext bookContext(BookSource src, String name, String author,
+                                           String bookUrl, String tocUrl, String kind,
+                                           String intro, String cover, String lastChapter) {
+        RuleContext ctx = new RuleContext(src);
+        ctx.bookName = safe(name);
+        ctx.bookAuthor = safe(author);
+        ctx.bookUrl = safe(bookUrl);
+        ctx.tocUrl = safe(tocUrl);
+        ctx.bookKind = safe(kind);
+        ctx.bookIntro = safe(intro);
+        ctx.bookCover = safe(cover);
+        ctx.lastChapter = safe(lastChapter);
+        return ctx;
     }
 
     /**
@@ -423,7 +642,7 @@ public final class SourceEngine {
         }
     }
 
-    private static class RequestSpec {
+    static class RequestSpec {
         String url;
         String method = "GET";
         String body;
@@ -434,15 +653,30 @@ public final class SourceEngine {
     /**
      * 构建搜索请求：searchUrl 可带 {@code ,{选项JSON}} 后缀
      * （method / body / charset / headers），header 字段先合并、选项覆盖；
-     * 替换 {{key}}（按 charset 编码）与 {{page}}→1。
+     * searchUrl 本身可为 JS（{@code @js:} / {@code <js>...</js>}，求值结果作 URL）；
+     * 替换 {{key}}（按 charset 编码）与 {{page}}→1 后，其余 {@code {{...}}}
+     * 按 JS 表达式求值（绑定 key 为原始关键词、page、java 工具等）。
      */
-    private static RequestSpec buildSearchRequest(BookSource src, String keyword) {
+    static RequestSpec buildSearchRequest(RuleContext ctx, BookSource src, String keyword) {
         String raw = src.searchUrl == null ? "" : src.searchUrl.trim();
         if (raw.isEmpty()) {
             throw new IllegalArgumentException("书源缺少 searchUrl");
         }
+        return buildListRequest(ctx, src, raw, keyword, 1);
+    }
+
+    /**
+     * 构建列表类请求（搜索 / 发现共用）：模板可带 {@code ,{选项JSON}} 后缀
+     * （method / body / charset / headers），header 字段先合并、选项覆盖；
+     * 模板本身可为 JS（求值结果作 URL）；替换 {{key}}（按 charset 编码）与
+     * {{page}} 后，其余 {@code {{...}}} 按 JS 表达式求值。
+     */
+    static RequestSpec buildListRequest(RuleContext ctx, BookSource src,
+                                        String rawTemplate, String keyword, int page) {
+        ctx.page = Math.max(1, page);
         RequestSpec spec = new RequestSpec();
         spec.headers.putAll(parseHeader(src.header));
+        String raw = rawTemplate == null ? "" : rawTemplate.trim();
         String urlPart = raw;
         int optIdx = raw.indexOf(",{");
         if (optIdx > 0 && raw.endsWith("}")) {
@@ -477,23 +711,47 @@ public final class SourceEngine {
                 // 选项 JSON 非法时按默认 GET 处理
             }
         }
+        urlPart = evalUrlJs(ctx, urlPart);
         String encodedKey;
         try {
             encodedKey = URLEncoder.encode(keyword, spec.charset).replace("+", "%20");
         } catch (Exception e) {
             encodedKey = keyword;
         }
-        spec.url = replacePlaceholders(urlPart, encodedKey);
+        spec.url = AnalyzeRule.substituteTemplates(ctx, null,
+                replacePlaceholders(urlPart, encodedKey, page)).text;
         if (spec.body != null) {
-            spec.body = replacePlaceholders(spec.body, encodedKey);
+            spec.body = AnalyzeRule.substituteTemplates(ctx, null,
+                    replacePlaceholders(spec.body, encodedKey, page)).text;
         }
         return spec;
     }
 
-    private static String replacePlaceholders(String text, String encodedKey) {
+    /** searchUrl 整体为 JS 时先求值（{@code @js:...} / {@code <js>...</js>}），结果作为 URL 模板继续处理。 */
+    private static String evalUrlJs(RuleContext ctx, String urlPart) {
+        if (urlPart == null) {
+            return "";
+        }
+        String t = urlPart.trim();
+        String lower = t.toLowerCase();
+        try {
+            if (lower.startsWith("@js:")) {
+                return JsEngine.stringify(ctx.js().eval(t.substring(4), null));
+            }
+            if (lower.startsWith("<js>") && lower.endsWith("</js>")) {
+                return JsEngine.stringify(
+                        ctx.js().eval(t.substring(4, t.length() - 5), null));
+            }
+        } catch (Throwable ignored) {
+            // JS 求值失败时保留原文，后续流程按普通 URL 处理
+        }
+        return urlPart;
+    }
+
+    private static String replacePlaceholders(String text, String encodedKey, int page) {
         return text.replace("{{key}}", encodedKey)
                 .replace("{{keyword}}", encodedKey)
-                .replace("{{page}}", "1");
+                .replace("{{page}}", String.valueOf(Math.max(1, page)));
     }
 
     private static Http.Response doRequest(RequestSpec spec) throws IOException {

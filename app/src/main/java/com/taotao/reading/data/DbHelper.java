@@ -5,13 +5,14 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 /**
- * 数据库 taotao.db（version 1）。
- * 表：books（书架）、chapters（章节目录）、sources（书源）、content_cache（正文缓存）。
+ * 数据库 taotao.db（version 2）。
+ * 表：books（书架）、chapters（章节目录）、sources（书源）、content_cache（正文缓存）、
+ * replace_rules（全局净化规则，v2 新增）。
  */
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 1;
+    public static final int DB_VERSION = 2;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -59,6 +60,14 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "content TEXT,"
                     + "update_time INTEGER DEFAULT 0)";
 
+    private static final String SQL_REPLACE_RULES =
+            "CREATE TABLE IF NOT EXISTS replace_rules("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "name TEXT,"
+                    + "pattern TEXT,"
+                    + "replacement TEXT,"
+                    + "enabled INTEGER DEFAULT 1)";
+
     public DbHelper(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
     }
@@ -69,10 +78,14 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_CHAPTERS);
         db.execSQL(SQL_SOURCES);
         db.execSQL(SQL_CONTENT_CACHE);
+        db.execSQL(SQL_REPLACE_RULES);
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // v1 暂无升级逻辑
+        if (oldVersion < 2) {
+            // v2 新增全局净化规则表
+            db.execSQL(SQL_REPLACE_RULES);
+        }
     }
 }

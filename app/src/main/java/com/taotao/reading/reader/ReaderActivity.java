@@ -28,15 +28,22 @@ import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.ContentCache;
+import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
 import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.SearchBook;
+import com.taotao.reading.source.SourceChanger;
 import com.taotao.reading.source.SourceEngine;
+import com.taotao.reading.source.SourceSwitchHelper;
 import com.taotao.reading.source.TocItem;
+import com.taotao.reading.ui.Design;
 import com.taotao.reading.ui.GlassDialog;
 import com.taotao.reading.ui.Widgets;
 import com.taotao.reading.util.App;
+import com.taotao.reading.util.Prefs;
+import com.taotao.reading.util.ReplaceRules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
@@ -73,7 +80,30 @@ public class ReaderActivity extends Activity {
     private boolean menuVisible = false;
     private boolean loading = false;
 
+    // ---- 听书（TTS）状态 ----
+    // 设计取舍：TTS 由本 Activity 持有，onPause 不停朗读——切后台/锁屏可继续听；
+    // 退出阅读页（onDestroy）才 shutdown 释放。跟随翻页复用 ReaderView 的
+    // onPageChanged -> saveProgress 链路，不另写存进度逻辑。
+    private GlassBar ttsBar;
+    private TextView ttsTitleTv, ttsPauseBtn, ttsRateBtn;
+    private TtsPlayer ttsPlayer;
+    private List<TtsSegmenter.Segment> ttsSegments;
+    private boolean ttsActive = false;   // 朗读会话进行中（含暂停、含等待引擎就绪）
+    private boolean pendingTts = false;  // 章节加载完成后需（从第 0 片）开始朗读
+    private static final float[] TTS_RATES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    private int ttsRateIdx = 1;          // 默认 1.0x，Prefs "tts_rate_idx" 持久化
+
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+    /** 状态栏高度（px）：阅读页 edge-to-edge 绘制，页眉/顶栏必须避开这条区域。 */
+    private int statusBarHeightPx() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (id > 0) {
+            int h = getResources().getDimensionPixelSize(id);
+            if (h > 0) return h;
+        }
+        return dp(24);
+    }
     private boolean alive() { return !isFinishing() && (Build.VERSION.SDK_INT < 17 || !isDestroyed()); }
 
     /** 阅读主题主文字色：ReaderSettings 无 textColor 方法，用其主题文字色 fgColor()。 */
@@ -105,6 +135,7 @@ public class ReaderActivity extends Activity {
             w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
+        Design.apply(this); // 保证 Design 静态色板已初始化（进程被系统重启直达阅读页时亦然）
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
         if (bookId < 0) { Widgets.toast(this, "书籍无效"); finish(); return; }
         bookDao = new BookDao(this);
@@ -121,7 +152,7 @@ public class ReaderActivity extends Activity {
     // ---------- UI 构建 ----------
     private TextView btn(String text) {
         TextView t = new TextView(this);
-        t.setText(text); t.setTextSize(15); t.setGravity(Gravity.CENTER);
+        t.setText(text); t.setTextSize(14); t.setGravity(Gravity.CENTER);
         t.setPadding(dp(10), dp(8), dp(10), dp(8));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
         t.setClickable(true);
@@ -141,6 +172,7 @@ public class ReaderActivity extends Activity {
         // 内容层：BlurTarget 包住 ReaderView，供玻璃栏采样
         blurTarget = new BlurTarget(this);
         readerView = new ReaderView(this);
+        readerView.setTopInset(statusBarHeightPx());
         blurTarget.addView(readerView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
         readerView.setListener(new ReaderView.Listener() {
@@ -177,7 +209,7 @@ public class ReaderActivity extends Activity {
         topIn.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        tp.setMargins(dp(12), dp(28), dp(12), 0);
+        tp.setMargins(dp(12), statusBarHeightPx() + dp(8), dp(12), 0);
         root.addView(topBar, tp);
 
         // 底栏
@@ -215,18 +247,53 @@ public class ReaderActivity extends Activity {
         botIn.addView(progressSeek, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView prevB = btn("上一章"), tocB = btn("目录"), setB = btn("设置"), nextB = btn("下一章");
+        TextView prevB = btn("上一章"), tocB = btn("目录"), setB = btn("设置"), nextB = btn("下一章"), changeB = btn("换源"), ttsB = btn("朗读");
         prevB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { prevChapter(false); } });
         nextB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { nextChapter(); } });
         tocB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showToc(); } });
         setB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showSettings(); } });
+        changeB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onChangeSourceClicked(); } });
+        ttsB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startReading(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(setB, lp); row.addView(nextB, lp);
+        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(setB, lp); row.addView(nextB, lp); row.addView(changeB, lp); row.addView(ttsB, lp);
         botIn.addView(row);
         bottomBar.addView(botIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         bp.setMargins(dp(12), 0, dp(12), dp(24));
         root.addView(bottomBar, bp);
+
+        // 朗读控制条：位置/边距仿 bottomBar，朗读时替代菜单栏显示
+        ttsBar = new GlassBar(this);
+        try { ttsBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
+        LinearLayout ttsIn = new LinearLayout(this);
+        ttsIn.setOrientation(LinearLayout.VERTICAL);
+        ttsIn.setPadding(dp(4), dp(2), dp(4), 0);
+        ttsTitleTv = label("", 12);
+        ttsTitleTv.setTextColor(secondaryColor());
+        ttsTitleTv.setSingleLine(true);
+        ttsTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        ttsIn.addView(ttsTitleTv, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout ttsRow = new LinearLayout(this);
+        ttsRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView ttsPrevB = btn("上一段");
+        ttsPauseBtn = btn("暂停");
+        TextView ttsNextB = btn("下一段");
+        ttsRateIdx = Math.max(0, Math.min(TTS_RATES.length - 1, Prefs.getInt(this, "tts_rate_idx", 1)));
+        ttsRateBtn = btn(rateLabel(TTS_RATES[ttsRateIdx]));
+        TextView ttsCloseB = btn("关闭");
+        ttsPrevB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (ttsPlayer != null) ttsPlayer.prev(); } });
+        ttsNextB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (ttsPlayer != null) ttsPlayer.next(); } });
+        ttsPauseBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleTtsPause(); } });
+        ttsRateBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cycleTtsRate(); } });
+        ttsCloseB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { stopReading(); } });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        ttsRow.addView(ttsPrevB, tlp); ttsRow.addView(ttsPauseBtn, tlp); ttsRow.addView(ttsNextB, tlp); ttsRow.addView(ttsRateBtn, tlp); ttsRow.addView(ttsCloseB, tlp);
+        ttsIn.addView(ttsRow);
+        ttsBar.addView(ttsIn, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        tbp.setMargins(dp(12), 0, dp(12), dp(24));
+        ttsBar.setVisibility(View.GONE);
+        root.addView(ttsBar, tbp);
 
         // 加载/错误层
         loadingBar = new ProgressBar(this);
@@ -380,6 +447,16 @@ public class ReaderActivity extends Activity {
 
     private void loadChapter(final int idx, final int startOffset) {
         if (chapters.isEmpty() || idx < 0 || idx >= chapters.size()) return;
+        // 听书切章自洽逻辑（用 pendingTts 区分两条路径）：
+        // 1) 自动续读：onFinished 里调用本方法前已置 pendingTts=true，播放器已自然
+        //    读完（IDLE），不要再 stop（空播 stop 本也无害，但语义上不该打断），
+        //    保留 pendingTts，showChapter 末尾会对新章从第 0 片续读。
+        // 2) 手动切章：朗读进行中（ttsActive 且 pendingTts 未置）用户切章，先 stop
+        //    当前朗读并置 pendingTts，新章加载完成后从第 0 片续读。
+        if (!pendingTts && ttsActive && ttsPlayer != null) {
+            try { ttsPlayer.stop(); } catch (Exception ignored) {}
+            pendingTts = true;
+        }
         chapterIndex = idx;
         final Chapter ch = chapters.get(idx);
         if (chapterTv != null) chapterTv.setText(ch.title == null ? "" : ch.title);
@@ -389,7 +466,7 @@ public class ReaderActivity extends Activity {
             int s = Math.max(0, Math.min(ch.startOffset, fullText.length()));
             int e = Math.max(s, Math.min(ch.endOffset, fullText.length()));
             if (ch.endOffset <= 0) e = fullText.length();
-            String txt = fullText.substring(s, e);
+            String txt = purify(fullText.substring(s, e));
             showChapter(txt, ch, startOffset);
             return;
         }
@@ -406,7 +483,8 @@ public class ReaderActivity extends Activity {
                         txt = SourceEngine.fetchContent(src, ch.url);
                         if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
                     }
-                    final String ft = txt == null ? "" : txt;
+                    // 缓存里存的是原文，展示前才净化（每次加载同一确定性结果）
+                    final String ft = purify(txt == null ? "" : txt);
                     App.onMain(new Runnable() {
                         @Override public void run() { if (alive()) { setLoading(false); showChapter(ft, ch, startOffset); } }
                     });
@@ -424,6 +502,27 @@ public class ReaderActivity extends Activity {
         setLoading(false);
         updateProgressUi();
         saveProgress();
+        if (pendingTts) {
+            pendingTts = false;
+            beginTts(0); // 自动续读 / 手动切章续读：新章一律从第 0 片开始
+        }
+    }
+
+    /**
+     * 正文净化：应用全局启用的净化规则（ReplaceDao + ReplaceRules）。
+     * 规则为空时零开销直通；任何异常兜底返回原文，绝不影响阅读。
+     * 在线正文的缓存始终存原文、本地切片每次加载都过同一净化，保证进度偏移自洽。
+     */
+    private String purify(String txt) {
+        if (txt == null || txt.isEmpty()) return txt == null ? "" : txt;
+        try {
+            List<ReplaceRules.Rule> rules = new ReplaceDao(this).enabledRules();
+            if (rules == null || rules.isEmpty()) return txt;
+            String out = ReplaceRules.apply(txt, rules);
+            return out == null ? txt : out;
+        } catch (Throwable e) {
+            return txt;
+        }
     }
 
     private void nextChapter() {
@@ -458,6 +557,142 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onPause() { super.onPause(); saveProgress(); }
 
+    @Override protected void onDestroy() {
+        // 退出阅读页才释放 TTS；onPause 不停（见字段处设计取舍注释）
+        if (ttsPlayer != null) { try { ttsPlayer.shutdown(); } catch (Exception ignored) {} ttsPlayer = null; }
+        super.onDestroy();
+    }
+
+    // ---------- 听书（TTS） ----------
+
+    private static String rateLabel(float r) {
+        if (r == 1.0f) return "1.0x";
+        if (r == 2.0f) return "2.0x";
+        return String.valueOf(r) + "x";
+    }
+
+    private String currentChapterTitle() {
+        if (chapters.isEmpty() || chapterIndex < 0 || chapterIndex >= chapters.size()) return "";
+        String t = chapters.get(chapterIndex).title;
+        return t == null ? "" : t;
+    }
+
+    /** 底栏「朗读」入口：从当前页首所在片段开始；多次点击防重入。 */
+    private void startReading() {
+        if (ttsActive) return; // 已在朗读（含等待引擎就绪），忽略重复点击
+        if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
+            Widgets.toast(this, "本章暂无内容可朗读");
+            return;
+        }
+        List<TtsSegmenter.Segment> segs = TtsSegmenter.segment(currentChapterText);
+        if (segs.isEmpty()) { Widgets.toast(this, "本章暂无内容可朗读"); return; }
+        int pageOff = readerView.getCurrentPageStartOffset();
+        int from = 0;
+        for (int i = 0; i < segs.size(); i++) {
+            if (segs.get(i).startOffset <= pageOff) from = i; else break;
+        }
+        beginTts(from);
+    }
+
+    /** 真正起播：切分当前章、显示控制条、隐藏菜单栏、确保播放器存在后 start。 */
+    private void beginTts(int fromIndex) {
+        if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
+            // 续读到的新章无正文：结束会话并收起控制条，避免留下假朗读状态
+            pendingTts = false;
+            ttsActive = false;
+            if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+            return;
+        }
+        ttsSegments = TtsSegmenter.segment(currentChapterText);
+        if (ttsSegments.isEmpty()) {
+            pendingTts = false;
+            ttsActive = false;
+            if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+            return;
+        }
+        int from = Math.max(0, Math.min(fromIndex, ttsSegments.size() - 1));
+        ttsActive = true;
+        // 隐藏菜单栏，显示朗读控制条
+        if (menuVisible) setMenuVisible(false);
+        if (topBar != null) topBar.setVisibility(View.GONE);
+        if (bottomBar != null) bottomBar.setVisibility(View.GONE);
+        if (ttsTitleTv != null) ttsTitleTv.setText("朗读中 · " + currentChapterTitle());
+        if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
+        if (ttsRateBtn != null) ttsRateBtn.setText(rateLabel(TTS_RATES[ttsRateIdx]));
+        if (ttsBar != null) ttsBar.setVisibility(View.VISIBLE);
+        ensureTtsPlayer();
+        // 播放器未就绪时 TtsPlayer 内部暂存本次 start，onReady 后自动开始（防重入靠 ttsActive）
+        if (ttsPlayer != null) ttsPlayer.start(ttsSegments, from, TTS_RATES[ttsRateIdx]);
+    }
+
+    private void ensureTtsPlayer() {
+        if (ttsPlayer != null) return;
+        ttsPlayer = new TtsPlayer(this, new TtsPlayer.Listener() {
+            @Override public void onReady() {
+                // 起播已由 TtsPlayer 的暂存机制在就绪后自动执行，这里无需重复 start
+            }
+            @Override public void onUnavailable(String reason) {
+                if (!alive()) return;
+                Widgets.toast(ReaderActivity.this, reason == null ? "朗读不可用" : reason);
+                try {
+                    GlassDialog.info(ReaderActivity.this, "朗读不可用",
+                            "设备未安装中文语音引擎或缺少语音数据，可到系统设置→语言与输入法→文字转语音中安装后重试");
+                } catch (Exception ignored) {}
+                ttsActive = false;
+                pendingTts = false;
+                if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+            }
+            @Override public void onSegmentStart(int index) {
+                if (!alive()) return;
+                if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
+                if (ttsSegments == null || index < 0 || index >= ttsSegments.size()) return;
+                int off = ttsSegments.get(index).startOffset;
+                // 跟随翻页：目标页不同才跳；跳页触发 onPageChanged 后既有链路会 saveProgress
+                if (readerView.pageIndexForOffset(off) != readerView.getCurrentPageIndex()) {
+                    readerView.jumpToOffset(off);
+                }
+            }
+            @Override public void onFinished() {
+                if (!alive()) return;
+                if (chapterIndex + 1 < chapters.size()) {
+                    pendingTts = true; // 先置标志再 loadChapter，见 loadChapter 内路径说明
+                    loadChapter(chapterIndex + 1, 0);
+                } else {
+                    stopReading();
+                    Widgets.toast(ReaderActivity.this, "朗读完毕");
+                }
+            }
+            @Override public void onStopped() {
+                // 单片出错跳过/收尾等内部停止：不主动改 UI，会话仍由用户关闭或读完结束
+            }
+        });
+    }
+
+    private void toggleTtsPause() {
+        if (ttsPlayer == null) return;
+        if (ttsPlayer.isSpeaking()) {
+            ttsPlayer.pause();
+            if (ttsPauseBtn != null) ttsPauseBtn.setText("继续");
+        } else if (ttsPlayer.isPaused()) {
+            ttsPlayer.resume();
+            if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
+        }
+    }
+
+    private void cycleTtsRate() {
+        ttsRateIdx = (ttsRateIdx + 1) % TTS_RATES.length;
+        Prefs.putInt(this, "tts_rate_idx", ttsRateIdx);
+        if (ttsRateBtn != null) ttsRateBtn.setText(rateLabel(TTS_RATES[ttsRateIdx]));
+        if (ttsPlayer != null) ttsPlayer.setRate(TTS_RATES[ttsRateIdx]);
+    }
+
+    private void stopReading() {
+        pendingTts = false;
+        ttsActive = false;
+        if (ttsPlayer != null) { try { ttsPlayer.stop(); } catch (Exception ignored) {} }
+        if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+    }
+
     private static String errMsg(Exception e) {
         String m = e == null ? null : e.getMessage();
         return m == null || m.isEmpty() ? "未知错误" : m;
@@ -479,7 +714,7 @@ public class ReaderActivity extends Activity {
                 t.setPadding(dp(16), dp(8), dp(16), dp(8));
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
-                t.setTextColor(cur ? 0xFF2E7D32 : primaryColor());
+                t.setTextColor(cur ? Design.accent : primaryColor());
                 if (cur) t.setText("▶ " + titles.get(pos));
                 return t;
             }
@@ -497,9 +732,137 @@ public class ReaderActivity extends Activity {
         dlg[0] = new GlassDialog.Builder(this)
                 .title("目录（共 " + chapters.size() + " 章）")
                 .content(lv)
-                .colors(settings.bgColor(), primaryColor(), secondaryColor(), 0xFF2E7D32)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
                 .build();
         dlg[0].show();
+    }
+
+    // ---------- 换源 ----------
+    private void onChangeSourceClicked() {
+        if (book == null) return;
+        if (book.type != 1) { Widgets.toast(this, "本地书籍无需换源"); return; }
+        showChangeSource();
+    }
+
+    /** 不可取消的加载弹窗（ProgressBar + 文案），返回 Dialog 供完成后 dismiss。 */
+    private Dialog loadingDialog(String title, String msg) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(4), dp(6), dp(4), dp(6));
+        box.addView(new ProgressBar(this));
+        TextView t = label(msg, 14);
+        t.setTextColor(secondaryColor());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = dp(12);
+        box.addView(t, lp);
+        Dialog d = new GlassDialog.Builder(this)
+                .title(title)
+                .content(box)
+                .cancelable(false)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
+                .build();
+        d.show();
+        return d;
+    }
+
+    private void showChangeSource() {
+        final Dialog loading = loadingDialog("换源", "正在搜索其他书源…");
+        final String name = book.name == null ? "" : book.name;
+        final String author = book.author == null ? "" : book.author;
+        final String exclude = book.sourceUrl;
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                final List<SourceChanger.Scored> ranked =
+                        SourceSwitchHelper.searchCandidates(ReaderActivity.this, name, author, exclude);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (!alive()) { loading.dismiss(); return; }
+                        loading.dismiss();
+                        if (ranked == null || ranked.isEmpty()) {
+                            Widgets.toast(ReaderActivity.this, "未找到可换的书源");
+                            return;
+                        }
+                        showSourceCandidates(ranked);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showSourceCandidates(final List<SourceChanger.Scored> ranked) {
+        ListView lv = new ListView(this);
+        final List<String> labels = new ArrayList<String>();
+        for (SourceChanger.Scored s : ranked) {
+            SearchBook b = s.book;
+            String src = b.sourceName == null || b.sourceName.isEmpty() ? b.sourceUrl : b.sourceName;
+            String last = b.lastChapter == null || b.lastChapter.isEmpty() ? "未知" : b.lastChapter;
+            labels.add(src + " · 最新：" + last + " · 匹配 " + (int) Math.round(s.score) + "%");
+        }
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setTextSize(15);
+                t.setMinHeight(dp(48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setPadding(dp(16), dp(8), dp(16), dp(8));
+                t.setSingleLine(true);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setTextColor(primaryColor());
+                return t;
+            }
+        };
+        lv.setAdapter(ad);
+        final Dialog[] dlg = new Dialog[1];
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                doSwitchSource(ranked.get(pos));
+            }
+        });
+        dlg[0] = new GlassDialog.Builder(this)
+                .title("选择新书源")
+                .content(lv)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
+                .build();
+        dlg[0].show();
+    }
+
+    private void doSwitchSource(final SourceChanger.Scored target) {
+        final Dialog loading = loadingDialog("换源", "正在切换书源…");
+        final Book curBook = book;
+        final List<Chapter> curChapters = chapters;
+        final int curIndex = chapterIndex;
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    final SourceSwitchHelper.Result r = SourceSwitchHelper.switchBook(
+                            ReaderActivity.this, curBook, curChapters, curIndex, target.book);
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            loading.dismiss();
+                            if (!alive()) return;
+                            book = r.book;
+                            chapters = r.chapters;
+                            if (menuVisible) setMenuVisible(false);
+                            loadChapter(r.map.index, 0);
+                            String tip = "已换源到 " + r.sourceName;
+                            if (r.map.exact) tip += "，已定位到相同章节";
+                            else if (r.map.index > 0) tip += "，未能精确匹配章节，已按进度定位";
+                            else tip += "，未能精确匹配章节，从第一章开始";
+                            Widgets.toast(ReaderActivity.this, tip);
+                        }
+                    });
+                } catch (final Exception e) {
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            loading.dismiss();
+                            if (alive()) Widgets.toast(ReaderActivity.this, "换源失败：" + errMsg(e));
+                        }
+                    });
+                }
+            }
+        });
     }
 
     // ---------- 设置面板 ----------
@@ -546,6 +909,11 @@ public class ReaderActivity extends Activity {
         SeekBar marginSeek = new SeekBar(this);
         marginSeek.setMax(40 - 8); marginSeek.setProgress(settings.marginDp - 8);
         box.addView(marginSeek);
+        box.addView(settingHeader("翻页", null), headerParams(false));
+        final LinearLayout animRow = new LinearLayout(this);
+        animRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(animRow);
+        buildAnimRow(animRow);
         box.addView(settingHeader("主题", null), headerParams(false));
         final LinearLayout themeRow = new LinearLayout(this);
         themeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -568,9 +936,36 @@ public class ReaderActivity extends Activity {
 
         new GlassDialog.Builder(this)
                 .bottomSheet(true)
-                .colors(settings.bgColor(), primaryColor(), secondaryColor(), 0xFF2E7D32)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
                 .content(box)
                 .show();
+    }
+
+    /** 翻页方式行：滑动 / 仿真 两个并排选项，样式仿主题色块（普通底色 + 选中 accent 描边）。 */
+    private void buildAnimRow(final LinearLayout animRow) {
+        animRow.removeAllViews();
+        final String[] names = {"滑动", "仿真"};
+        int fg = primaryColor();
+        for (int i = 0; i < names.length; i++) {
+            final int ai = i;
+            TextView sw = new TextView(this);
+            sw.setText(names[i]);
+            sw.setTextSize(13); sw.setGravity(Gravity.CENTER);
+            sw.setTextColor(fg);
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.argb(0x1A, Color.red(fg), Color.green(fg), Color.blue(fg)));
+            g.setCornerRadius(dp(10));
+            if (i == settings.pageAnim) g.setStroke(dp(2), Design.accent);
+            sw.setBackground(g);
+            sw.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    settings.pageAnim = ai; applySettingsChanged(); buildAnimRow(animRow);
+                }
+            });
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            lp2.setMargins(dp(3), dp(4), dp(3), dp(4));
+            animRow.addView(sw, lp2);
+        }
     }
 
     /** 主题色块行：点击切换主题、选中描边，切换后重建以刷新描边。 */
@@ -585,7 +980,7 @@ public class ReaderActivity extends Activity {
             GradientDrawable g = new GradientDrawable();
             g.setColor(ReaderSettings.THEME_COLORS[i][0]);
             g.setCornerRadius(dp(10));
-            if (i == settings.theme) g.setStroke(dp(2), 0xFF2E7D32);
+            if (i == settings.theme) g.setStroke(dp(2), Design.accent);
             sw.setBackground(g);
             sw.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -606,9 +1001,11 @@ public class ReaderActivity extends Activity {
         if (chapterTv != null) chapterTv.setTextColor(secondaryColor());
         if (progressChapterTv != null) progressChapterTv.setTextColor(secondaryColor());
         if (progressPercentTv != null) progressPercentTv.setTextColor(secondaryColor());
+        if (ttsTitleTv != null) ttsTitleTv.setTextColor(secondaryColor());
         try {
             topBar.setup(blurTarget, settings.isDark(), true);
             bottomBar.setup(blurTarget, settings.isDark(), true);
+            if (ttsBar != null) ttsBar.setup(blurTarget, settings.isDark(), true);
         } catch (Exception ignored) {}
         updateProgressUi();
     }

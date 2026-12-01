@@ -26,8 +26,15 @@ public class BookSource {
     public String searchUrl = "";
     /** 发现 URL 模板。 */
     public String exploreUrl = "";
+    /**
+     * 书源自带的发现分类（部分书源 JSON 顶层带 exploreKinds 字段，数组或字符串）。
+     * 非空时优先于 exploreUrl 解析分类；此处存原始文本（字符串原样、数组/对象存其 JSON 文本）。
+     */
+    public String exploreKinds = "";
     /** 请求头 JSON 字符串（原样保留，请求时再解析）。 */
     public String header = "";
+    /** 书源共享 JS 库（jsLib）：该源每次规则求值前先执行一次，定义的函数可被规则 JS 调用。 */
+    public String jsLib = "";
     /** 原始书源 JSON 文本（单对象解析时保留；数组导入的条目为空串）。 */
     public String rawJson = "";
 
@@ -113,7 +120,14 @@ public class BookSource {
         src.bookSourceGroup = Json.getString(map, "bookSourceGroup", "");
         src.searchUrl = Json.getString(map, "searchUrl", "");
         src.exploreUrl = Json.getString(map, "exploreUrl", "");
+        Object ek = map.get("exploreKinds");
+        if (ek instanceof String) {
+            src.exploreKinds = (String) ek;
+        } else if (ek instanceof List || ek instanceof Map) {
+            src.exploreKinds = Json.stringify(ek);
+        }
         src.header = Json.getString(map, "header", "");
+        src.jsLib = Json.getString(map, "jsLib", "");
         src.rawJson = rawJson == null ? "" : rawJson;
         src.enabled = Json.getBool(map, "enabled", true);
         src.enabledExplore = Json.getBool(map, "enabledExplore", false);

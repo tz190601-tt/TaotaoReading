@@ -48,6 +48,8 @@ public final class Http {
         public String body;
         /** 跟随重定向后的最终 URL。 */
         public String finalUrl;
+        /** 响应头（键为原始大小写，每键保留第一个值）；可能为空 map，永不为 null。 */
+        public java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
     }
 
     /** GET 请求便捷方法。 */
@@ -108,6 +110,17 @@ public final class Http {
                 }
 
                 int code = conn.getResponseCode();
+                java.util.Map<String, String> respHeaders = new java.util.LinkedHashMap<>();
+                try {
+                    for (Map.Entry<String, java.util.List<String>> e
+                            : conn.getHeaderFields().entrySet()) {
+                        if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                            respHeaders.put(e.getKey(), e.getValue().get(0));
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // 响应头读取失败不影响正文
+                }
 
                 // 手动处理带 body 请求的重定向：301/302/303 转 GET
                 if (!autoFollow && (code == 301 || code == 302 || code == 303)) {
@@ -126,6 +139,7 @@ public final class Http {
                 resp.code = code;
                 resp.finalUrl = conn.getURL().toExternalForm();
                 resp.body = decode(raw, charset, conn.getContentType());
+                resp.headers = respHeaders;
                 return resp;
             } finally {
                 if (conn != null) {

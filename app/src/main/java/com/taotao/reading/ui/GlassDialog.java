@@ -36,6 +36,7 @@ public final class GlassDialog {
         private View contentView;
         private String[] items;
         private ItemListener itemListener;
+        private int dangerItemIndex = -1; // 普通菜单中标红的危险项下标（如「删除」），-1=无
         private boolean singleChoice;
         private int checkedIndex = -1;
         private String positiveText;
@@ -61,6 +62,12 @@ public final class GlassDialog {
             this.items = items;
             this.itemListener = l;
             this.singleChoice = false;
+            return this;
+        }
+
+        /** 普通菜单中把某项标为危险红（Design.danger），如长按菜单里的「删除书籍」。 */
+        public Builder dangerItem(int index) {
+            this.dangerItemIndex = index;
             return this;
         }
 
@@ -269,8 +276,10 @@ public final class GlassDialog {
             row.setBackground(Widgets.pressBg(ctx, Color.TRANSPARENT, 0));
             row.setClickable(true);
 
+            int labelColor = checked ? accent()
+                    : (!singleChoice && index == dangerItemIndex) ? Design.danger : primary();
             TextView label = Widgets.text(ctx, items[index], Design.TEXT_BODY,
-                    checked ? accent() : primary(), false);
+                    labelColor, false);
             row.addView(label, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             if (checked) {
@@ -339,6 +348,12 @@ public final class GlassDialog {
 
     public static Dialog menu(Context ctx, String title, String[] items, ItemListener l) {
         return new Builder(ctx).title(title).items(items, l).show();
+    }
+
+    /** 带危险项标红的菜单：dangerIndex 指向「删除」类条目，显示为 Design.danger 红。 */
+    public static Dialog menuDanger(Context ctx, String title, String[] items, int dangerIndex,
+                                    ItemListener l) {
+        return new Builder(ctx).title(title).items(items, l).dangerItem(dangerIndex).show();
     }
 
     // ------------------------------------------------------------- 带进出场动效的 Dialog

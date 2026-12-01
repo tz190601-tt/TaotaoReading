@@ -57,6 +57,16 @@ public class MinePage extends PageView {
         materialRow.setOnClickListener(v -> chooseMaterial());
         root.addView(materialRow);
 
+        root.addView(sectionLabel(ctx, "阅读"));
+        LinearLayout replaceRow = Widgets.settingRow(ctx, "净化规则", "替换正文中的广告与杂质");
+        Widgets.rowValue(ctx, replaceRow, "");
+        replaceRow.setOnClickListener(v -> {
+            android.content.Intent intent =
+                    new android.content.Intent(ctx, ReplaceRulesActivity.class);
+            ctx.startActivity(intent);
+        });
+        root.addView(replaceRow);
+
         root.addView(sectionLabel(ctx, "存储"));
         LinearLayout cacheRow = Widgets.settingRow(ctx, "清除缓存", "在线书籍正文缓存");
         cacheValue = Widgets.rowValue(ctx, cacheRow, "计算中…");
@@ -158,7 +168,7 @@ public class MinePage extends PageView {
 
     private void confirmClearCache() {
         Context ctx = getContext();
-        GlassDialog.confirm(ctx, "清除缓存",
+        GlassDialog.confirmDanger(ctx, "清除缓存",
                 "将删除全部在线书籍的正文缓存，下次阅读时会重新下载。确定清除吗？",
                 "清除", () -> {
                     App.io().execute(() -> {

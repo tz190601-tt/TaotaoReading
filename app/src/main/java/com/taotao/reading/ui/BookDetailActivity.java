@@ -1,30 +1,42 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.taotao.reading.R;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
+import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.reader.ReaderActivity;
 import com.taotao.reading.source.BookDetail;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.SearchBook;
+import com.taotao.reading.source.SourceChanger;
 import com.taotao.reading.source.SourceEngine;
+import com.taotao.reading.source.SourceSwitchHelper;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** 搜索结果书籍详情：封面/作者/简介/最新章节 + 加入书架 / 开始阅读。 */
 public class BookDetailActivity extends Activity {
@@ -33,6 +45,7 @@ public class BookDetailActivity extends Activity {
     private String tocUrl;
     private TextView introText;
     private TextView addBtn;
+    private TextView changeBtn;
     private TextView readBtn;
     private BookDao bookDao;
     private long shelfBookId = -1;
@@ -166,13 +179,18 @@ public class BookDetailActivity extends Activity {
         bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM));
         addBtn = Widgets.ghostButton(this, "加入书架");
         addBtn.setOnClickListener(v -> addToShelf(false));
+        changeBtn = Widgets.ghostButton(this, "换源");
+        changeBtn.setOnClickListener(v -> onChangeSourceClicked());
         readBtn = Widgets.primaryButton(this, "开始阅读");
         readBtn.setOnClickListener(v -> addToShelf(true));
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         b2.leftMargin = Dimen.dp(this, 10);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        b3.leftMargin = Dimen.dp(this, 10);
         bottomBar.addView(addBtn, b1);
-        bottomBar.addView(readBtn, b2);
+        bottomBar.addView(changeBtn, b2);
+        bottomBar.addView(readBtn, b3);
         FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         botLp.gravity = Gravity.BOTTOM;
@@ -303,6 +321,128 @@ public class BookDetailActivity extends Activity {
                 Widgets.toast(this, "已加入书架");
                 if (thenRead) openReader(id);
             });
+        });
+    }
+
+    // ---------- 换源 ----------
+    /** 不可取消的加载弹窗（ProgressBar + 文案）。 */
+    private Dialog loadingDialog(String msg) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(Dimen.dp(this, 4), Dimen.dp(this, 6), Dimen.dp(this, 4), Dimen.dp(this, 6));
+        box.addView(new ProgressBar(this));
+        TextView t = Widgets.text(this, msg, Design.TEXT_BODY, Design.textSecondary, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Dimen.dp(this, 12);
+        box.addView(t, lp);
+        Dialog d = new GlassDialog.Builder(this).title("换源").content(box).cancelable(false).build();
+        d.show();
+        return d;
+    }
+
+    private void onChangeSourceClicked() {
+        final Dialog loading = loadingDialog("正在搜索其他书源…");
+        final String bookName = name;
+        final String bookAuthor = author;
+        final String exclude = sourceUrl;
+        App.io().execute(() -> {
+            final List<SourceChanger.Scored> ranked =
+                    SourceSwitchHelper.searchCandidates(this, bookName, bookAuthor, exclude);
+            App.onMain(() -> {
+                loading.dismiss();
+                if (isFinishing()) return;
+                if (ranked == null || ranked.isEmpty()) {
+                    Widgets.toast(this, "未找到可换的书源");
+                    return;
+                }
+                showSourceCandidates(ranked);
+            });
+        });
+    }
+
+    private void showSourceCandidates(final List<SourceChanger.Scored> ranked) {
+        ListView lv = new ListView(this);
+        final List<String> labels = new ArrayList<String>();
+        for (SourceChanger.Scored s : ranked) {
+            SearchBook b = s.book;
+            String src = b.sourceName == null || b.sourceName.isEmpty() ? b.sourceUrl : b.sourceName;
+            String last = b.lastChapter == null || b.lastChapter.isEmpty() ? "未知" : b.lastChapter;
+            labels.add(src + " · 最新：" + last + " · 匹配 " + (int) Math.round(s.score) + "%");
+        }
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setTextSize(15);
+                t.setMinHeight(Dimen.dp(BookDetailActivity.this, 48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setPadding(Dimen.dp(BookDetailActivity.this, 16), Dimen.dp(BookDetailActivity.this, 8),
+                        Dimen.dp(BookDetailActivity.this, 16), Dimen.dp(BookDetailActivity.this, 8));
+                t.setSingleLine(true);
+                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                t.setTextColor(Design.textPrimary);
+                return t;
+            }
+        };
+        lv.setAdapter(ad);
+        final Dialog[] dlg = new Dialog[1];
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                onCandidateChosen(ranked.get(pos).book);
+            }
+        });
+        dlg[0] = new GlassDialog.Builder(this).title("选择新书源").content(lv).build();
+        dlg[0].show();
+    }
+
+    private void onCandidateChosen(final SearchBook target) {
+        if (shelfBookId <= 0) {
+            // 未在书架：直接以新源候选打开新的详情页
+            Intent i = new Intent(this, BookDetailActivity.class);
+            i.putExtra("sourceUrl", target.sourceUrl);
+            i.putExtra("bookUrl", target.bookUrl);
+            i.putExtra("name", nn(target.name));
+            i.putExtra("author", nn(target.author));
+            i.putExtra("coverUrl", nn(target.coverUrl));
+            i.putExtra("intro", nn(target.intro));
+            i.putExtra("lastChapter", nn(target.lastChapter));
+            startActivity(i);
+            finish();
+            return;
+        }
+        // 已在书架：走与阅读页相同的切换落库逻辑
+        final Dialog loading = loadingDialog("正在切换书源…");
+        App.io().execute(() -> {
+            try {
+                Book shelf = bookDao.get(shelfBookId);
+                if (shelf == null) throw new Exception("书籍不存在");
+                List<Chapter> oldChapters = bookDao.chapters(shelfBookId);
+                final SourceSwitchHelper.Result r = SourceSwitchHelper.switchBook(
+                        this, shelf, oldChapters, shelf.lastChapterIndex, target);
+                App.onMain(() -> {
+                    loading.dismiss();
+                    if (isFinishing()) return;
+                    sourceUrl = r.book.sourceUrl;
+                    bookUrl = r.book.bookUrl;
+                    tocUrl = r.book.tocUrl;
+                    lastChapter = nn(r.book.lastChapterTitle);
+                    String tip = "已换源到 " + r.sourceName;
+                    if (r.map.exact) tip += "，已定位到相同章节";
+                    else if (r.map.index > 0) tip += "，未能精确匹配章节，已按进度定位";
+                    else tip += "，未能精确匹配章节，从第一章开始";
+                    Widgets.toast(this, tip);
+                });
+            } catch (final Exception e) {
+                App.onMain(() -> {
+                    loading.dismiss();
+                    if (!isFinishing()) {
+                        String m = e.getMessage();
+                        Widgets.toast(this, "换源失败：" + (m == null || m.isEmpty() ? "未知错误" : m));
+                    }
+                });
+            }
         });
     }
 

@@ -44,6 +44,16 @@ public final class CoverLoader {
 
     /** 直接以字节流下载并解码图片（Http 工具面向文本，故图片单独处理）。 */
     private static Bitmap downloadBitmap(String url) {
+        // 本地文件封面（如 EPUB 导入落盘的封面）：直接解码文件，不走网络
+        if (url != null && url.startsWith("file://")) {
+            try {
+                BitmapFactory.Options opt = new BitmapFactory.Options();
+                opt.inSampleSize = 2; // 封面展示尺寸小，降采样省内存
+                return BitmapFactory.decodeFile(url.substring("file://".length()), opt);
+            } catch (Exception e) {
+                return null;
+            }
+        }
         java.io.InputStream in = null;
         try {
             java.net.HttpURLConnection conn =

@@ -95,6 +95,17 @@ public class BookDao {
                 // 忽略文件删除异常
             }
         }
+        if (book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")) {
+            try {
+                File cf = new File(book.coverUrl.substring("file://".length()));
+                if (cf.exists()) {
+                    // 删除本地封面文件（如 EPUB 导入落盘的封面，失败不影响删书结果）
+                    cf.delete();
+                }
+            } catch (Exception ignored) {
+                // 忽略文件删除异常
+            }
+        }
     }
 
     /** 全部书籍：最近阅读优先，其次最近添加优先。 */

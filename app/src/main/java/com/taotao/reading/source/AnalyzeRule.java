@@ -3,9 +3,12 @@ package com.taotao.reading.source;
 import com.taotao.reading.util.Json;
 
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.select.Elements;
+import org.seimicrawler.xpath.JXDocument;
+import org.seimicrawler.xpath.JXNode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,9 +30,20 @@ import java.util.regex.Pattern;
  *   <li>尾部净化：{@code ##正则##替换}（只有 {@code ##正则} 时替换为空），仅对字符串结果生效。</li>
  *   <li>HTML：默认 Jsoup 简写与 {@code @css:} 前缀，{@code @} 链式步骤，
  *       尾部可为 text / ownText / html / textNodes / 任意 attr 名提取器。</li>
+ *   <li>XPath：{@code @xpath:} 前缀或 {@code //} 开头的规则走 JsoupXpath 求值，
+ *       支持尾部 {@code @text} / {@code @href} 等提取器步骤。</li>
  *   <li>JSON：{@code $.} 开头或 {@code @json:} 前缀的 JSONPath 子集。</li>
  *   <li>正则：{@code :} 开头的 AllInOne 模式，仅 getString 支持，取第 1 捕获组。</li>
- *   <li>JS：含 {@code @js:} / {@code <js>} / {@code {{}} 的规则段直接跳过（返回空）。</li>
+ *   <li>JS（Rhino，见 {@link JsEngine}）：整段 {@code @js:} / {@code <js>...</js>}、
+ *       规则尾部追加的 {@code <js>...</js>}（对前段结果再加工）、整段
+ *       {@code {{...}}} 表达式、以及规则文本中内嵌的 {@code {{...}}} 表达式替换。
+ *       JS 绑定 result 为当前结果，失败 / 超时按空结果处理，不影响其他规则段。</li>
+ *   <li>变量（Legado 语义）：{@code @put:{key:规则,...}} 在链中任意位置执行——
+ *       逐项以当前 base 求值并存入 {@link RuleContext#vars}（与 {@code java.put/get}
+ *       共用同一变量表，生命周期为一次书源操作），@put 段本身被剥除不影响主结果，
+ *       value 为成对引号包裹时按字面量存储；{@code @get:{key}} 作为链步出现时，
+ *       以变量值替换当前内容，其后剩余链继续对变量值求值。XPath / JSON /
+ *       原子 JS 规则不做此处理，避免误伤谓词与表达式内部文本。</li>
  * </ul>
  *
  * <p>健壮性：任何异常都捕获并返回空结果，绝不向上抛。</p>
@@ -60,18 +74,36 @@ public final class AnalyzeRule {
     // ------------------------------------------------------------------
 
     /**
-     * 按规则取元素列表。
+     * 按规则取元素列表（无上下文版本：JS 规则可求值，但无书源绑定）。
      * base 为 jsoup Element（HTML 规则）或 Map/List（JSON 规则）。
      * 返回元素为 Element 或 Map/List/标量，永不为 null。
      */
     public static List<Object> getElements(Object base, String rule) {
+        return getElements(new RuleContext(null), base, rule);
+    }
+
+    /** 按规则取单个字符串（无上下文版本），无结果返回 ""。 */
+    public static String getString(Object base, String rule) {
+        return getString(new RuleContext(null), base, rule);
+    }
+
+    /** 按规则取字符串列表（无上下文版本），无结果返回空列表。 */
+    public static List<String> getStrings(Object base, String rule) {
+        return getStrings(new RuleContext(null), base, rule);
+    }
+
+    /** 带上下文取元素列表：JS 规则可使用书源绑定（jsLib / java 工具 / book 等）。 */
+    public static List<Object> getElements(RuleContext ctx, Object base, String rule) {
         List<Object> empty = new ArrayList<>();
         if (base == null || rule == null || rule.trim().isEmpty()) {
             return empty;
         }
+        if (ctx == null) {
+            ctx = new RuleContext(null);
+        }
         try {
-            for (String segment : rule.split("\\|\\|")) {
-                List<Object> result = evalElementsSegment(base, segment);
+            for (String segment : splitOrSegments(rule)) {
+                List<Object> result = evalElementsSegment(ctx, base, segment);
                 if (!result.isEmpty()) {
                     return result;
                 }
@@ -82,14 +114,17 @@ public final class AnalyzeRule {
         return empty;
     }
 
-    /** 按规则取单个字符串，无结果返回 ""。 */
-    public static String getString(Object base, String rule) {
+    /** 带上下文取单个字符串，无结果返回 ""。 */
+    public static String getString(RuleContext ctx, Object base, String rule) {
         if (base == null || rule == null || rule.trim().isEmpty()) {
             return "";
         }
+        if (ctx == null) {
+            ctx = new RuleContext(null);
+        }
         try {
-            for (String segment : rule.split("\\|\\|")) {
-                String result = evalStringSegment(base, segment);
+            for (String segment : splitOrSegments(rule)) {
+                String result = evalStringSegment(ctx, base, segment);
                 if (result != null && !result.trim().isEmpty()) {
                     return result.trim();
                 }
@@ -100,15 +135,18 @@ public final class AnalyzeRule {
         return "";
     }
 
-    /** 按规则取字符串列表，无结果返回空列表。 */
-    public static List<String> getStrings(Object base, String rule) {
+    /** 带上下文取字符串列表，无结果返回空列表。 */
+    public static List<String> getStrings(RuleContext ctx, Object base, String rule) {
         List<String> empty = new ArrayList<>();
         if (base == null || rule == null || rule.trim().isEmpty()) {
             return empty;
         }
+        if (ctx == null) {
+            ctx = new RuleContext(null);
+        }
         try {
-            for (String segment : rule.split("\\|\\|")) {
-                List<String> result = evalStringsSegment(base, segment);
+            for (String segment : splitOrSegments(rule)) {
+                List<String> result = evalStringsSegment(ctx, base, segment);
                 if (!result.isEmpty()) {
                     return result;
                 }
@@ -117,6 +155,19 @@ public final class AnalyzeRule {
             // 规则引擎对外永不抛异常
         }
         return empty;
+    }
+
+    /**
+     * 按 {@code ||} 切分规则段。整段是 JS / {{}} 表达式时不切分
+     * （表达式内部可能出现 {@code ||}）；切分只在花括号/引号之外进行，
+     * 避免误切 {@code @put:{...}} 值规则内部的 {@code ||}。
+     */
+    private static String[] splitOrSegments(String rule) {
+        if (isAtomicJs(rule.trim())) {
+            return new String[]{rule};
+        }
+        List<String> parts = splitTopLevelStr(rule, "||");
+        return parts.toArray(new String[0]);
     }
 
     // ------------------------------------------------------------------
@@ -133,7 +184,8 @@ public final class AnalyzeRule {
     private static ReplaceSpec splitReplace(String segment) {
         ReplaceSpec spec = new ReplaceSpec();
         String seg = segment == null ? "" : segment.trim();
-        int idx = seg.indexOf("##");
+        // ## 只在花括号/引号之外识别，避免误切 @put:{...##...} 内部的净化符
+        int idx = indexOfTopLevelStr(seg, "##");
         if (idx < 0) {
             spec.body = seg;
             return spec;
@@ -151,24 +203,33 @@ public final class AnalyzeRule {
         return spec;
     }
 
-    private static String evalStringSegment(Object base, String segment) {
+    private static String evalStringSegment(RuleContext ctx, Object base, String segment) {
         if (segment == null) {
             return "";
         }
         ReplaceSpec spec = splitReplace(segment);
         String body = spec.body;
-        if (body.isEmpty() || containsJs(body)) {
+        if (body.isEmpty()) {
             return "";
         }
         String result = "";
-        // 字符串语义下 %% 与 && 相同：依次提取，取首个非空。
-        // 注意：Legado 中字符串 && 是拼接（主要用于 URL 类规则），本版取首个非空。
-        String[] parts = body.contains("%%") ? body.split("%%") : body.split("&&");
-        for (String part : parts) {
-            String value = evalSingleString(base, part.trim());
-            if (value != null && !value.trim().isEmpty()) {
-                result = value;
-                break;
+        if (isAtomicJs(body)) {
+            // 整段 JS / {{}}：不切分组合符（JS 内部可能含 && / %%）
+            result = evalSingleString(ctx, base, body);
+        } else {
+            // 字符串语义下 %% 与 && 相同：依次提取，取首个非空。
+            // 注意：Legado 中字符串 && 是拼接（主要用于 URL 类规则），本版取首个非空。
+            // 组合符只在花括号/引号之外切分，保护 @put:{...} 内部的值规则。
+            List<String> parts = splitTopLevelStr(body, "%%");
+            if (parts.size() <= 1) {
+                parts = splitTopLevelStr(body, "&&");
+            }
+            for (String part : parts) {
+                String value = evalSingleString(ctx, base, part.trim());
+                if (value != null && !value.trim().isEmpty()) {
+                    result = value;
+                    break;
+                }
             }
         }
         if (spec.pattern != null && !result.isEmpty()) {
@@ -181,56 +242,63 @@ public final class AnalyzeRule {
         return result;
     }
 
-    private static List<Object> evalElementsSegment(Object base, String segment) {
+    private static List<Object> evalElementsSegment(RuleContext ctx, Object base, String segment) {
         List<Object> out = new ArrayList<>();
         if (segment == null) {
             return out;
         }
         // ## 净化仅对字符串生效，列表规则中直接剥掉后缀避免污染选择器
         String body = splitReplace(segment).body;
-        if (body.isEmpty() || containsJs(body)) {
+        if (body.isEmpty()) {
             return out;
         }
-        if (body.contains("%%")) {
+        if (isAtomicJs(body)) {
+            return evalSingleElements(ctx, base, body);
+        }
+        List<String> zipParts = splitTopLevelStr(body, "%%");
+        if (zipParts.size() > 1) {
             List<List<Object>> groups = new ArrayList<>();
-            for (String part : body.split("%%")) {
-                groups.add(evalSingleElements(base, part.trim()));
+            for (String part : zipParts) {
+                groups.add(evalSingleElements(ctx, base, part.trim()));
             }
             return interleave(groups);
         }
-        if (body.contains("&&")) {
-            for (String part : body.split("&&")) {
-                out.addAll(evalSingleElements(base, part.trim()));
+        List<String> andParts = splitTopLevelStr(body, "&&");
+        if (andParts.size() > 1) {
+            for (String part : andParts) {
+                out.addAll(evalSingleElements(ctx, base, part.trim()));
             }
             return out;
         }
-        return evalSingleElements(base, body);
+        return evalSingleElements(ctx, base, body);
     }
 
-    private static List<String> evalStringsSegment(Object base, String segment) {
+    private static List<String> evalStringsSegment(RuleContext ctx, Object base, String segment) {
         List<String> out = new ArrayList<>();
         if (segment == null) {
             return out;
         }
         ReplaceSpec spec = splitReplace(segment);
         String body = spec.body;
-        if (body.isEmpty() || containsJs(body)) {
+        if (body.isEmpty()) {
             return out;
         }
         List<String> result;
-        if (body.contains("%%")) {
+        if (isAtomicJs(body)) {
+            result = evalSingleStrings(ctx, base, body);
+        } else if (splitTopLevelStr(body, "%%").size() > 1) {
             List<List<String>> groups = new ArrayList<>();
-            for (String part : body.split("%%")) {
-                groups.add(evalSingleStrings(base, part.trim()));
+            for (String part : splitTopLevelStr(body, "%%")) {
+                groups.add(evalSingleStrings(ctx, base, part.trim()));
             }
             result = interleave(groups);
-        } else if (body.contains("&&")) {
+        } else if (splitTopLevelStr(body, "&&").size() > 1) {
             result = new ArrayList<>();
-            for (String part : body.split("&&")) {
-                result.addAll(evalSingleStrings(base, part.trim()));
+            for (String part : splitTopLevelStr(body, "&&")) {
+                result.addAll(evalSingleStrings(ctx, base, part.trim()));
             }
         } else {
-            result = evalSingleStrings(base, body);
+            result = evalSingleStrings(ctx, base, body);
         }
         if (spec.pattern != null) {
             List<String> cleaned = new ArrayList<>();
@@ -267,15 +335,59 @@ public final class AnalyzeRule {
     // 单段求值
     // ------------------------------------------------------------------
 
-    private static String evalSingleString(Object base, String rule) {
+    private static String evalSingleString(RuleContext ctx, Object base, String rule) {
         if (rule == null || rule.isEmpty()) {
             return "";
         }
-        if (containsJs(rule)) {
+        String r = rule.trim();
+        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+            r = extractPuts(ctx, base, r);
+            GetRef g = splitGet(r);
+            if (g != null) {
+                Object stored = ctx.vars.get(g.key);
+                String value = stored == null ? "" : JsEngine.stringify(stored);
+                if (g.right.isEmpty()) {
+                    return value;
+                }
+                return evalSingleString(ctx, value, g.right);
+            }
+        }
+        // 整段 {{...}} 表达式：求值结果即为字符串结果
+        String wholeExpr = wholeTemplateExpr(r);
+        if (wholeExpr != null) {
+            return JsEngine.stringify(ctx.js().evalExpr(wholeExpr, base));
+        }
+        // JS 段（整段 @js:/<js>，或普通规则 + 尾部 <js>）
+        JsParts js = splitJs(r);
+        if (js != null) {
+            Object result;
+            if (js.prefix.isEmpty()) {
+                result = base;
+            } else {
+                result = evalPlainString(ctx, base,
+                        substituteTemplates(ctx, base, js.prefix).text);
+            }
+            return JsEngine.stringify(ctx.js().eval(js.code, result));
+        }
+        // 内嵌 {{...}} 替换（URL 构造类规则可能整体变为字面量）
+        TemplateResult tr = substituteTemplates(ctx, base, r);
+        if (tr.literal) {
+            return tr.text;
+        }
+        return evalPlainString(ctx, base, tr.text);
+    }
+
+    /** 不含 JS 的单段字符串求值：XPath / JSON / 正则 / HTML 分发。 */
+    private static String evalPlainString(RuleContext ctx, Object base, String rule) {
+        if (rule == null || rule.isEmpty()) {
             return "";
         }
-        if (isJsonRule(rule)) {
-            List<Object> nodes = evalJsonPath(base, rule);
+        String r = rule.trim();
+        if (isXPathRule(r)) {
+            return evalXPathString(base, r);
+        }
+        if (isJsonRule(r)) {
+            List<Object> nodes = evalJsonPath(base, r);
             for (Object node : nodes) {
                 String s = scalarString(node);
                 if (!s.isEmpty()) {
@@ -284,14 +396,14 @@ public final class AnalyzeRule {
             }
             return "";
         }
-        if (rule.startsWith(":")) {
-            return evalRegex(base, rule.substring(1));
+        if (r.startsWith(":")) {
+            return evalRegex(base, r.substring(1));
         }
         Element el = asElement(base);
         if (el == null) {
             return "";
         }
-        HtmlResult hr = evalHtml(el, rule);
+        HtmlResult hr = evalHtml(el, r);
         if (hr.elements.isEmpty()) {
             return "";
         }
@@ -299,16 +411,64 @@ public final class AnalyzeRule {
         return value == null ? "" : value;
     }
 
-    private static List<Object> evalSingleElements(Object base, String rule) {
+    private static List<Object> evalSingleElements(RuleContext ctx, Object base, String rule) {
         List<Object> out = new ArrayList<>();
-        if (rule == null || rule.isEmpty() || containsJs(rule)) {
+        if (rule == null || rule.isEmpty()) {
             return out;
         }
-        if (isJsonRule(rule)) {
-            out.addAll(evalJsonPath(base, rule));
+        String r = rule.trim();
+        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+            r = extractPuts(ctx, base, r);
+            GetRef g = splitGet(r);
+            if (g != null) {
+                Object stored = ctx.vars.get(g.key);
+                if (g.right.isEmpty()) {
+                    return jsToElements(stored);
+                }
+                return evalSingleElements(ctx, stored, g.right);
+            }
+        }
+        String wholeExpr = wholeTemplateExpr(r);
+        if (wholeExpr != null) {
+            return jsToElements(ctx.js().evalExpr(wholeExpr, base));
+        }
+        JsParts js = splitJs(r);
+        if (js != null) {
+            Object result;
+            if (js.prefix.isEmpty()) {
+                result = base;
+            } else {
+                result = evalPlainElements(ctx, base,
+                        substituteTemplates(ctx, base, js.prefix).text);
+            }
+            return jsToElements(ctx.js().eval(js.code, result));
+        }
+        TemplateResult tr = substituteTemplates(ctx, base, r);
+        if (tr.literal) {
+            if (!tr.text.isEmpty()) {
+                out.add(tr.text);
+            }
             return out;
         }
-        if (rule.startsWith(":")) {
+        return evalPlainElements(ctx, base, tr.text);
+    }
+
+    /** 不含 JS 的单段元素求值：XPath / JSON / HTML 分发。 */
+    private static List<Object> evalPlainElements(RuleContext ctx, Object base, String rule) {
+        List<Object> out = new ArrayList<>();
+        if (rule == null || rule.isEmpty()) {
+            return out;
+        }
+        String r = rule.trim();
+        if (isXPathRule(r)) {
+            out.addAll(evalXPathNodes(base, r).nodes);
+            return out;
+        }
+        if (isJsonRule(r)) {
+            out.addAll(evalJsonPath(base, r));
+            return out;
+        }
+        if (r.startsWith(":")) {
             // 正则规则不产生元素列表
             return out;
         }
@@ -316,18 +476,73 @@ public final class AnalyzeRule {
         if (el == null) {
             return out;
         }
-        HtmlResult hr = evalHtml(el, rule);
+        HtmlResult hr = evalHtml(el, r);
         out.addAll(hr.elements);
         return out;
     }
 
-    private static List<String> evalSingleStrings(Object base, String rule) {
+    private static List<String> evalSingleStrings(RuleContext ctx, Object base, String rule) {
         List<String> out = new ArrayList<>();
-        if (rule == null || rule.isEmpty() || containsJs(rule)) {
+        if (rule == null || rule.isEmpty()) {
             return out;
         }
-        if (isJsonRule(rule)) {
-            for (Object node : evalJsonPath(base, rule)) {
+        String r = rule.trim();
+        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+            r = extractPuts(ctx, base, r);
+            GetRef g = splitGet(r);
+            if (g != null) {
+                Object stored = ctx.vars.get(g.key);
+                if (g.right.isEmpty()) {
+                    return jsToStrings(stored);
+                }
+                return evalSingleStrings(ctx, stored, g.right);
+            }
+        }
+        String wholeExpr = wholeTemplateExpr(r);
+        if (wholeExpr != null) {
+            return jsToStrings(ctx.js().evalExpr(wholeExpr, base));
+        }
+        JsParts js = splitJs(r);
+        if (js != null) {
+            Object result;
+            if (js.prefix.isEmpty()) {
+                result = base;
+            } else {
+                List<Object> prefixResult = evalPlainElements(ctx, base,
+                        substituteTemplates(ctx, base, js.prefix).text);
+                result = prefixResult;
+            }
+            return jsToStrings(ctx.js().eval(js.code, result));
+        }
+        TemplateResult tr = substituteTemplates(ctx, base, r);
+        if (tr.literal) {
+            if (!tr.text.isEmpty()) {
+                out.add(tr.text);
+            }
+            return out;
+        }
+        return evalPlainStrings(ctx, base, tr.text);
+    }
+
+    /** 不含 JS 的单段字符串列表求值：XPath / JSON / 正则 / HTML 分发。 */
+    private static List<String> evalPlainStrings(RuleContext ctx, Object base, String rule) {
+        List<String> out = new ArrayList<>();
+        if (rule == null || rule.isEmpty()) {
+            return out;
+        }
+        String r = rule.trim();
+        if (isXPathRule(r)) {
+            XPathOutcome xo = evalXPathNodes(base, r);
+            for (Object node : xo.nodes) {
+                String s = xpathNodeString(node, xo.extractor);
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+            return out;
+        }
+        if (isJsonRule(r)) {
+            for (Object node : evalJsonPath(base, r)) {
                 String s = scalarString(node);
                 if (!s.isEmpty()) {
                     out.add(s);
@@ -335,8 +550,8 @@ public final class AnalyzeRule {
             }
             return out;
         }
-        if (rule.startsWith(":")) {
-            String s = evalRegex(base, rule.substring(1));
+        if (r.startsWith(":")) {
+            String s = evalRegex(base, r.substring(1));
             if (!s.isEmpty()) {
                 out.add(s);
             }
@@ -346,7 +561,7 @@ public final class AnalyzeRule {
         if (el == null) {
             return out;
         }
-        HtmlResult hr = evalHtml(el, rule);
+        HtmlResult hr = evalHtml(el, r);
         for (Element e : hr.elements) {
             String value = extract(e, hr.extractor);
             if (value != null && !value.isEmpty()) {
@@ -398,13 +613,700 @@ public final class AnalyzeRule {
         }
     }
 
-    private static boolean containsJs(String rule) {
+    // ------------------------------------------------------------------
+    // @put / @get 变量规则
+    // ------------------------------------------------------------------
+
+    /** @get 拆分结果：key 为变量名，right 为 @get 之后剩余的链（原样作为新规则对变量值求值）。 */
+    private static class GetRef {
+        String key = "";
+        String right = "";
+    }
+
+    /**
+     * 执行规则中全部 {@code @put:{k:rule,...}} 并把 @put 段从规则文本中剥除。
+     * 每项的 value 以当前 base 按字符串规则求值（可含 {@code ##}、JS、{{}}），
+     * 结果存入 {@code ctx.vars}；value 被成对引号包裹时按字面量存。
+     * put 的 value 规则以 base 求值（而非链中前段结果），与 Legado 中
+     * 「字段规则对条目元素 @put」的常见用法一致。括号不配对时保留原文退出。
+     */
+    private static String extractPuts(RuleContext ctx, Object base, String rule) {
+        String r = rule;
+        for (int guard = 0; guard < 16; guard++) {
+            int idx = r.indexOf("@put:{");
+            if (idx < 0) {
+                break;
+            }
+            int braceStart = idx + 5; // '{' 的下标
+            int end = matchBrace(r, braceStart);
+            if (end < 0) {
+                break; // 语法不完整：保留原文，不再处理
+            }
+            applyPutMap(ctx, base, r.substring(braceStart + 1, end));
+            r = (r.substring(0, idx) + r.substring(end + 1)).trim();
+        }
+        return r;
+    }
+
+    /** 逐项执行 @put 的映射体（顶层逗号切分、首个顶层冒号分 key/value）。 */
+    private static void applyPutMap(RuleContext ctx, Object base, String inner) {
+        for (String pair : splitTopLevel(inner, ',')) {
+            int colon = indexOfTopLevel(pair, ':');
+            if (colon <= 0) {
+                continue;
+            }
+            String key = unquote(pair.substring(0, colon).trim());
+            String valueRule = pair.substring(colon + 1).trim();
+            if (key.isEmpty() || valueRule.isEmpty()) {
+                continue;
+            }
+            String literal = unquoteOrNull(valueRule);
+            String value = literal != null ? literal
+                    : evalRuleString(ctx, base, valueRule);
+            ctx.vars.put(key, value);
+        }
+    }
+
+    /**
+     * 完整字符串规则求值（{@code ||} 回退 + {@code ##} 净化 + 组合 + 单段），
+     * 与 {@link #getString(RuleContext, Object, String)} 同一管线，供 @put 的
+     * value 规则使用——value 本身可带 {@code ##}、{@code ||} 等完整语法。
+     */
+    private static String evalRuleString(RuleContext ctx, Object base, String rule) {
+        try {
+            for (String segment : splitOrSegments(rule)) {
+                String v = evalStringSegment(ctx, base, segment);
+                if (v != null && !v.trim().isEmpty()) {
+                    return v.trim();
+                }
+            }
+        } catch (Exception ignored) {
+            // 与引擎对外契约一致：永不抛
+        }
+        return "";
+    }
+
+    /**
+     * 找规则中的首个 {@code @get:{key}} 并拆分。@get 之前的前段结果按链语义被
+     * 变量值替换（其 @put 已在 extractPuts 阶段执行）；之后剩余链对变量值继续求值。
+     * 无 @get 或括号不配对返回 null。
+     */
+    private static GetRef splitGet(String rule) {
+        int idx = rule.indexOf("@get:{");
+        if (idx < 0) {
+            return null;
+        }
+        int braceStart = idx + 5;
+        int end = matchBrace(rule, braceStart);
+        if (end < 0) {
+            return null;
+        }
+        GetRef g = new GetRef();
+        g.key = unquote(rule.substring(braceStart + 1, end).trim());
+        g.right = rule.substring(end + 1).trim();
+        return g;
+    }
+
+    /** 从 open（'{' 下标）找配对的 '}' 下标，引号内不计深度；找不到返回 -1。 */
+    private static int matchBrace(String s, int open) {
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        for (int i = open; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                continue;
+            }
+            if (c == '\'') {
+                inSingle = true;
+            } else if (c == '"') {
+                inDouble = true;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** 按深度 0（{}、[]、() 与引号之外）的分隔符切分。 */
+    private static List<String> splitTopLevel(String s, char sep) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        int start = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                continue;
+            }
+            switch (c) {
+                case '\'':
+                    inSingle = true;
+                    break;
+                case '"':
+                    inDouble = true;
+                    break;
+                case '{':
+                case '[':
+                case '(':
+                    depth++;
+                    break;
+                case '}':
+                case ']':
+                case ')':
+                    depth--;
+                    break;
+                default:
+                    if (c == sep && depth == 0) {
+                        out.add(s.substring(start, i));
+                        start = i + 1;
+                    }
+                    break;
+            }
+        }
+        out.add(s.substring(start));
+        return out;
+    }
+
+    /** 找深度 0 的目标字符下标，找不到返回 -1。 */
+    private static int indexOfTopLevel(String s, char target) {
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                continue;
+            }
+            switch (c) {
+                case '\'':
+                    inSingle = true;
+                    break;
+                case '"':
+                    inDouble = true;
+                    break;
+                case '{':
+                case '[':
+                case '(':
+                    depth++;
+                    break;
+                case '}':
+                case ']':
+                case ')':
+                    depth--;
+                    break;
+                default:
+                    if (c == target && depth == 0) {
+                        return i;
+                    }
+                    break;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 按字面分隔符在深度 0（{}、[]、() 与引号之外）切分，至少返回一段。
+     * 用于 {@code ||} / {@code &&} / {@code %%} 组合切分，保护
+     * {@code @put:{...}} 等花括号块内部的同名符号不被误切。
+     */
+    private static List<String> splitTopLevelStr(String s, String sep) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        int start = 0;
+        int i = 0;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                i++;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                i++;
+                continue;
+            }
+            switch (c) {
+                case '\'':
+                    inSingle = true;
+                    i++;
+                    break;
+                case '"':
+                    inDouble = true;
+                    i++;
+                    break;
+                case '{':
+                case '[':
+                case '(':
+                    depth++;
+                    i++;
+                    break;
+                case '}':
+                case ']':
+                case ')':
+                    depth--;
+                    i++;
+                    break;
+                default:
+                    if (depth == 0 && s.startsWith(sep, i)) {
+                        out.add(s.substring(start, i));
+                        i += sep.length();
+                        start = i;
+                    } else {
+                        i++;
+                    }
+                    break;
+            }
+        }
+        out.add(s.substring(start));
+        return out;
+    }
+
+    /** 找字面子串在深度 0 的首个下标（规则同 splitTopLevelStr），找不到返回 -1。 */
+    private static int indexOfTopLevelStr(String s, String sub) {
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        int i = 0;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                i++;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                i++;
+                continue;
+            }
+            switch (c) {
+                case '\'':
+                    inSingle = true;
+                    i++;
+                    break;
+                case '"':
+                    inDouble = true;
+                    i++;
+                    break;
+                case '{':
+                case '[':
+                case '(':
+                    depth++;
+                    i++;
+                    break;
+                case '}':
+                case ']':
+                case ')':
+                    depth--;
+                    i++;
+                    break;
+                default:
+                    if (depth == 0 && s.startsWith(sub, i)) {
+                        return i;
+                    }
+                    i++;
+                    break;
+            }
+        }
+        return -1;
+    }
+
+    /** 去掉成对引号；无成对引号时原样返回。 */
+    private static String unquote(String s) {
+        String lit = unquoteOrNull(s);
+        return lit != null ? lit : s;
+    }
+
+    /** 被成对单/双引号包裹则返回去引号内容，否则返回 null。 */
+    private static String unquoteOrNull(String s) {
+        if (s != null && s.length() >= 2) {
+            char a = s.charAt(0);
+            char b = s.charAt(s.length() - 1);
+            if ((a == '\'' && b == '\'') || (a == '"' && b == '"')) {
+                return s.substring(1, s.length() - 1);
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // JS 规则处理（@js: / <js> / {{...}}）
+    // ------------------------------------------------------------------
+
+    /** JS 拆分结果：prefix 为 JS 之前的普通规则（可为空），code 为 JS 代码。 */
+    private static class JsParts {
+        String prefix = "";
+        String code = "";
+    }
+
+    /**
+     * 判断规则是否为「原子 JS 单元」：整段 {@code @js:} / {@code <js>...</js>}
+     * / {@code {{...}}}，或带尾部 {@code <js>} 的规则。原子单元在组合切分
+     * （{@code ||} / {@code &&} / {@code %%}）时不被拆开。
+     */
+    private static boolean isAtomicJs(String rule) {
         if (rule == null) {
             return false;
         }
-        String lower = rule.toLowerCase();
-        return lower.contains("@js:") || lower.contains("<js>")
-                || lower.contains("</js>") || rule.contains("{{");
+        String r = rule.trim();
+        return wholeTemplateExpr(r) != null || splitJs(r) != null;
+    }
+
+    /**
+     * 若规则整体就是一个 {@code {{...}}} 表达式，返回其中的表达式文本，
+     * 否则返回 null。嵌套大括号的表达式（如含对象字面量）按首尾配对判断。
+     */
+    private static String wholeTemplateExpr(String rule) {
+        if (rule == null) {
+            return null;
+        }
+        String r = rule.trim();
+        if (!r.startsWith("{{") || !r.endsWith("}}") || r.length() < 5) {
+            return null;
+        }
+        // 确认首个 {{ 与末尾 }} 配对（中间没有提前闭合的 }}）
+        int depth = 0;
+        for (int i = 0; i < r.length(); i++) {
+            if (r.startsWith("{{", i)) {
+                depth++;
+                i++;
+            } else if (r.startsWith("}}", i)) {
+                depth--;
+                if (depth == 0 && i != r.length() - 2) {
+                    return null; // 提前闭合：不是整段表达式
+                }
+                i++;
+            }
+        }
+        return depth == 0 ? r.substring(2, r.length() - 2) : null;
+    }
+
+    /**
+     * 拆分 JS 段：{@code @js:code}、{@code <js>code</js>}、
+     * {@code prefix<js>code</js>} 三种形态。无 JS 段返回 null。
+     */
+    private static JsParts splitJs(String rule) {
+        if (rule == null) {
+            return null;
+        }
+        String r = rule.trim();
+        String lower = r.toLowerCase();
+        if (lower.startsWith("@js:")) {
+            JsParts parts = new JsParts();
+            parts.code = r.substring(4);
+            return parts;
+        }
+        int start = lower.indexOf("<js>");
+        if (start < 0) {
+            return null;
+        }
+        int end = lower.indexOf("</js>", start);
+        if (end < 0) {
+            return null;
+        }
+        JsParts parts = new JsParts();
+        parts.prefix = r.substring(0, start).trim();
+        parts.code = r.substring(start + 4, end);
+        return parts;
+    }
+
+    /** {{...}} 替换结果：literal=true 表示整条规则应按字面量字符串返回。 */
+    static class TemplateResult {
+        String text = "";
+        boolean literal = false;
+    }
+
+    /**
+     * 替换规则文本中内嵌的 {@code {{expr}}}：逐个求值（result=base）并拼回。
+     * 若替换后剩余文本不构成任何已知规则形态（典型为 URL 构造：
+     * {@code /book/{{result.id}}.html}），标记 literal，调用方直接返回文本。
+     * 求值失败的表达式替换为空串（与旧版跳过行为一致，不中断其余部分）。
+     */
+    static TemplateResult substituteTemplates(RuleContext ctx, Object base, String rule) {
+        TemplateResult out = new TemplateResult();
+        if (rule == null || !rule.contains("{{")) {
+            out.text = rule == null ? "" : rule;
+            return out;
+        }
+        StringBuilder sb = new StringBuilder();
+        StringBuilder outside = new StringBuilder(); // {{}} 之外的原文（判断字面量用）
+        boolean any = false;
+        int i = 0;
+        while (i < rule.length()) {
+            int start = rule.indexOf("{{", i);
+            if (start < 0) {
+                sb.append(rule.substring(i));
+                outside.append(rule.substring(i));
+                break;
+            }
+            int end = rule.indexOf("}}", start + 2);
+            if (end < 0) {
+                sb.append(rule.substring(i));
+                outside.append(rule.substring(i));
+                break;
+            }
+            sb.append(rule, i, start);
+            outside.append(rule, i, start);
+            String expr = rule.substring(start + 2, end);
+            Object value = null;
+            try {
+                value = ctx.js().evalExpr(expr, base);
+            } catch (Throwable ignored) {
+                // JsEngine 内部已吞异常，这里仅兜底
+            }
+            sb.append(JsEngine.stringify(value));
+            any = true;
+            i = end + 2;
+        }
+        out.text = sb.toString();
+        if (any) {
+            String rest = outside.toString();
+            // {{}} 之外若不含规则链符号 @、不以已知规则前缀开头、且不是选择器形态，
+            // 视为字面量（如 URL 拼接）。选择器形态的粗略特征：含 '.'/'#' 且不含 "://" 与 '/'
+            boolean hasChain = rest.contains("@");
+            boolean selectorLike = !rest.contains("://") && !rest.contains("/")
+                    && (rest.contains(".") || rest.contains("#") || rest.contains("["));
+            String restTrim = rest.trim();
+            boolean knownPrefix = restTrim.startsWith("@css:") || restTrim.startsWith("@xpath:")
+                    || restTrim.startsWith("$.") || restTrim.startsWith("$[")
+                    || restTrim.startsWith(":") || restTrim.startsWith("//")
+                    || restTrim.startsWith("class.") || restTrim.startsWith("id.")
+                    || restTrim.startsWith("tag.");
+            out.literal = !hasChain && !knownPrefix && !selectorLike;
+        }
+        return out;
+    }
+
+    /** JS 返回值转元素列表：List 原样、Elements 展开、Element/标量/Map 单元素包装。 */
+    private static List<Object> jsToElements(Object value) {
+        List<Object> out = new ArrayList<>();
+        if (value == null) {
+            return out;
+        }
+        if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                if (item != null) {
+                    out.add(item);
+                }
+            }
+            return out;
+        }
+        if (value instanceof Elements) {
+            out.addAll((Elements) value);
+            return out;
+        }
+        out.add(value);
+        return out;
+    }
+
+    /** JS 返回值转字符串列表。 */
+    private static List<String> jsToStrings(Object value) {
+        List<String> out = new ArrayList<>();
+        if (value == null) {
+            return out;
+        }
+        if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                String s = JsEngine.stringify(item);
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+            return out;
+        }
+        String s = JsEngine.stringify(value);
+        if (!s.isEmpty()) {
+            out.add(s);
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // XPath 规则（JsoupXpath）
+    // ------------------------------------------------------------------
+
+    /** XPath 规则判定：{@code @xpath:} 前缀（大小写不敏感）或以 {@code //} 开头。 */
+    static boolean isXPathRule(String rule) {
+        if (rule == null) {
+            return false;
+        }
+        String r = rule.trim();
+        return r.toLowerCase().startsWith("@xpath:") || r.startsWith("//");
+    }
+
+    /** XPath 求值产物：节点列表（Element 或 String）+ 尾部提取器（可为 null）。 */
+    private static class XPathOutcome {
+        final List<Object> nodes = new ArrayList<>();
+        String extractor;
+    }
+
+    private static String evalXPathString(Object base, String rule) {
+        XPathOutcome xo = evalXPathNodes(base, rule);
+        if (xo.nodes.isEmpty()) {
+            return "";
+        }
+        return xpathNodeString(xo.nodes.get(0), xo.extractor);
+    }
+
+    /** XPath 节点转字符串：字符串节点直用；元素节点按提取器（缺省 text）。 */
+    private static String xpathNodeString(Object node, String extractor) {
+        if (node == null) {
+            return "";
+        }
+        if (node instanceof String) {
+            return (String) node;
+        }
+        if (node instanceof Element) {
+            Element el = (Element) node;
+            return extract(el, extractor == null ? "text" : extractor);
+        }
+        return scalarString(node);
+    }
+
+    /**
+     * 执行 XPath 并归一化节点。base 为 Document 时用 JXDocument 全文求值；
+     * 为 Element 时以该元素为上下文相对求值（{@code //}、{@code .//}、{@code /}
+     * 均限定在其子树内，与 Legado 的元素级 XPath 语义一致）。
+     * 规则尾部可带一个 {@code @提取器} 步骤（如 {@code @text}、{@code @href}），
+     * 仅当该 {@code @} 位于括号 / 引号之外时才拆分，避免误伤谓词中的 {@code @attr}。
+     */
+    private static XPathOutcome evalXPathNodes(Object base, String rule) {
+        XPathOutcome out = new XPathOutcome();
+        String r = rule.trim();
+        if (r.toLowerCase().startsWith("@xpath:")) {
+            r = r.substring(7).trim();
+        }
+        // 拆尾部提取器
+        int at = findTrailingExtractorAt(r);
+        if (at > 0) {
+            out.extractor = canonicalExtractor(r.substring(at + 1).toLowerCase());
+            if (!TEXT_EXTRACTORS.contains(out.extractor.toLowerCase())) {
+                out.extractor = r.substring(at + 1); // 属性名保留原样
+            }
+            r = r.substring(0, at);
+            // 提取器以 /@href 形式书写时，拆分后会残留尾部斜杠，需去掉
+            if (r.endsWith("/")) {
+                r = r.substring(0, r.length() - 1);
+            }
+        }
+        if (r.isEmpty()) {
+            return out;
+        }
+        Element el = asElement(base);
+        if (el == null) {
+            return out;
+        }
+        try {
+            List<JXNode> jxNodes;
+            if (el instanceof Document) {
+                jxNodes = JXDocument.create((Document) el).selN(r);
+            } else {
+                jxNodes = JXNode.create(el).sel(r);
+            }
+            if (jxNodes == null) {
+                return out;
+            }
+            for (JXNode node : jxNodes) {
+                if (node == null) {
+                    continue;
+                }
+                if (node.isString()) {
+                    out.nodes.add(node.asString());
+                } else if (node.isElement()) {
+                    out.nodes.add(node.asElement());
+                } else if (node.isNumber()) {
+                    out.nodes.add(node.asDouble());
+                } else if (node.isBoolean()) {
+                    out.nodes.add(String.valueOf(node.asBoolean()));
+                } else {
+                    String s = node.asString();
+                    if (s != null) {
+                        out.nodes.add(s);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // XPath 语法 / 求值异常：返回已收集部分（通常为空）
+        }
+        return out;
+    }
+
+    /**
+     * 找尾部提取器步骤的 {@code @} 位置：要求 @ 在 [] 与引号之外，
+     * 且其后是已知提取器名或任意属性名单词。找不到返回 -1。
+     */
+    private static int findTrailingExtractorAt(String xpath) {
+        int depth = 0;
+        boolean inSingle = false;
+        boolean inDouble = false;
+        int lastAt = -1;
+        for (int i = 0; i < xpath.length(); i++) {
+            char c = xpath.charAt(i);
+            if (inSingle) {
+                if (c == '\'') inSingle = false;
+                continue;
+            }
+            if (inDouble) {
+                if (c == '"') inDouble = false;
+                continue;
+            }
+            switch (c) {
+                case '\'':
+                    inSingle = true;
+                    break;
+                case '"':
+                    inDouble = true;
+                    break;
+                case '[':
+                    depth++;
+                    break;
+                case ']':
+                    depth--;
+                    break;
+                case '@':
+                    if (depth == 0) {
+                        lastAt = i;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (lastAt <= 0) {
+            return -1;
+        }
+        String suffix = xpath.substring(lastAt + 1);
+        String lower = suffix.toLowerCase();
+        if (TEXT_EXTRACTORS.contains(lower) || KNOWN_ATTRS.contains(lower)
+                || lower.startsWith("data-")) {
+            return lastAt;
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------

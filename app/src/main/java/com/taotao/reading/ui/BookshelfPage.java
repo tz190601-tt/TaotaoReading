@@ -18,6 +18,7 @@ import android.widget.TextView;
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
+import com.taotao.reading.data.EpubImporter;
 import com.taotao.reading.data.TxtImporter;
 import com.taotao.reading.reader.ReaderActivity;
 import com.taotao.reading.util.App;
@@ -102,7 +103,9 @@ public class BookshelfPage extends PageView {
         blp.gravity = Gravity.CENTER_HORIZONTAL;
         emptyView.addView(importBtn, blp);
         emptyView.setVisibility(GONE);
-        addView(emptyView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        // 与书源页统一：空状态进 root 纵向流占网格的剩余空间，不整页覆盖头部
+        root.addView(emptyView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
     private ImageView iconButton(Context ctx, int icon, OnClickListener l) {
@@ -165,7 +168,7 @@ public class BookshelfPage extends PageView {
     private void showBookMenu(Book b) {
         Context ctx = getContext();
         String[] items = {"开始阅读", "书籍信息", "删除书籍"};
-        GlassDialog.menu(ctx, b.name, items, which -> {
+        GlassDialog.menuDanger(ctx, b.name, items, 2, which -> {
             if (which == 0) openReader(b);
             else if (which == 1) showBookInfo(b);
             else if (which == 2) confirmDelete(b);
@@ -207,7 +210,7 @@ public class BookshelfPage extends PageView {
                 });
     }
 
-    // ---------- TXT 导入 ----------
+    // ---------- 本地导入（TXT / EPUB） ----------
 
     private void startImport() {
         Context ctx = getContext();
@@ -215,7 +218,8 @@ public class BookshelfPage extends PageView {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain", "text/*"});
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"text/plain", "text/*", "application/epub+zip"});
         ((Activity) ctx).startActivityForResult(intent, MainActivity.REQ_IMPORT_TXT);
     }
 
@@ -225,7 +229,11 @@ public class BookshelfPage extends PageView {
         Widgets.toast(ctx, "正在导入…");
         App.io().execute(() -> {
             try {
-                Book b = TxtImporter.importUri(ctx, uri, name);
+                boolean isEpub = name != null
+                        && name.toLowerCase(Locale.ROOT).endsWith(".epub");
+                Book b = isEpub
+                        ? EpubImporter.importUri(ctx, uri, name)
+                        : TxtImporter.importUri(ctx, uri, name);
                 App.onMain(() -> {
                     Widgets.toast(ctx, "已导入《" + safe(b.name) + "》，共 " + b.totalChapters + " 章");
                     reload();
