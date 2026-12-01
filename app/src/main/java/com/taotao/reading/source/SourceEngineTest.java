@@ -547,11 +547,86 @@ public class SourceEngineTest {
         }
         check("QQ形态 getElements 结果不含 @js 源码", elsClean);
 
+        testBareExtractorAndSuduguToc();
+
         System.out.println("==================================");
         System.out.println("PASS: " + passed + "  FAIL: " + failed);
         if (failed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * v1.0.2 回归：单步提取器规则（chapterName=text / chapterUrl=href 直接作用于
+     * 列表项元素自身）+ 速读谷真实规则形态的目录全链离线回放。
+     * 旧实现把单步 "text"/"href" 当标签选择器，目录恒为空（真机报错
+     * 「书源[速读谷]目录为空」）。样例 HTML 按 sudugu.cc 详情页真实结构缩写
+     * （#list 内嵌于详情页、末章为 javascript:void(0) + data-enc 保护链接）。
+     */
+    private static void testBareExtractorAndSuduguToc() {
+        String tocHtml = "<html><body>"
+                + "<div id=\"list\" class=\"dir clear\"><ul>"
+                + "<li><a href=\"https://www.sudugu.cc/1659/101.html\">第1章 城寨</a></li>"
+                + "<li><a href=\"https://www.sudugu.cc/1659/102.html\">第2章 过江龙</a></li>"
+                + "<li><a href=\"https://www.sudugu.cc/1659/103.html\">第3章 拜师</a></li>"
+                + "<li><a href=\"javascript:void(0);\" data-enc=\"aHR0cHM6Ly8=\" class=\"js-protected-btn\">第4章 大术</a></li>"
+                + "</ul></div>"
+                + "<div id=\"pages\" class=\"pages bb\"><ul>"
+                + "<a class=\"gl\" href=\"#\">上一页</a> 1/1 <a class=\"gr\" href=\"#\">下一页</a>"
+                + "</ul></div>"
+                + "</body></html>";
+        Document tocDoc = Jsoup.parse(tocHtml, "https://www.sudugu.cc/1659/");
+        RuleContext ctx = new RuleContext(null);
+
+        // 单步提取器：直接对 <a> 元素取 text / href
+        List<Object> links = AnalyzeRule.getElements(ctx, tocDoc, "id.list.0@tag.a");
+        check("速读谷形态 chapterList 命中 4 个链接", links.size() == 4);
+        if (links.size() == 4) {
+            checkEq("单步 text 提取章名", "第1章 城寨",
+                    AnalyzeRule.getString(ctx, links.get(0), "text"));
+            checkEq("单步 href 提取链接", "https://www.sudugu.cc/1659/101.html",
+                    AnalyzeRule.getString(ctx, links.get(0), "href"));
+            checkEq("单步 ownText 提取", "第2章 过江龙",
+                    AnalyzeRule.getString(ctx, links.get(1), "ownText"));
+            checkEq("单步 data-* 属性提取", "aHR0cHM6Ly8=",
+                    AnalyzeRule.getString(ctx, links.get(3), "data-enc"));
+        }
+        // 单步普通选择器不受影响：class 选择器仍走 select 语义
+        check("单步 class 选择器仍是元素查询",
+                AnalyzeRule.getElements(ctx, tocDoc, "class.js-protected-btn").size() == 1);
+        // 单步标签名仍是元素查询（title 既是属性名也是标签名：元素无 title 属性时不得误判为提取器）
+        Document titleDoc = Jsoup.parse(
+                "<html><head><title>页题</title></head><body></body></html>", "https://x/");
+        checkEq("单步 title 无属性时不误判提取器", "",
+                AnalyzeRule.getString(ctx, titleDoc.body(), "title"));
+
+        // 模拟 fetchToc 组装：javascript: 伪链接被 isNavigableChapterUrl 拦下
+        int kept = 0;
+        String firstName = null, firstUrl = null;
+        for (Object item : links) {
+            String url = AnalyzeRule.getString(ctx, item, "href");
+            if (url.isEmpty() || !SourceEngine.isNavigableChapterUrl(url)) {
+                continue;
+            }
+            if (firstName == null) {
+                firstName = AnalyzeRule.getString(ctx, item, "text");
+                firstUrl = url;
+            }
+            kept++;
+        }
+        check("目录组装保留 3 个可导航章节（伪链接跳过）", kept == 3);
+        checkEq("目录首章名", "第1章 城寨", firstName);
+        checkEq("目录首章链接", "https://www.sudugu.cc/1659/101.html", firstUrl);
+        check("isNavigableChapterUrl: https 可导航",
+                SourceEngine.isNavigableChapterUrl("https://a.b/c.html"));
+        check("isNavigableChapterUrl: javascript 不可导航",
+                !SourceEngine.isNavigableChapterUrl("javascript:void(0);"));
+        check("isNavigableChapterUrl: null 不可导航",
+                !SourceEngine.isNavigableChapterUrl(null));
+
+        // nextTocUrl（@css + :not([href='#'])）：本页 .gr 的 href 就是 #，应无下一页
+        checkEq("速读谷 nextTocUrl 单页时为空", "",
+                AnalyzeRule.getString(ctx, tocDoc, "@css:#pages .gr:not([href='#'])@href"));
     }
 
     private static void check(String label, boolean ok) {

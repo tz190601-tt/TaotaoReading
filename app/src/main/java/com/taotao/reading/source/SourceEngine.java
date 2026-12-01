@@ -1,5 +1,6 @@
 package com.taotao.reading.source;
 
+import com.taotao.reading.util.FriendlyError;
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
@@ -105,7 +106,8 @@ public final class SourceEngine {
             }
             return out;
         } catch (Exception e) {
-            throw new Exception("书源[" + srcName(src) + "]搜索失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]搜索失败: " + FriendlyError.of(e), e);
         }
     }
 
@@ -677,7 +679,8 @@ public final class SourceEngine {
             }
             return out;
         } catch (Exception e) {
-            throw new Exception("书源[" + srcName(src) + "]发现加载失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]发现加载失败: " + FriendlyError.of(e), e);
         }
     }
 
@@ -758,7 +761,8 @@ public final class SourceEngine {
             cleanDisplayFields(detail);
             return detail;
         } catch (Exception e) {
-            throw new Exception("书源[" + srcName(src) + "]详情抓取失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]详情抓取失败: " + FriendlyError.of(e), e);
         }
     }
 
@@ -816,7 +820,7 @@ public final class SourceEngine {
                 for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
                     String title = AnalyzeRule.getString(ctx, item, nameRule);
                     String url = resolve(baseUrl, AnalyzeRule.getString(ctx, item, urlRule));
-                    if (url.isEmpty()) {
+                    if (url.isEmpty() || !isNavigableChapterUrl(url)) {
                         continue;
                     }
                     out.add(new TocItem(title, url));
@@ -828,10 +832,12 @@ public final class SourceEngine {
                 current = next;
             }
         } catch (IOException e) {
-            throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + FriendlyError.of(e), e);
         } catch (Exception e) {
             // 解析期的 RuntimeException 也统一包装成带书源名的失败，避免裸异常穿透调用方
-            throw new Exception("书源[" + srcName(src) + "]目录解析失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]目录解析失败: " + FriendlyError.of(e), e);
         }
         if (reversed) {
             List<TocItem> rev = new ArrayList<>(out.size());
@@ -844,6 +850,21 @@ public final class SourceEngine {
             throw new Exception("书源[" + srcName(src) + "]目录为空: " + tocUrl);
         }
         return out;
+    }
+
+    /**
+     * 章节链接是否可导航：少数站点（如速读谷）对个别章节用
+     * {@code href="javascript:void(0);"} + data-enc 做 JS 保护，这类伪链接
+     * 没有配套 JS 规则时根本解不出真实地址，收进目录只会让用户点开必失败，
+     * 故在目录层跳过。http/https 及相对路径解析后的链接均可导航。
+     */
+    static boolean isNavigableChapterUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
+        return !u.startsWith("javascript:") && !u.startsWith("data:")
+                && !u.equals("#") && !u.isEmpty();
     }
 
     // ------------------------------------------------------------------
@@ -899,9 +920,11 @@ public final class SourceEngine {
                 current = next;
             }
         } catch (IOException e) {
-            throw new Exception("书源[" + srcName(src) + "]正文抓取失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]正文抓取失败: " + FriendlyError.of(e), e);
         } catch (Exception e) {
-            throw new Exception("书源[" + srcName(src) + "]正文解析失败: " + e.getMessage(), e);
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]正文解析失败: " + FriendlyError.of(e), e);
         }
         String text = all.toString().trim();
         // 书源净化：ruleContent.replaceRegex（pattern##replacement 或纯正则删除）

@@ -1480,6 +1480,26 @@ public final class AnalyzeRule {
         if (steps.isEmpty()) {
             return result;
         }
+        // 单步规则且该步本身就是提取器：直接作用于 base 元素自身。
+        // Legado 里 chapterName=text、chapterUrl=href 这类写法极常见（列表项
+        // 本身就是 <a>），旧实现把 "text"/"href" 当标签选择器去 select，
+        // 必然落空，导致整表目录/字段被判空（v1.0.2 修复：速读谷目录为空）。
+        if (steps.size() == 1) {
+            String only = steps.get(0);
+            String onlyLower = only.toLowerCase();
+            if (TEXT_EXTRACTORS.contains(onlyLower)) {
+                result.extractor = canonicalExtractor(onlyLower);
+                result.elements.add(base);
+                return result;
+            }
+            if (SINGLE_WORD.matcher(only).matches()
+                    && (KNOWN_ATTRS.contains(onlyLower) || onlyLower.startsWith("data-"))
+                    && base.hasAttr(only)) {
+                result.extractor = only;
+                result.elements.add(base);
+                return result;
+            }
+        }
         String last = steps.get(steps.size() - 1);
         String lastLower = last.toLowerCase();
         if (TEXT_EXTRACTORS.contains(lastLower) && steps.size() > 1) {

@@ -6,10 +6,19 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
+
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 /**
  * 基于 HttpURLConnection 的轻量 HTTP 工具。
@@ -24,6 +33,9 @@ import java.util.zip.GZIPInputStream;
  *       上限 {@link #MAX_BODY_BYTES} 字节，超限抛 IOException，防止恶意站点大响应/gzip 炸弹 OOM。</li>
  *   <li>解码优先级：charset 参数 &gt; Content-Type 的 charset &gt; body 前 4KB 内
  *       meta charset 嗅探 &gt; UTF-8。GB2312 统一映射为 GBK 解码。</li>
+ *   <li>HTTPS 一律装宽松 SSL（信任链 + 主机名放宽，{@link #relaxSsl}）：本类
+ *       只服务书源内容请求，杂站证书不规范是常态；网络层 IOException 自动
+ *       重试一次（本地校验/上限类错误除外）。</li>
  * </ul>
  * 本类会阻塞线程，请在后台线程调用。
  */
@@ -61,6 +73,72 @@ public final class Http {
         return request(url, "GET", headers, null, null, timeoutMs);
     }
 
+    // ------------------------------------------------------------------
+    // 宽松 SSL（仅书源内容请求）
+    // ------------------------------------------------------------------
+
+    /**
+     * 信任任意证书链的 TrustManager：杂站书源证书链不完整 / 自签是常态
+     * （真机实测 CertPathValidatorException: Trust anchor not found），
+     * Legado 生态通行做法即对书源请求放宽校验。本类只被书源引擎与封面
+     * 加载使用，不影响 App 其他网络行为。
+     */
+    static final X509TrustManager PERMISSIVE_TRUST_MANAGER = new X509TrustManager() {
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            // 放宽：不校验
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            // 放宽：不校验
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
+        }
+    };
+
+    /** 任意主机名均通过的校验器（与宽松信任链配套）。 */
+    static final HostnameVerifier PERMISSIVE_HOSTNAME_VERIFIER = (hostname, session) -> true;
+
+    private static volatile SSLSocketFactory permissiveFactory;
+
+    /** 宽松 SSL 的 SocketFactory（懒加载单例）；构造失败返回 null（调用方退回默认）。 */
+    static SSLSocketFactory permissiveSslSocketFactory() {
+        SSLSocketFactory f = permissiveFactory;
+        if (f == null) {
+            synchronized (Http.class) {
+                f = permissiveFactory;
+                if (f == null) {
+                    try {
+                        SSLContext ctx = SSLContext.getInstance("TLS");
+                        ctx.init(null, new TrustManager[]{PERMISSIVE_TRUST_MANAGER},
+                                new SecureRandom());
+                        f = ctx.getSocketFactory();
+                    } catch (Exception e) {
+                        return null;
+                    }
+                    permissiveFactory = f;
+                }
+            }
+        }
+        return f;
+    }
+
+    /** 若连接是 HTTPS，给它装上宽松 SSL 配置；HTTP 连接与 null 直接跳过。 */
+    public static void relaxSsl(HttpURLConnection conn) {
+        if (conn instanceof HttpsURLConnection) {
+            HttpsURLConnection https = (HttpsURLConnection) conn;
+            SSLSocketFactory f = permissiveSslSocketFactory();
+            if (f != null) {
+                https.setSSLSocketFactory(f);
+            }
+            https.setHostnameVerifier(PERMISSIVE_HOSTNAME_VERIFIER);
+        }
+    }
+
     /**
      * 通用请求。
      *
@@ -73,6 +151,32 @@ public final class Http {
      */
     public static Response request(String url, String method, Map<String, String> headers,
                                    String postBody, String charset, int timeoutMs)
+            throws IOException {
+        try {
+            return doRequest(url, method, headers, postBody, charset, timeoutMs);
+        } catch (IOException e) {
+            if (!isRetryable(e)) {
+                throw e;
+            }
+            // 瞬时错误自动重试一次：杂站 TLS 握手/记录层错误（真机实测
+            // BoringSSL BAD_DECRYPT、连接被重置）多为偶发，重开一条连接常可恢复。
+            // 书源请求都是只读查询，重发无副作用。
+            return doRequest(url, method, headers, postBody, charset, timeoutMs);
+        }
+    }
+
+    /** 不值得重试的错误：本地校验/上限类，重发结果必然相同。 */
+    private static boolean isRetryable(IOException e) {
+        String m = e.getMessage();
+        if (m == null) {
+            return true;
+        }
+        return !m.contains("响应体超过上限") && !m.contains("响应读取总时长超时")
+                && !m.contains("不支持的 URL 协议") && !m.contains("URL 为空");
+    }
+
+    private static Response doRequest(String url, String method, Map<String, String> headers,
+                                      String postBody, String charset, int timeoutMs)
             throws IOException {
         if (timeoutMs <= 0) {
             timeoutMs = 15000;
@@ -87,6 +191,7 @@ public final class Http {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                relaxSsl(conn);
                 conn.setConnectTimeout(timeoutMs);
                 conn.setReadTimeout(timeoutMs);
                 conn.setInstanceFollowRedirects(autoFollow);

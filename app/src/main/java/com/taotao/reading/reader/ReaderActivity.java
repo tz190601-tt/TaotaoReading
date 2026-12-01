@@ -308,13 +308,27 @@ public class ReaderActivity extends Activity {
         errorBox = new LinearLayout(this);
         errorBox.setOrientation(LinearLayout.VERTICAL);
         errorBox.setGravity(Gravity.CENTER);
-        errorTv = label("加载失败，点击重试", 15);
+        // v1.0.2：错误层铺满且不透明（纸面底色）。旧实现透明无背景，底层
+        // ReaderView 的残留绘制会透出来与错误文案叠在一起；且消息与
+        // 「点击重试」挤在同一个 TextView 里以 \n 拼接，长文案换行后视觉重叠。
+        // 现在拆成三个独立子视图并留足间距。
+        errorBox.setBackgroundColor(settings.bgColor());
+        errorBox.setPadding(dp(32), dp(16), dp(32), dp(16));
+        errorTv = label("加载失败", 15);
         errorTv.setGravity(Gravity.CENTER);
-        errorBox.addView(errorTv);
+        errorTv.setLineSpacing(dp(4), 1.15f);
+        errorBox.addView(errorTv, new LinearLayout.LayoutParams(-1, -2));
+        TextView errorHint = label("点击重试", 13);
+        errorHint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-1, -2);
+        hintLp.topMargin = dp(10);
+        errorBox.addView(errorHint, hintLp);
         Button retry = new Button(this);
         retry.setText("重试");
         retry.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { loadChapter(chapterIndex, 0); } });
-        errorBox.addView(retry);
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-2, -2);
+        retryLp.topMargin = dp(18);
+        errorBox.addView(retry, retryLp);
         errorBox.setVisibility(View.GONE);
         errorBox.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { loadChapter(chapterIndex, 0); } });
         root.addView(errorBox, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -372,7 +386,8 @@ public class ReaderActivity extends Activity {
     private void showError(String msg) {
         if (!alive()) return;
         setLoading(false);
-        errorTv.setText(msg + "\n点击重试");
+        // 「点击重试」已拆为独立子视图，这里只放消息本体
+        errorTv.setText(msg);
         errorBox.setVisibility(View.VISIBLE);
     }
 
@@ -739,9 +754,12 @@ public class ReaderActivity extends Activity {
         if (ttsBar != null) ttsBar.setVisibility(View.GONE);
     }
 
+    /** 界面错误文案统一走 FriendlyError：原始异常（SSL 堆栈、类名）只进日志。 */
     private static String errMsg(Exception e) {
-        String m = e == null ? null : e.getMessage();
-        return m == null || m.isEmpty() ? "未知错误" : m;
+        if (e != null) {
+            e.printStackTrace();
+        }
+        return com.taotao.reading.util.FriendlyError.of(e);
     }
 
     // ---------- 目录 ----------

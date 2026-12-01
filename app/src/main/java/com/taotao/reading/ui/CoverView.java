@@ -23,6 +23,16 @@ public class CoverView extends View {
     private Book book;
     private Bitmap bitmap;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * 封面位图专用画笔：与 {@link #paint} 分开。v1.0.2 修复发白根因——旧实现
+     * 画位图与画描边/进度共用同一支 paint，onDraw 末尾描边把 paint 的颜色设成
+     * 0x1A000000（alpha=26），该状态跨帧残留，下一帧 drawBitmap 时 Paint 的
+     * alpha 被一并应用，封面整体被压到约一成不透明度，看起来像蒙了层白雾。
+     * 本画笔只在构造时定死属性（抗锯齿 + 双线性过滤 + 不透明），永不改色。
+     */
+    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.Rect srcRect = new android.graphics.Rect();
+    private final RectF dstRect = new RectF();
     private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint authorPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Path clipPath = new Path();
@@ -78,11 +88,15 @@ public class CoverView extends View {
         canvas.clipPath(clipPath);
 
         if (bitmap != null && !bitmap.isRecycled()) {
-            // centerCrop 绘制
-            float scale = Math.max((float) w / bitmap.getWidth(), (float) h / bitmap.getHeight());
-            float dw = bitmap.getWidth() * scale, dh = bitmap.getHeight() * scale;
-            canvas.drawBitmap(bitmap, (w - dw) / 2f, (h - dh) / 2f,
-                    scaledPaint(dw / bitmap.getWidth()));
+            // centerCrop 绘制：从原图中央裁出与画布同宽高比的源矩形，拉满整个封面框。
+            // v1.0.2 修复：旧实现用 drawBitmap(bitmap, x, y, paint) 按原图原始
+            // 像素尺寸贴图（算出的 dw/dh 只用于算偏移、从未真正缩放），小图只占
+            // 左上角一块、大图溢出被裁，都不是铺满效果。
+            float[] src = centerCropSrc(bitmap.getWidth(), bitmap.getHeight(), w, h);
+            srcRect.set(Math.round(src[0]), Math.round(src[1]),
+                    Math.round(src[2]), Math.round(src[3]));
+            dstRect.set(0, 0, w, h);
+            canvas.drawBitmap(bitmap, srcRect, dstRect, bitmapPaint);
         } else if (book != null) {
             int[] grad = Design.coverGradient(book.name == null ? "" : book.name);
             if (cachedGradient == null || gradW != w || gradH != h
@@ -119,9 +133,9 @@ public class CoverView extends View {
         paint.setStyle(Paint.Style.FILL);
     }
 
-    private Paint scaledPaint(float scale) {
-        paint.setFilterBitmap(true);
-        return paint;
+    /** centerCrop 源裁剪矩形计算在 {@link CoverCrop}（纯数学，可 JVM 自测）。 */
+    static float[] centerCropSrc(int bw, int bh, int vw, int vh) {
+        return CoverCrop.centerCropSrc(bw, bh, vw, vh);
     }
 
     private void drawPlaceholderText(Canvas canvas, int w, int h) {

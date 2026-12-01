@@ -147,23 +147,31 @@ public class DiscoverPage extends PageView {
         searchBar.addView(searchBtn);
         root.addView(searchBar, sbLp);
 
-        // 状态行
+        // 状态区（v1.0.2 改上下两行）：第一行 = 进度圈 + 状态文案（整行宽，
+        // 长文案自由换行）；第二行右对齐放「← 分类」chip。
+        // 旧布局把文案与 chip 挤在同一横向行：长错误文案多行换行后与垂直居中
+        // 的 chip 视觉重叠（真机实测整段 SSL 报错糊在 chip 上）。拆行后两者
+        // 各占其位，永不重叠。
         LinearLayout statusRow = new LinearLayout(ctx);
-        statusRow.setOrientation(LinearLayout.HORIZONTAL);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setOrientation(LinearLayout.VERTICAL);
         statusRow.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, 0);
+        LinearLayout statusLine = new LinearLayout(ctx);
+        statusLine.setOrientation(LinearLayout.HORIZONTAL);
+        statusLine.setGravity(Gravity.CENTER_VERTICAL);
         progress = new ProgressBar(ctx, null, android.R.attr.progressBarStyleSmall);
         progress.setVisibility(GONE);
-        statusRow.addView(progress, new LinearLayout.LayoutParams(
+        statusLine.addView(progress, new LinearLayout.LayoutParams(
                 Dimen.dp(ctx, 18), Dimen.dp(ctx, 18)));
         statusText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         stLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        statusRow.addView(statusText, stLp);
+        statusLine.addView(statusText, stLp);
+        statusRow.addView(statusLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         // 返回浏览态入口：仅结果态可见，点击切回分类入口（不清空已有结果）
         backToBrowseBtn = Widgets.text(ctx, "← 分类", Design.TEXT_SUB, Design.accent, true);
-        backToBrowseBtn.setGravity(Gravity.CENTER_VERTICAL);
+        backToBrowseBtn.setGravity(Gravity.CENTER);
         backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
         backToBrowseBtn.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM));
         backToBrowseBtn.setClickable(true);
@@ -171,7 +179,8 @@ public class DiscoverPage extends PageView {
         backToBrowseBtn.setOnClickListener(v -> showBrowseMode());
         LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        bbLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        bbLp.gravity = Gravity.END;
+        bbLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
         statusRow.addView(backToBrowseBtn, bbLp);
         root.addView(statusRow);
 
@@ -466,7 +475,8 @@ public class DiscoverPage extends PageView {
             try {
                 found = SourceEngine.explore(src, kind, page);
             } catch (Exception e) {
-                error = e.getMessage();
+                e.printStackTrace(); // 原始异常只进日志，界面用 FriendlyError 人话
+                error = com.taotao.reading.util.FriendlyError.of(e);
             }
             final List<SearchBook> f = found;
             final String err = error;

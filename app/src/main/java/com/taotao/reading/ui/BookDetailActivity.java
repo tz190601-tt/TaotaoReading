@@ -455,8 +455,8 @@ public class BookDetailActivity extends Activity {
                 App.onMain(() -> {
                     loading.dismiss();
                     if (!isFinishing()) {
-                        String m = e.getMessage();
-                        Widgets.toast(this, "换源失败：" + (m == null || m.isEmpty() ? "未知错误" : m));
+                        e.printStackTrace(); // 原始异常只进日志
+                        Widgets.toast(this, "换源失败：" + com.taotao.reading.util.FriendlyError.of(e));
                     }
                 });
             }

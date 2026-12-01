@@ -81,6 +81,8 @@ public final class CoverLoader {
         java.net.HttpURLConnection conn = null;
         try {
             conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            // 封面同样来自书源杂站，证书不规范时不应连封面都拉不到：同 Http 的宽松 SSL
+            com.taotao.reading.util.Http.relaxSsl(conn);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent",
