@@ -12,7 +12,9 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.FrameLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.taotao.reading.data.SourceDao;
@@ -35,7 +37,15 @@ public class DiscoverPage extends PageView {
     private ProgressBar progress;
     private ListView resultList;
     private LinearLayout exploreBox;
+    private ScrollView exploreScroll;
+    private TextView backToBrowseBtn;
     private LinearLayout header;
+
+    // explore 入口缓存指纹（静态，跨页面实例复用）：指纹未变且 exploreBox 已有内容时跳过重算。
+    // 0 表示尚无缓存（真实指纹经混合后几乎不可能为 0，见 computeExploreFingerprint）。
+    private static volatile long sCachedExploreFingerprint;
+    /** 每次 refreshExplore 自增；后台结果回主线程填充前比对，过期结果直接丢弃。 */
+    private int exploreRefreshSeq;
     private final List<SearchBook> results = new ArrayList<>();
     private ResultAdapter adapter;
     private int searchToken;
@@ -109,16 +119,41 @@ public class DiscoverPage extends PageView {
                 Dimen.dp(ctx, 18), Dimen.dp(ctx, 18)));
         statusText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         stLp.leftMargin = Dimen.dp(ctx, 8);
         statusRow.addView(statusText, stLp);
+        // 返回浏览态入口：仅结果态可见，点击切回分类入口（不清空已有结果）
+        backToBrowseBtn = Widgets.text(ctx, "← 分类", Design.TEXT_SUB, Design.accent, true);
+        backToBrowseBtn.setGravity(Gravity.CENTER_VERTICAL);
+        backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
+        backToBrowseBtn.setPadding(Dimen.dp(ctx, 12), Dimen.dp(ctx, 6), Dimen.dp(ctx, 12), Dimen.dp(ctx, 6));
+        backToBrowseBtn.setClickable(true);
+        backToBrowseBtn.setVisibility(GONE);
+        backToBrowseBtn.setOnClickListener(v -> showBrowseMode());
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bbLp.leftMargin = Dimen.dp(ctx, 8);
+        statusRow.addView(backToBrowseBtn, bbLp);
         root.addView(statusRow);
 
-        // explore 分类入口
+        // 内容切换区：占满 statusRow 以下的剩余空间，浏览态与结果态二选一显示。
+        // 旧布局把 wrap_content 的 exploreBox 与 weight=1 的 resultList 直接并列在纵向
+        // LinearLayout 里，入口多时 exploreBox 先量到巨大高度、把 resultList 压到 0 高，
+        // 且超出部分无滚动容器。现在两态都放进 weight=1 的 FrameLayout，各自占满。
+        FrameLayout contentArea = new FrameLayout(ctx);
+        root.addView(contentArea, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 浏览态：ScrollView 包 exploreBox，入口再多也可上下滚动
         exploreBox = new LinearLayout(ctx);
         exploreBox.setOrientation(LinearLayout.VERTICAL);
         exploreBox.setPadding(padH, Dimen.dp(ctx, 10), padH, 0);
-        root.addView(exploreBox);
+        exploreScroll = new ScrollView(ctx);
+        exploreScroll.setClipToPadding(false);
+        exploreScroll.addView(exploreBox, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        contentArea.addView(exploreScroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         resultList = new ListView(ctx);
         resultList.setDivider(new android.graphics.drawable.ColorDrawable(
@@ -143,8 +178,23 @@ public class DiscoverPage extends PageView {
                 }
             }
         });
-        root.addView(resultList, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        resultList.setVisibility(GONE); // 初始为浏览态，结果态时才显示
+        contentArea.addView(resultList, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /** 结果态：显示结果列表、隐藏分类入口滚动区，并露出状态行右端的「← 分类」。 */
+    private void showResultMode() {
+        if (exploreScroll != null) exploreScroll.setVisibility(GONE);
+        if (resultList != null) resultList.setVisibility(VISIBLE);
+        if (backToBrowseBtn != null) backToBrowseBtn.setVisibility(VISIBLE);
+    }
+
+    /** 浏览态：恢复分类入口滚动区、隐藏结果列表与「← 分类」（已有搜索/浏览结果保留不清空）。 */
+    private void showBrowseMode() {
+        if (resultList != null) resultList.setVisibility(GONE);
+        if (exploreScroll != null) exploreScroll.setVisibility(VISIBLE);
+        if (backToBrowseBtn != null) backToBrowseBtn.setVisibility(GONE);
     }
 
     @Override
@@ -159,6 +209,11 @@ public class DiscoverPage extends PageView {
             resultList.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 6),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
+        if (exploreScroll != null) {
+            // 与 resultList 同理：底部 padding 留出玻璃底栏空间（clipToPadding=false，
+            // 内容可滚入该区域但静止时最后一行不被底栏遮挡）
+            exploreScroll.setPadding(0, 0, 0, bottomSpacePx);
+        }
     }
 
     @Override
@@ -166,20 +221,70 @@ public class DiscoverPage extends PageView {
         refreshExplore();
     }
 
-    /** explore 入口：列出带 exploreUrl 的书源，点击展示其分类（简单版）。 */
+    /**
+     * 书源集合指纹（廉价计算，不解析 JSON）：行数 + 启用数 + 所有 rawJson 长度和
+     * + 首/尾行 url 的 hashCode，经 31 进制混合成一个 long。任一书源的增删、启停、
+     * 内容长度变化或首尾顺序变化都会改变指纹；长度与首尾都不变的中间行内容替换是
+     * 已知的理论盲区（概率极低，且下次导入/启停任一书源即自愈），以此换取 onShown
+     * 只做一次 listAll + O(n) 长度求和、不再逐份 parse 的轻量检查。
+     */
+    private static long computeExploreFingerprint(List<SourceDao.SourceRow> rows) {
+        long fp = 0x2545F4914F6CDD1DL; // 非零种子，保证空集合指纹也不为 0（0 是「无缓存」哨兵）
+        int enabled = 0;
+        long rawLenSum = 0;
+        for (SourceDao.SourceRow row : rows) {
+            if (row.enabled) enabled++;
+            if (row.rawJson != null) rawLenSum += row.rawJson.length();
+        }
+        fp = fp * 31 + rows.size();
+        fp = fp * 31 + enabled;
+        fp = fp * 31 + rawLenSum;
+        fp = fp * 31 + (rows.isEmpty() || rows.get(0).url == null ? 0 : rows.get(0).url.hashCode());
+        fp = fp * 31 + (rows.isEmpty() || rows.get(rows.size() - 1).url == null
+                ? 0 : rows.get(rows.size() - 1).url.hashCode());
+        return fp == 0 ? 1 : fp;
+    }
+
+    /**
+     * explore 入口刷新：onShown 只触发本方法，真正的 listAll + 逐份 parse 全部移到
+     * App.io() 后台线程（1735 个书源时主线程同步 parse 是进页卡顿的根源）。
+     * 指纹未变且 exploreBox 已有内容时直接跳过；后台算完回主线程填充，填充前校验
+     * 刷新序号与指纹仍是最新，防止用户刚导入新源时旧结果覆盖新状态。
+     */
     private void refreshExplore() {
+        final int seq = ++exploreRefreshSeq;
+        final boolean hasContent = exploreBox.getChildCount() > 0;
+        App.io().execute(() -> {
+            List<SourceDao.SourceRow> rows = sourceDao.listAll();
+            final long fingerprint = computeExploreFingerprint(rows);
+            if (hasContent && fingerprint == sCachedExploreFingerprint) {
+                return; // 书源集合没变，入口列表已是最新，跳过 1735 份 JSON 的重解析
+            }
+            List<BookSource> withExplore = new ArrayList<>();
+            for (SourceDao.SourceRow row : rows) {
+                if (!row.enabled) continue;
+                try {
+                    BookSource s = BookSource.parse(row.rawJson);
+                    if (s.exploreUrl != null && !s.exploreUrl.trim().isEmpty()) withExplore.add(s);
+                } catch (Exception ignored) {
+                }
+            }
+            // 填充前再校验指纹仍是最新：解析期间若书源集合又变了（如刚导入新源），丢弃本次结果
+            long latest = computeExploreFingerprint(sourceDao.listAll());
+            if (latest != fingerprint) return;
+            final List<BookSource> result = withExplore;
+            App.onMain(() -> {
+                if (seq != exploreRefreshSeq) return; // 已有更新的刷新在途/完成，旧结果不覆盖
+                sCachedExploreFingerprint = fingerprint;
+                populateExplore(result);
+            });
+        });
+    }
+
+    /** 把已解析好的带 exploreUrl 的书源填进 exploreBox（只在主线程调用）。 */
+    private void populateExplore(List<BookSource> withExplore) {
         Context ctx = getContext();
         exploreBox.removeAllViews();
-        List<SourceDao.SourceRow> rows = sourceDao.listAll();
-        List<BookSource> withExplore = new ArrayList<>();
-        for (SourceDao.SourceRow row : rows) {
-            if (!row.enabled) continue;
-            try {
-                BookSource s = BookSource.parse(row.rawJson);
-                if (s.exploreUrl != null && !s.exploreUrl.trim().isEmpty()) withExplore.add(s);
-            } catch (Exception ignored) {
-            }
-        }
         if (withExplore.isEmpty()) return;
         exploreBox.addView(Widgets.sectionTitle(ctx, "分类入口"));
         for (BookSource s : withExplore) {
@@ -218,6 +323,7 @@ public class DiscoverPage extends PageView {
 
     /** 进入分类浏览：重置结果列表并加载第一页。 */
     private void openExplore(BookSource source, SourceEngine.ExploreKind kind) {
+        showResultMode();
         exploreMode = true;
         exploreSource = source;
         exploreKind = kind;
@@ -299,6 +405,7 @@ public class DiscoverPage extends PageView {
             return;
         }
 
+        showResultMode(); // 进入结果态：结果列表占满内容区（状态文案语义不变）
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
         final int token = ++searchToken;

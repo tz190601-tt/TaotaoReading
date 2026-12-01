@@ -192,6 +192,9 @@ public final class JsEngine {
             putStr(source, "bookSourceUrl", ctx.source.bookSourceUrl);
             putStr(source, "bookSourceName", ctx.source.bookSourceName);
             putStr(source, "bookSourceGroup", ctx.source.bookSourceGroup);
+            // Legado 的 source.key 即书源唯一标识，与 bookSourceUrl 同值
+            // （不少书源的 exploreUrl JS 用 var url = source.key 拼分类地址）
+            putStr(source, "key", ctx.source.bookSourceUrl);
         }
         ScriptableObject.putProperty(scope, "source", source);
 

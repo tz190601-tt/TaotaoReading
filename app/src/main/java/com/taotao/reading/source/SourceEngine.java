@@ -119,10 +119,14 @@ public final class SourceEngine {
      * 解析书源的发现分类，优先级：
      * 1) 书源 JSON 自带 exploreKinds 字段（数组 [{title,url}] 或单个对象）；
      * 2) exploreUrl 本身是 JSON 数组（Legado 常见写法）；
-     * 3) exploreUrl 是 JS（@js:/&lt;js&gt;），求值结果是 JSON 数组则解析、是普通
-     *    字符串则作为单个分类的 URL；
-     * 4) exploreUrl 是普通 URL 模板 → 单个「全部」分类。
-     * 无 exploreUrl 返回空列表。本方法只做本地解析（JS 求值除外），不发网络请求。
+     * 3) exploreUrl 是文本形态：每行一个「标题::url」（或纯 url），多个分类
+     *    也可用 {@code &&} 分隔（luanmuc 合集里普通型 exploreUrl 实际多为此形态）；
+     * 4) exploreUrl 是 JS（@js:/&lt;js&gt;），严格求值后按 2)/3) 解析结果；
+     *    求值失败或结果为空返回空列表——不把整段 JS 原文伪造成分类
+     *    （旧行为会生成一个 URL 为 JS 源码的「全部」分类，点开必然无数据）；
+     * 5) exploreUrl 是单个普通 URL 模板 → 单个「全部」分类。
+     * 无 exploreUrl 返回空列表。本方法只做本地解析（JS 求值除外），不主动发
+     * 网络请求（JS 内部调用 java.ajax 的属书源自身行为）。
      */
     public static List<ExploreKind> exploreKinds(BookSource src) {
         List<ExploreKind> out = new ArrayList<>();
@@ -131,6 +135,9 @@ public final class SourceEngine {
         }
         if (src.exploreKinds != null && !src.exploreKinds.trim().isEmpty()) {
             out.addAll(parseKindsJson(src.exploreKinds));
+            if (out.isEmpty()) {
+                out.addAll(parseKindsText(src.exploreKinds));
+            }
             if (!out.isEmpty()) {
                 return out;
             }
@@ -143,21 +150,94 @@ public final class SourceEngine {
         if (lower.startsWith("@js:") || lower.contains("<js>")) {
             RuleContext ctx = new RuleContext(src);
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
-            String evaluated = evalUrlJs(ctx, raw).trim();
-            if (evaluated.isEmpty()) {
+            String evaluated = evalUrlJsStrict(ctx, raw);
+            if (evaluated == null || evaluated.trim().isEmpty()) {
                 return out;
             }
+            evaluated = evaluated.trim();
             out.addAll(parseKindsJson(evaluated));
             if (out.isEmpty()) {
-                out.add(new ExploreKind("全部", evaluated));
+                out.addAll(parseKindsText(evaluated));
             }
             return out;
         }
         out.addAll(parseKindsJson(raw));
         if (out.isEmpty()) {
+            out.addAll(parseKindsText(raw));
+        }
+        if (out.isEmpty()) {
             out.add(new ExploreKind("全部", raw));
         }
         return out;
+    }
+
+    /**
+     * 文本形态的分类列表解析（Legado 常见写法）：以换行或 {@code &&} 分隔，
+     * 每段为「标题::url」或纯 url（标题缺省为「全部」）；url 为空的段跳过。
+     * 含 "::" 时 {@code &&} 视为分隔符；不含 "::" 时只按行拆分，避免把
+     * URL 查询串里的 {@code &&} 误拆。解析不出任何分类返回空列表。
+     */
+    static List<ExploreKind> parseKindsText(String text) {
+        List<ExploreKind> out = new ArrayList<>();
+        if (text == null) {
+            return out;
+        }
+        String t = text.trim();
+        if (t.isEmpty()) {
+            return out;
+        }
+        String[] segments = t.contains("::")
+                ? t.split("&&|\\r?\\n") : t.split("\\r?\\n");
+        for (String seg : segments) {
+            String s = seg.trim();
+            if (s.isEmpty()) {
+                continue;
+            }
+            int idx = s.indexOf("::");
+            if (idx >= 0) {
+                String title = s.substring(0, idx).trim();
+                String url = s.substring(idx + 2).trim();
+                if (!url.isEmpty()) {
+                    out.add(new ExploreKind(title.isEmpty() ? "全部" : title, url));
+                }
+            } else {
+                out.add(new ExploreKind("全部", s));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 严格版 URL JS 求值（仅供 exploreKinds）：JS 形态求值失败 / 结果为空
+     * 返回空串，绝不像 {@link #evalUrlJs} 那样回退原文——发现分类若把 JS
+     * 源码当 URL 就会造出点开无数据的假分类。非 JS 形态原样返回入参。
+     * {@code 前缀<js>...</js>} 形态只求值 JS 段并拼回前缀。
+     */
+    private static String evalUrlJsStrict(RuleContext ctx, String urlPart) {
+        if (urlPart == null) {
+            return "";
+        }
+        String t = urlPart.trim();
+        String lower = t.toLowerCase();
+        try {
+            if (lower.startsWith("@js:")) {
+                return JsEngine.stringify(ctx.js().eval(t.substring(4), null));
+            }
+            int jsStart = lower.indexOf("<js>");
+            int jsEnd = lower.lastIndexOf("</js>");
+            if (jsStart >= 0 && jsEnd > jsStart) {
+                String prefix = t.substring(0, jsStart);
+                String code = t.substring(jsStart + 4, jsEnd);
+                String evaluated = JsEngine.stringify(ctx.js().eval(code, null));
+                if (evaluated.isEmpty()) {
+                    return "";
+                }
+                return prefix + evaluated;
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+        return t;
     }
 
     /** 把 JSON 文本解析为分类列表：数组逐项取 title/name 与 url；单对象视为一个分类。 */
@@ -202,8 +282,52 @@ public final class SourceEngine {
     }
 
     /**
-     * 拉取某发现分类的第 page 页（从 1 起），按 ruleExplore 解析（字段与 ruleSearch
-     * 同名：bookList/name/author/intro/coverUrl/bookUrl/lastChapter/kind），
+     * 发现实际使用的规则组（Legado 行为）：ruleExplore 缺失或其 bookList
+     * 为空时回退 ruleSearch——合集里有 exploreUrl 却没 ruleExplore 的源
+     * 占三成左右，靠回退才能出数据。包内可见以便自测。
+     */
+    static Map<String, String> effectiveExploreRule(BookSource src) {
+        if (src == null) {
+            return null;
+        }
+        Map<String, String> rule = src.ruleExplore;
+        String bookList = rule == null ? null : rule.get("bookList");
+        if (bookList == null || bookList.trim().isEmpty()) {
+            return src.ruleSearch;
+        }
+        return rule;
+    }
+
+    /**
+     * 分类 URL 转绝对地址，但不破坏 Legado 的 URL 附加语法：
+     * JS 形态（{@code @js:} / 含 {@code <js>}) 原样交给 buildListRequest 求值；
+     * 带 {@code ,{...}} 请求选项后缀时只 resolve 逗号前的 URL 部分再拼回后缀
+     * （整串 resolve 会把后缀里的字符卷进路径）。{@code {{page}}} 等占位符
+     * 不受 resolve 影响，仍由 buildListRequest 替换。
+     */
+    static String resolveKindUrl(String baseUrl, String kindUrl) {
+        if (kindUrl == null) {
+            return "";
+        }
+        String t = kindUrl.trim();
+        if (t.isEmpty()) {
+            return "";
+        }
+        String lower = t.toLowerCase();
+        if (lower.startsWith("@js:") || lower.contains("<js>")) {
+            return t;
+        }
+        int optIdx = t.indexOf(",{");
+        if (optIdx > 0 && t.endsWith("}")) {
+            return resolve(baseUrl, t.substring(0, optIdx)) + t.substring(optIdx);
+        }
+        return resolve(baseUrl, t);
+    }
+
+    /**
+     * 拉取某发现分类的第 page 页（从 1 起），按发现规则解析（字段与 ruleSearch
+     * 同名：bookList/name/author/intro/coverUrl/bookUrl/lastChapter/kind；
+     * 规则组选择见 {@link #effectiveExploreRule}），
      * 规则管线与搜索完全一致（含 JS/XPath/JSONPath/@put/@get）。
      * 返回空列表表示无更多数据（分页到底）或规则缺失。
      *
@@ -212,7 +336,7 @@ public final class SourceEngine {
     public static List<SearchBook> explore(BookSource src, ExploreKind kind, int page)
             throws Exception {
         try {
-            Map<String, String> rule = src.ruleExplore;
+            Map<String, String> rule = effectiveExploreRule(src);
             String bookListRule = rule == null ? null : rule.get("bookList");
             List<SearchBook> out = new ArrayList<>();
             if (kind == null || kind.url == null || kind.url.trim().isEmpty()
@@ -222,7 +346,7 @@ public final class SourceEngine {
             RuleContext ctx = new RuleContext(src);
             ctx.page = Math.max(1, page);
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
-            String template = resolve(ctx.baseUrl, kind.url);
+            String template = resolveKindUrl(ctx.baseUrl, kind.url);
             RequestSpec spec = buildListRequest(ctx, src, template, "", ctx.page);
             Http.Response resp = doRequest(spec);
             String body = resp.body == null ? "" : resp.body;

@@ -2,6 +2,8 @@ package com.taotao.reading.ui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -21,12 +23,21 @@ import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
+import com.taotao.reading.util.ReplaceRuleImport;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Pattern;
 
 /** 全局净化规则管理：列表 / 启停 / 添加 / 编辑 / 删除。规则按列表顺序在正文显示前执行。 */
 public class ReplaceRulesActivity extends Activity {
+
+    // 本 Activity 自己的请求码（独立 Activity，不与 MainActivity 的常量共用）
+    private static final int REQ_IMPORT_RULES = 0x51;
+    private static final int REQ_EXPORT_RULES = 0x52;
 
     private ReplaceDao dao;
     private LinearLayout listBox;
@@ -124,6 +135,30 @@ public class ReplaceRulesActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         alp.topMargin = Dimen.dp(this, Design.SPACE_SECTION);
         content.addView(addBtn, alp);
+
+        // 导入/导出行：从文件导入 / 粘贴导入 / 导出（Legado 格式互通）
+        LinearLayout ioRow = new LinearLayout(this);
+        ioRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView fileBtn = Widgets.ghostButton(this, "从文件导入");
+        fileBtn.setOnClickListener(v -> startFileImport());
+        TextView pasteBtn = Widgets.ghostButton(this, "粘贴导入");
+        pasteBtn.setOnClickListener(v -> showPasteImportDialog());
+        TextView exportBtn = Widgets.ghostButton(this, "导出");
+        exportBtn.setOnClickListener(v -> startExport());
+        ioRow.addView(fileBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        midLp.leftMargin = Dimen.dp(this, 10);
+        ioRow.addView(pasteBtn, midLp);
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        expLp.leftMargin = Dimen.dp(this, 10);
+        ioRow.addView(exportBtn, expLp);
+        LinearLayout.LayoutParams iolp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        iolp.topMargin = Dimen.dp(this, 10);
+        content.addView(ioRow, iolp);
 
         setContentView(root);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -295,6 +330,130 @@ public class ReplaceRulesActivity extends Activity {
                         reload();
                     });
                 }));
+    }
+
+    // ------------------------------------------------------------------ 导入 / 导出
+
+    private void startFileImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/json", "text/plain", "text/*"});
+        startActivityForResult(intent, REQ_IMPORT_RULES);
+    }
+
+    private void startExport() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "replace_rules.json");
+        startActivityForResult(intent, REQ_EXPORT_RULES);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode == REQ_IMPORT_RULES) {
+            App.io().execute(() -> {
+                try {
+                    importText(readText(uri));
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
+                    App.onMain(() -> {
+                        if (!isFinishing()) Widgets.toastLong(this, "导入失败：" + msg);
+                    });
+                }
+            });
+        } else if (requestCode == REQ_EXPORT_RULES) {
+            App.io().execute(() -> {
+                try {
+                    String json = ReplaceRuleImport.toLegadoJson(dao.listAll());
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new Exception("无法写入文件");
+                        out.write(json.getBytes(StandardCharsets.UTF_8));
+                    }
+                    App.onMain(() -> {
+                        if (!isFinishing()) Widgets.toast(this, "已导出净化规则");
+                    });
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
+                    App.onMain(() -> {
+                        if (!isFinishing()) Widgets.toastLong(this, "导出失败：" + msg);
+                    });
+                }
+            });
+        }
+    }
+
+    /** 读文本文件（限 20MB，读法与 SourcesPage.handleImportResult 一致）。在后台线程调用。 */
+    private String readText(Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new Exception("无法打开文件");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 20 * 1024 * 1024) throw new Exception("文件过大");
+                bos.write(buf, 0, n);
+            }
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void showPasteImportDialog() {
+        EditText input = new EditText(this);
+        input.setHint("粘贴净化规则 JSON（Legado 格式，单个对象或数组）");
+        input.setTextSize(Design.TEXT_SUB);
+        input.setTextColor(Design.textPrimary);
+        input.setHintTextColor(Design.textTertiary);
+        input.setMinLines(6);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setBackground(Widgets.roundedBg(Design.surfaceAlt, Design.RADIUS_BUTTON, this));
+        int pad = Dimen.dp(this, 12);
+        input.setPadding(pad, pad, pad, pad);
+        new GlassDialog.Builder(this)
+                .title("粘贴导入净化规则")
+                .content(input)
+                .negative("取消", null)
+                .positive("导入", () -> {
+                    String text = input.getText() == null ? "" : input.getText().toString();
+                    App.io().execute(() -> importText(text));
+                })
+                .show();
+    }
+
+    /** 解析并逐条入库（在后台线程调用），完成后 toast 汇总并刷新列表。 */
+    private void importText(String text) {
+        ReplaceRuleImport.Result res = ReplaceRuleImport.parse(text);
+        int ok = 0;
+        for (ReplaceRule r : res.rules) {
+            if (dao.insert(r) > 0) {
+                ok++;
+            }
+        }
+        final int okCount = ok;
+        final int skipped = res.skippedInvalid + res.skippedScoped;
+        final int invalid = res.skippedInvalid;
+        final int scoped = res.skippedScoped;
+        App.onMain(() -> {
+            if (isFinishing()) return;
+            if (okCount == 0 && skipped == 0) {
+                Widgets.toastLong(this, "没有解析到有效净化规则，检查 JSON 格式");
+            } else if (skipped == 0) {
+                Widgets.toast(this, "导入成功 " + okCount + " 条");
+            } else {
+                Widgets.toastLong(this, "导入成功 " + okCount + " 条，跳过 " + skipped
+                        + " 条（非法 " + invalid + " 条，带作用范围 " + scoped + " 条）");
+            }
+            reload();
+        });
     }
 
     // ------------------------------------------------------------------ 小工具

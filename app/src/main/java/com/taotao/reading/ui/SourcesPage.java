@@ -24,13 +24,24 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** 书源页：导入（文件/粘贴）、启用停用、删除。本应用不内置任何书源。 */
 public class SourcesPage extends PageView {
 
+    /** group 为空/空白的书源归入此组，恒排最后。 */
+    private static final String UNGROUPED = "未分组";
+
     private final SourceDao sourceDao;
     private final List<SourceDao.SourceRow> rows = new ArrayList<>();
+    /** 展示列表：GroupHeader 与 SourceRow 混合，由 rebuildDisplay() 按 rows + 折叠状态重建。 */
+    private final List<Object> display = new ArrayList<>();
+    /** 已折叠的组名（内存状态，默认全部展开）。 */
+    private final Set<String> collapsedGroups = new HashSet<>();
     private ListView list;
     private SourceAdapter adapter;
     private LinearLayout emptyView;
@@ -118,6 +129,7 @@ public class SourcesPage extends PageView {
             App.onMain(() -> {
                 rows.clear();
                 rows.addAll(all);
+                rebuildDisplay();
                 adapter.notifyDataSetChanged();
                 long enabled = all.stream().filter(r -> r.enabled).count();
                 countText.setText(all.isEmpty() ? "尚未导入书源"
@@ -239,23 +251,143 @@ public class SourcesPage extends PageView {
                 });
     }
 
+    // ---------- 分组 ----------
+
+    /** 组头行数据。 */
+    private static final class GroupHeader {
+        final String group;
+        final int count;
+
+        GroupHeader(String group, int count) {
+            this.group = group;
+            this.count = count;
+        }
+    }
+
+    private static String groupNameOf(SourceDao.SourceRow r) {
+        return r.group == null || r.group.trim().isEmpty() ? UNGROUPED : r.group.trim();
+    }
+
+    /**
+     * 按组重建展示列表：组顺序 = 在 rows 中首次出现顺序，「未分组」恒排最后；
+     * 折叠的组只保留组头行。rows 或折叠状态变化后调用。
+     */
+    private void rebuildDisplay() {
+        display.clear();
+        Map<String, List<SourceDao.SourceRow>> byGroup = new LinkedHashMap<>();
+        for (SourceDao.SourceRow r : rows) {
+            String g = groupNameOf(r);
+            List<SourceDao.SourceRow> bucket = byGroup.get(g);
+            if (bucket == null) {
+                bucket = new ArrayList<>();
+                byGroup.put(g, bucket);
+            }
+            bucket.add(r);
+        }
+        List<String> order = new ArrayList<>(byGroup.keySet());
+        if (order.remove(UNGROUPED)) {
+            order.add(UNGROUPED);
+        }
+        for (String g : order) {
+            List<SourceDao.SourceRow> bucket = byGroup.get(g);
+            display.add(new GroupHeader(g, bucket.size()));
+            if (!collapsedGroups.contains(g)) {
+                display.addAll(bucket);
+            }
+        }
+    }
+
+    private void toggleGroup(String group) {
+        if (!collapsedGroups.remove(group)) {
+            collapsedGroups.add(group);
+        }
+        rebuildDisplay();
+        adapter.notifyDataSetChanged();
+    }
+
     // ---------- 列表 ----------
 
+    private static final class HeaderHolder {
+        TextView label;
+        TextView arrow;
+    }
+
+    private static final class SourceHolder {
+        TextView name;
+        TextView url;
+        Switch toggle;
+        android.widget.ImageView delIcon;
+    }
+
     private class SourceAdapter extends BaseAdapter {
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_SOURCE = 1;
+
         private final Context ctx;
 
         SourceAdapter(Context ctx) { this.ctx = ctx; }
 
-        @Override public int getCount() { return rows.size(); }
-        @Override public Object getItem(int position) { return rows.get(position); }
+        @Override public int getCount() { return display.size(); }
+        @Override public Object getItem(int position) { return display.get(position); }
         @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return 2; }
+
+        @Override
+        public int getItemViewType(int position) {
+            return display.get(position) instanceof GroupHeader ? TYPE_HEADER : TYPE_SOURCE;
+        }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            if (getItemViewType(position) == TYPE_HEADER) {
+                return headerView((GroupHeader) display.get(position), convertView);
+            }
+            return sourceView((SourceDao.SourceRow) display.get(position), convertView);
+        }
+
+        private View headerView(final GroupHeader h, View convertView) {
             LinearLayout row;
-            TextView name, url;
-            Switch toggle;
-            if (convertView == null) {
+            HeaderHolder holder;
+            if (convertView != null && convertView.getTag() instanceof HeaderHolder) {
+                row = (LinearLayout) convertView;
+                holder = (HeaderHolder) convertView.getTag();
+            } else {
+                // convertView 为 null 或是书源行（类型不匹配）→ 新建组头行
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_CARD));
+                row.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10),
+                        Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10));
+                row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.setClickable(true);
+                holder = new HeaderHolder();
+                holder.label = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
+                holder.label.setMaxLines(1);
+                holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(holder.label, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                holder.arrow = Widgets.text(ctx, "", 15, Design.textSecondary, false);
+                holder.arrow.setGravity(Gravity.CENTER);
+                row.addView(holder.arrow);
+                row.setTag(holder);
+            }
+            boolean collapsed = collapsedGroups.contains(h.group);
+            holder.label.setText(h.group + "（" + h.count + " 个）");
+            holder.arrow.setText(collapsed ? "▸" : "▾");
+            row.setOnClickListener(v -> toggleGroup(h.group));
+            return row;
+        }
+
+        private View sourceView(final SourceDao.SourceRow r, View convertView) {
+            LinearLayout row;
+            SourceHolder holder;
+            if (convertView != null && convertView.getTag() instanceof SourceHolder) {
+                row = (LinearLayout) convertView;
+                holder = (SourceHolder) convertView.getTag();
+            } else {
+                // convertView 为 null 或是组头行（类型不匹配）→ 新建书源行
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
@@ -265,55 +397,45 @@ public class SourcesPage extends PageView {
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+                holder = new SourceHolder();
                 LinearLayout texts = new LinearLayout(ctx);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
-                name.setMaxLines(1);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                name.setTag("name");
-                url = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
-                url.setMaxLines(1);
-                url.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                url.setTag("url");
-                texts.addView(name);
+                holder.name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
+                holder.name.setMaxLines(1);
+                holder.name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                holder.url = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+                holder.url.setMaxLines(1);
+                holder.url.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                texts.addView(holder.name);
                 LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 ulp.topMargin = Dimen.dp(ctx, 2);
-                texts.addView(url, ulp);
+                texts.addView(holder.url, ulp);
                 row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-                toggle = new Switch(ctx);
-                toggle.setTag("toggle");
-                row.addView(toggle);
+                holder.toggle = new Switch(ctx);
+                row.addView(holder.toggle);
 
-                android.widget.ImageView delIcon = new android.widget.ImageView(ctx);
-                delIcon.setImageDrawable(Icons.of(ctx, Icons.TRASH, Design.danger, 20));
-                delIcon.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, 18));
-                delIcon.setClickable(true);
-                delIcon.setTag("delIcon");
+                holder.delIcon = new android.widget.ImageView(ctx);
+                holder.delIcon.setImageDrawable(Icons.of(ctx, Icons.TRASH, Design.danger, 20));
+                holder.delIcon.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, 18));
+                holder.delIcon.setClickable(true);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         Dimen.dp(ctx, 36), Dimen.dp(ctx, 36));
-                delIcon.setPadding(Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8));
-                row.addView(delIcon, dlp);
-            } else {
-                row = (LinearLayout) convertView;
-                name = (TextView) row.findViewWithTag("name");
-                url = (TextView) row.findViewWithTag("url");
-                toggle = (Switch) row.findViewWithTag("toggle");
+                holder.delIcon.setPadding(Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8));
+                row.addView(holder.delIcon, dlp);
+                row.setTag(holder);
             }
-            SourceDao.SourceRow r = rows.get(position);
-            name.setText(r.name == null || r.name.isEmpty() ? "(未命名书源)" : r.name);
-            url.setText(r.url == null ? "" : r.url);
-            toggle.setOnCheckedChangeListener(null);
-            toggle.setChecked(r.enabled);
-            toggle.setOnCheckedChangeListener((btn, checked) -> {
+            holder.name.setText(r.name == null || r.name.isEmpty() ? "(未命名书源)" : r.name);
+            holder.url.setText(r.url == null ? "" : r.url);
+            holder.toggle.setOnCheckedChangeListener(null);
+            holder.toggle.setChecked(r.enabled);
+            holder.toggle.setOnCheckedChangeListener((btn, checked) -> {
                 r.enabled = checked;
                 App.io().execute(() -> sourceDao.setEnabled(r.url, checked));
                 Widgets.toast(ctx, checked ? "已启用" : "已停用");
             });
-            android.widget.ImageView delIcon =
-                    (android.widget.ImageView) row.findViewWithTag("delIcon");
-            delIcon.setOnClickListener(v -> confirmDelete(r));
+            holder.delIcon.setOnClickListener(v -> confirmDelete(r));
             return row;
         }
     }
