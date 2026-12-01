@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -144,6 +145,9 @@ public final class GlassDialog {
             }
             if (contentView != null) {
                 // message 与 content 二选一，content 优先
+                if (contentView instanceof EditText) {
+                    capInputHeight((EditText) contentView);
+                }
                 LinearLayout.LayoutParams lp = matchWrap();
                 if (hasHeader) lp.topMargin = Dimen.dp(ctx, 10);
                 if (contentView.getParent() instanceof android.view.ViewGroup) {
@@ -219,6 +223,27 @@ public final class GlassDialog {
             }
             d.show();
             return d;
+        }
+
+        /**
+         * 输入型对话框统一限高：多行 EditText 默认按全文高度膨胀，长文本粘贴
+         * （实测 2294 字符）会把按钮行挤出窗口、按钮点不到，还伴随全文反复
+         * 测量引发的卡顿/ANR。在组件层给直传的 EditText 限高（屏幕高 40%）
+         * 并开启内部滚动，保证按钮行永远可见，所有调用方受益。
+         * 单行输入（maxLines==1 / 单行输入类型）高度本就有界，不处理。
+         */
+        private void capInputHeight(EditText et) {
+            try {
+                if (et.getMaxLines() == 1) return;
+                int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.4f);
+                et.setMaxHeight(maxH);
+                et.setVerticalScrollBarEnabled(true);
+                et.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+                et.setMovementMethod(
+                        android.text.method.ScrollingMovementMethod.getInstance());
+            } catch (Throwable ignored) {
+                // 限高失败不应让弹窗崩溃，最坏退回原有膨胀行为
+            }
         }
 
         private GradientDrawable cardBackground() {

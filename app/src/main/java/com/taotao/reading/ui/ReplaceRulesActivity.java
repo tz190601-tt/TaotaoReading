@@ -2,6 +2,7 @@ package com.taotao.reading.ui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -28,6 +29,7 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.PatternPreview;
 import com.taotao.reading.util.ReplaceRuleImport;
+import com.taotao.reading.util.TextTruncate;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -276,7 +278,9 @@ public class ReplaceRulesActivity extends Activity {
         String p = PatternPreview.preview(r.pattern);
         String rep = PatternPreview.preview(r.replacement);
         String s = p + "  →  " + (rep.isEmpty() ? "（删除）" : rep);
-        return s.length() > 60 ? s.substring(0, 60) + "…" : s;
+        // 截断必须代理安全：按 60 码元硬截断曾切断表情代理对产生孤代理
+        // （坏字形 + 无障碍读取抛 Bad surrogate pair），统一走 TextTruncate
+        return TextTruncate.ellipsize(s, 60);
     }
 
     private void toggleEnabled(final ReplaceRule r) {
@@ -401,7 +405,12 @@ public class ReplaceRulesActivity extends Activity {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES,
                 new String[]{"application/json", "text/plain", "text/*"});
-        startActivityForResult(intent, REQ_IMPORT_RULES);
+        try {
+            startActivityForResult(intent, REQ_IMPORT_RULES);
+        } catch (ActivityNotFoundException e) {
+            // 无 DocumentsUI 的设备上没有文件选择器可调起，提示即可，绝不闪退
+            Widgets.toastLong(this, "这台设备没有文件选择器，无法打开导入");
+        }
     }
 
     private void startExport() {
@@ -409,7 +418,11 @@ public class ReplaceRulesActivity extends Activity {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
         intent.putExtra(Intent.EXTRA_TITLE, "replace_rules.json");
-        startActivityForResult(intent, REQ_EXPORT_RULES);
+        try {
+            startActivityForResult(intent, REQ_EXPORT_RULES);
+        } catch (ActivityNotFoundException e) {
+            Widgets.toastLong(this, "这台设备没有文件选择器，无法打开导出");
+        }
     }
 
     @Override

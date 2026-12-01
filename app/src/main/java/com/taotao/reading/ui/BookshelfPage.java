@@ -1,6 +1,7 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -243,7 +244,12 @@ public class BookshelfPage extends PageView {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES,
                 new String[]{"text/plain", "text/*", "application/epub+zip"});
-        ((Activity) ctx).startActivityForResult(intent, MainActivity.REQ_IMPORT_TXT);
+        try {
+            ((Activity) ctx).startActivityForResult(intent, MainActivity.REQ_IMPORT_TXT);
+        } catch (ActivityNotFoundException e) {
+            // 无 DocumentsUI 的设备上没有文件选择器可调起，提示即可，绝不闪退
+            Widgets.toastLong(ctx, "这台设备没有文件选择器，无法打开导入");
+        }
     }
 
     public void handleImportResult(Uri uri) {
