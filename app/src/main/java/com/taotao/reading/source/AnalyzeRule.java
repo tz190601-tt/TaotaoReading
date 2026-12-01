@@ -35,9 +35,12 @@ import java.util.regex.Pattern;
  *   <li>JSON：{@code $.} 开头或 {@code @json:} 前缀的 JSONPath 子集。</li>
  *   <li>正则：{@code :} 开头的 AllInOne 模式，仅 getString 支持，取第 1 捕获组。</li>
  *   <li>JS（Rhino，见 {@link JsEngine}）：整段 {@code @js:} / {@code <js>...</js>}、
- *       规则尾部追加的 {@code <js>...</js>}（对前段结果再加工）、整段
- *       {@code {{...}}} 表达式、以及规则文本中内嵌的 {@code {{...}}} 表达式替换。
- *       JS 绑定 result 为当前结果，失败 / 超时按空结果处理，不影响其他规则段。</li>
+ *       规则尾部追加的 {@code <js>...</js>} 或 {@code @js:} 段（对前段结果再加工，
+ *       {@code @js:} 可与前段以换行分隔、其后多行均为脚本）、{@code </js>} 后
+ *       还可继续接规则链、整段 {@code {{...}}} 表达式、以及规则文本中内嵌的
+ *       {@code {{...}}} 表达式替换。
+ *       JS 绑定 result 为当前结果（并预绑定别名 r=result），失败 / 超时按空结果
+ *       处理，不影响其他规则段。</li>
  *   <li>变量（Legado 语义）：{@code @put:{key:规则,...}} 在链中任意位置执行——
  *       逐项以当前 base 求值并存入 {@link RuleContext#vars}（与 {@code java.put/get}
  *       共用同一变量表，生命周期为一次书源操作），@put 段本身被剥除不影响主结果，
@@ -155,6 +158,40 @@ public final class AnalyzeRule {
             // 规则引擎对外永不抛异常
         }
         return empty;
+    }
+
+    /**
+     * 形如 HTML 标签的片段（仅用于「是否含标签」判定）：标签名后必须是
+     * {@code >}、{@code />} 或合语法的属性串（属性名 + 可选的引号/无引号值），
+     * 避免把 {@code a<b 与 c>d} 这类纯文本里的尖括号误判为标签。
+     */
+    private static final Pattern HTML_TAG_LIKE = Pattern.compile(
+            "</?[A-Za-z][A-Za-z0-9-]*"
+                    + "(\\s+[A-Za-z_:][\\w:.-]*(\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s\"'=<>`]+))?)*"
+                    + "\\s*/?>");
+
+    /**
+     * 展示文本的 HTML 清洗：结果含 HTML 标签时用 jsoup 解析取纯文本
+     * （去标签留内容、合并全部空白为单个空格）；不含标签时原样返回。
+     * 保守策略：只有出现「{@code <} 紧跟字母且后续有 {@code >}」的标签样式
+     * 才判定为 HTML，纯文本里的数学不等号（如 {@code 3 < 5}、{@code a<b}）
+     * 不会被误伤。供 SourceEngine 在组装 SearchBook / BookDetail 的展示
+     * 字段（name / author / intro / kind / lastChapter 等）时统一调用；
+     * 正文 content 不走这里（正文有自己的 htmlToText 管线）。
+     */
+    public static String stripHtml(String s) {
+        if (s == null) {
+            return "";
+        }
+        if (!HTML_TAG_LIKE.matcher(s).find()) {
+            return s;
+        }
+        try {
+            String text = Jsoup.parseBodyFragment(s).body().wholeText();
+            return text.replaceAll("\\s+", " ").trim();
+        } catch (Exception e) {
+            return s;
+        }
     }
 
     /**
@@ -357,17 +394,21 @@ public final class AnalyzeRule {
         if (wholeExpr != null) {
             return JsEngine.stringify(ctx.js().evalExpr(wholeExpr, base));
         }
-        // JS 段（整段 @js:/<js>，或普通规则 + 尾部 <js>）
+        // JS 段（整段 @js:/<js>，或普通规则 + 尾部 <js> / 尾部 @js:）
         JsParts js = splitJs(r);
         if (js != null) {
             Object result;
             if (js.prefix.isEmpty()) {
                 result = base;
             } else {
-                result = evalPlainString(ctx, base,
+                result = evalJsPrefixString(ctx, base,
                         substituteTemplates(ctx, base, js.prefix).text);
             }
-            return JsEngine.stringify(ctx.js().eval(js.code, result));
+            Object value = ctx.js().eval(js.code, result);
+            if (!js.suffix.isEmpty()) {
+                return evalSingleString(ctx, value, js.suffix);
+            }
+            return JsEngine.stringify(value);
         }
         // 内嵌 {{...}} 替换（URL 构造类规则可能整体变为字面量）
         TemplateResult tr = substituteTemplates(ctx, base, r);
@@ -438,10 +479,18 @@ public final class AnalyzeRule {
             if (js.prefix.isEmpty()) {
                 result = base;
             } else {
-                result = evalPlainElements(ctx, base,
-                        substituteTemplates(ctx, base, js.prefix).text);
+                String prefixRule = substituteTemplates(ctx, base, js.prefix).text;
+                // 前缀以文本提取器结尾时 JS 入参应是字符串（与 getString 语义一致），
+                // 否则给元素列表（脚本可继续 select 等）
+                result = prefixEndsWithExtractor(prefixRule)
+                        ? evalJsPrefixString(ctx, base, prefixRule)
+                        : evalPlainElements(ctx, base, prefixRule);
             }
-            return jsToElements(ctx.js().eval(js.code, result));
+            Object value = ctx.js().eval(js.code, result);
+            if (!js.suffix.isEmpty()) {
+                return evalSingleElements(ctx, value, js.suffix);
+            }
+            return jsToElements(value);
         }
         TemplateResult tr = substituteTemplates(ctx, base, r);
         if (tr.literal) {
@@ -512,7 +561,11 @@ public final class AnalyzeRule {
                         substituteTemplates(ctx, base, js.prefix).text);
                 result = prefixResult;
             }
-            return jsToStrings(ctx.js().eval(js.code, result));
+            Object value = ctx.js().eval(js.code, result);
+            if (!js.suffix.isEmpty()) {
+                return evalSingleStrings(ctx, value, js.suffix);
+            }
+            return jsToStrings(value);
         }
         TemplateResult tr = substituteTemplates(ctx, base, r);
         if (tr.literal) {
@@ -958,10 +1011,12 @@ public final class AnalyzeRule {
     // JS 规则处理（@js: / <js> / {{...}}）
     // ------------------------------------------------------------------
 
-    /** JS 拆分结果：prefix 为 JS 之前的普通规则（可为空），code 为 JS 代码。 */
+    /** JS 拆分结果：prefix 为 JS 之前的普通规则（可为空），code 为 JS 代码，
+     * suffix 为 {@code </js>} 之后剩余的规则链（可为空，继续对 JS 结果求值）。 */
     private static class JsParts {
         String prefix = "";
         String code = "";
+        String suffix = "";
     }
 
     /**
@@ -1008,7 +1063,11 @@ public final class AnalyzeRule {
 
     /**
      * 拆分 JS 段：{@code @js:code}、{@code <js>code</js>}、
-     * {@code prefix<js>code</js>} 三种形态。无 JS 段返回 null。
+     * {@code prefix<js>code</js>}，以及 Legado 常见的「前段规则 + 尾部
+     * {@code @js:}」形态——{@code @js:} 可跟在前段规则之后（以换行分隔，
+     * 如 {@code id.article@p@html\n@js:...多行脚本}，或直接作为链步
+     * {@code ...@html@js:...}），其后全部文本（含多行）都是 JS 代码，
+     * 入参为前段规则的结果。无 JS 段返回 null。
      */
     private static JsParts splitJs(String rule) {
         if (rule == null) {
@@ -1021,18 +1080,87 @@ public final class AnalyzeRule {
             parts.code = r.substring(4);
             return parts;
         }
-        int start = lower.indexOf("<js>");
-        if (start < 0) {
-            return null;
+        int lt = lower.indexOf("<js>");
+        int at = indexOfTrailingJs(r, lower);
+        if (lt >= 0 && (at < 0 || lt < at)) {
+            int end = lower.indexOf("</js>", lt);
+            if (end < 0) {
+                return null;
+            }
+            JsParts parts = new JsParts();
+            parts.prefix = r.substring(0, lt).trim();
+            parts.code = r.substring(lt + 4, end);
+            parts.suffix = r.substring(end + 5).trim();
+            return parts;
         }
-        int end = lower.indexOf("</js>", start);
-        if (end < 0) {
-            return null;
+        if (at >= 0) {
+            JsParts parts = new JsParts();
+            parts.prefix = r.substring(0, at).trim();
+            parts.code = r.substring(at + 4);
+            return parts;
         }
-        JsParts parts = new JsParts();
-        parts.prefix = r.substring(0, start).trim();
-        parts.code = r.substring(start + 4, end);
-        return parts;
+        return null;
+    }
+
+    /**
+     * 找尾部 {@code @js:} 段的起始下标（不含规则开头位置）。接受条件：
+     * 前缀 trim 后非空、引号成对（避免误伤字符串内容）、{@code @} 前一字符
+     * 不是 {@code /} 或引号（避免误伤 URL / 属性值）。找不到返回 -1。
+     */
+    private static int indexOfTrailingJs(String r, String lower) {
+        int idx = lower.indexOf("@js:", 1);
+        while (idx > 0) {
+            String prefix = r.substring(0, idx);
+            char prev = r.charAt(idx - 1);
+            if (!prefix.trim().isEmpty() && prev != '/' && prev != '"' && prev != '\''
+                    && quotesBalanced(prefix)) {
+                return idx;
+            }
+            idx = lower.indexOf("@js:", idx + 1);
+        }
+        return -1;
+    }
+
+    /** 规则最后一个 {@code @} 步骤是否为文本类提取器（text/html/textNodes/ownText）。 */
+    private static boolean prefixEndsWithExtractor(String rule) {
+        if (rule == null) {
+            return false;
+        }
+        String p = rule.trim();
+        int at = p.lastIndexOf('@');
+        if (at < 0) {
+            return false;
+        }
+        return TEXT_EXTRACTORS.contains(p.substring(at + 1).trim().toLowerCase());
+    }
+
+    /**
+     * JS 段前缀规则的字符串求值：前缀以文本提取器结尾时（如正文规则
+     * {@code id.article@p@html}），把全部命中元素提取后以换行拼接为一个
+     * 字符串作为 JS 入参——只取首个元素会让多段正文在 @js 加工时丢段；
+     * 其余形态与普通单值字符串求值一致（取首个非空）。
+     */
+    private static Object evalJsPrefixString(RuleContext ctx, Object base, String prefixRule) {
+        if (prefixEndsWithExtractor(prefixRule)) {
+            List<String> parts = evalPlainStrings(ctx, base, prefixRule);
+            return String.join("\n", parts);
+        }
+        return evalPlainString(ctx, base, prefixRule);
+    }
+
+    /** 粗略判断文本中单/双引号是否成对（忽略转义，仅用于 @js: 边界启发）。 */
+    private static boolean quotesBalanced(String s) {
+        int single = 0;
+        int dbl = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\'') {
+                single++;
+            } else if (c == '"') {
+                dbl++;
+            }
+        }
+        return single % 2 == 0 && dbl % 2 == 0;
     }
 
     /** {{...}} 替换结果：literal=true 表示整条规则应按字面量字符串返回。 */

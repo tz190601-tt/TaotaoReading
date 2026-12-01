@@ -86,6 +86,7 @@ public final class SourceEngine {
                 book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
                 book.sourceUrl = src.bookSourceUrl;
                 book.sourceName = src.bookSourceName;
+                cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
                     continue;
                 }
@@ -95,6 +96,36 @@ public final class SourceEngine {
         } catch (Exception e) {
             throw new Exception("书源[" + srcName(src) + "]搜索失败: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * 展示字段统一 HTML 清洗：name / author / intro / kind / lastChapter
+     * 若含 HTML 标签（如详情 intro 规则用了 {@code @html} 提取器，取到
+     * {@code <span>最新章节：</span><a ...>第29章</a>} 这类带标签内容），
+     * 用 {@link AnalyzeRule#stripHtml} 去标签留纯文本。URL 类字段不清洗；
+     * 正文 content 不走这里（有自己的 htmlToText 管线）。
+     */
+    static void cleanDisplayFields(SearchBook book) {
+        if (book == null) {
+            return;
+        }
+        book.name = AnalyzeRule.stripHtml(book.name);
+        book.author = AnalyzeRule.stripHtml(book.author);
+        book.intro = AnalyzeRule.stripHtml(book.intro);
+        book.lastChapter = AnalyzeRule.stripHtml(book.lastChapter);
+        book.kind = AnalyzeRule.stripHtml(book.kind);
+    }
+
+    /** 详情版展示字段清洗，字段集与 {@link #cleanDisplayFields(SearchBook)} 一致。 */
+    static void cleanDisplayFields(BookDetail detail) {
+        if (detail == null) {
+            return;
+        }
+        detail.name = AnalyzeRule.stripHtml(detail.name);
+        detail.author = AnalyzeRule.stripHtml(detail.author);
+        detail.intro = AnalyzeRule.stripHtml(detail.intro);
+        detail.lastChapter = AnalyzeRule.stripHtml(detail.lastChapter);
+        detail.kind = AnalyzeRule.stripHtml(detail.kind);
     }
 
     // ------------------------------------------------------------------
@@ -368,6 +399,7 @@ public final class SourceEngine {
                 book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
                 book.sourceUrl = src.bookSourceUrl;
                 book.sourceName = src.bookSourceName;
+                cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
                     continue;
                 }
@@ -405,6 +437,7 @@ public final class SourceEngine {
                     detail.intro = applySourceReplace(detail.intro, rr);
                 }
             }
+            cleanDisplayFields(detail);
             return detail;
         }
         try {
@@ -444,6 +477,8 @@ public final class SourceEngine {
             if (replaceRegex != null && !replaceRegex.isEmpty() && !detail.intro.isEmpty()) {
                 detail.intro = applySourceReplace(detail.intro, replaceRegex);
             }
+            // 展示字段统一去 HTML（intro 规则常用 @html，会带标签原文）
+            cleanDisplayFields(detail);
             return detail;
         } catch (Exception e) {
             throw new Exception("书源[" + srcName(src) + "]详情抓取失败: " + e.getMessage(), e);

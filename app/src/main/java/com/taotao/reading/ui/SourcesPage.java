@@ -19,6 +19,7 @@ import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
+import com.taotao.reading.util.Prefs;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -36,11 +37,23 @@ public class SourcesPage extends PageView {
     /** group 为空/空白的书源归入此组，恒排最后。 */
     private static final String UNGROUPED = "未分组";
 
+    /**
+     * 分组折叠状态的 SharedPreferences key 前缀：完整 key = 前缀 + 组名，值为 boolean
+     * （true=折叠）。存于 Prefs 的 taotao_settings 文件。未记录过的组默认 false=展开，
+     * 与旧版默认行为一致。组被删除/改名后残留的记录无害，不做清理。
+     */
+    private static final String PREF_KEY_GROUP_COLLAPSED = "src_group_collapsed_";
+
     private final SourceDao sourceDao;
     private final List<SourceDao.SourceRow> rows = new ArrayList<>();
     /** 展示列表：GroupHeader 与 SourceRow 混合，由 rebuildDisplay() 按 rows + 折叠状态重建。 */
     private final List<Object> display = new ArrayList<>();
-    /** 已折叠的组名（内存状态，默认全部展开）。 */
+    /**
+     * 已折叠的组名（内存缓存）。权威来源是 SharedPreferences：
+     * rebuildDisplay() 每次重建展示列表前都会按持久化值刷新本集合，
+     * toggleGroup() 切换时先写回持久化再刷新，因此切 Tab 重渲染、
+     * 页面/进程重建都不会丢失折叠状态。
+     */
     private final Set<String> collapsedGroups = new HashSet<>();
     private ListView list;
     private SourceAdapter adapter;
@@ -268,6 +281,16 @@ public class SourcesPage extends PageView {
         return r.group == null || r.group.trim().isEmpty() ? UNGROUPED : r.group.trim();
     }
 
+    /** 读某组的持久化折叠状态；无记录时默认 false（展开），保持旧版默认行为。 */
+    private boolean isGroupCollapsedPersisted(String group) {
+        return Prefs.getBool(getContext(), PREF_KEY_GROUP_COLLAPSED + group, false);
+    }
+
+    /** 立即持久化某组的折叠状态（apply 异步落盘，进程被杀前系统会尽量刷盘）。 */
+    private void persistGroupCollapsed(String group, boolean collapsed) {
+        Prefs.putBool(getContext(), PREF_KEY_GROUP_COLLAPSED + group, collapsed);
+    }
+
     /**
      * 按组重建展示列表：组顺序 = 在 rows 中首次出现顺序，「未分组」恒排最后；
      * 折叠的组只保留组头行。rows 或折叠状态变化后调用。
@@ -288,6 +311,14 @@ public class SourcesPage extends PageView {
         if (order.remove(UNGROUPED)) {
             order.add(UNGROUPED);
         }
+        // 每次重建都以 SharedPreferences 为准刷新折叠缓存：
+        // onShown()->reload() 的重渲染、页面重建、杀进程重启后都恢复上次的折叠状态。
+        collapsedGroups.clear();
+        for (String g : order) {
+            if (isGroupCollapsedPersisted(g)) {
+                collapsedGroups.add(g);
+            }
+        }
         for (String g : order) {
             List<SourceDao.SourceRow> bucket = byGroup.get(g);
             display.add(new GroupHeader(g, bucket.size()));
@@ -298,8 +329,13 @@ public class SourcesPage extends PageView {
     }
 
     private void toggleGroup(String group) {
-        if (!collapsedGroups.remove(group)) {
+        // 以持久化值为准取反并立即写回，再重建展示列表（rebuildDisplay 会再同步一次缓存）。
+        boolean collapsed = !isGroupCollapsedPersisted(group);
+        persistGroupCollapsed(group, collapsed);
+        if (collapsed) {
             collapsedGroups.add(group);
+        } else {
+            collapsedGroups.remove(group);
         }
         rebuildDisplay();
         adapter.notifyDataSetChanged();

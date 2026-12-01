@@ -23,6 +23,7 @@ import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
+import com.taotao.reading.util.PatternPreview;
 import com.taotao.reading.util.ReplaceRuleImport;
 
 import java.io.ByteArrayOutputStream;
@@ -220,8 +221,9 @@ public class ReplaceRulesActivity extends Activity {
     }
 
     private static String summaryOf(ReplaceRule r) {
-        String p = r.pattern == null ? "" : r.pattern;
-        String rep = r.replacement == null ? "" : r.replacement;
+        // 仅显示层转可读预览（\\uXXXX 解码、不可见字符占位），存储值不变；preview(null) 返回 ""
+        String p = PatternPreview.preview(r.pattern);
+        String rep = PatternPreview.preview(r.replacement);
         String s = p + "  →  " + (rep.isEmpty() ? "（删除）" : rep);
         return s.length() > 60 ? s.substring(0, 60) + "…" : s;
     }

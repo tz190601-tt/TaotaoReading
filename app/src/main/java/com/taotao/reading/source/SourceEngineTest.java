@@ -460,6 +460,93 @@ public class SourceEngineTest {
                 + "\"bookSourceName\":\"无发现源\"}");
         check("无 exploreUrl 返回空分类", SourceEngine.exploreKinds(kindSrc5).isEmpty());
 
+        // --- stripHtml：展示字段 HTML 清洗（详情 intro 用 @html 时会带标签） ---
+        checkEq("stripHtml 去标签留内容（QQ阅读 intro 形态）",
+                "最新章节：第29章 一本关于爱与孤独的童话。",
+                AnalyzeRule.stripHtml("<span data-v-13532def>最新章节：</span>"
+                        + "<a title=\"小王子 第29章\" href=\"//book.qq.com/book-read/1/29\">第29章</a>"
+                        + " 一本关于爱与孤独的童话。"));
+        checkEq("stripHtml 块级标签合并空白", "第一段 第二段",
+                AnalyzeRule.stripHtml("<p>第一段</p>\n<p>  第二段 </p>"));
+        checkEq("stripHtml 纯文本不等号不误伤", "价格 3 < 5 且 10 > 2",
+                AnalyzeRule.stripHtml("价格 3 < 5 且 10 > 2"));
+        checkEq("stripHtml 无闭合尖括号不误伤", "a<b 与 c>d",
+                AnalyzeRule.stripHtml("a<b 与 c>d"));
+        checkEq("stripHtml 普通纯文本原样", "斗破苍穹",
+                AnalyzeRule.stripHtml("斗破苍穹"));
+        checkEq("stripHtml null 返回空", "", AnalyzeRule.stripHtml(null));
+        // SourceEngine 组装层清洗（search/explore/fetchDetail 共用）
+        SearchBook dirty = new SearchBook();
+        dirty.name = "<b>小王子</b>";
+        dirty.author = "安托万·德·<i>圣-埃克苏佩里</i>";
+        dirty.intro = "<span data-v-13532def>最新章节：</span><a href=\"//book.qq.com/x\">第29章</a> 童话。";
+        dirty.lastChapter = "<a href=\"/c/29\">第29章</a>";
+        dirty.kind = "<span>童话</span>·<span>经典</span>";
+        dirty.bookUrl = "https://book.qq.com/book-detail/1?a=1&b=2";
+        SourceEngine.cleanDisplayFields(dirty);
+        checkEq("组装层清洗 name", "小王子", dirty.name);
+        checkEq("组装层清洗 author", "安托万·德·圣-埃克苏佩里", dirty.author);
+        checkEq("组装层清洗 intro", "最新章节：第29章 童话。", dirty.intro);
+        checkEq("组装层清洗 lastChapter", "第29章", dirty.lastChapter);
+        checkEq("组装层清洗 kind", "童话·经典", dirty.kind);
+        checkEq("组装层不清洗 bookUrl", "https://book.qq.com/book-detail/1?a=1&b=2",
+                dirty.bookUrl);
+        BookDetail dirtyDetail = new BookDetail();
+        dirtyDetail.intro = "<p>简介<b>加粗</b></p>";
+        SourceEngine.cleanDisplayFields(dirtyDetail);
+        checkEq("组装层清洗 BookDetail.intro", "简介加粗", dirtyDetail.intro);
+
+        // --- 正文尾部 @js: 段（QQ阅读同形态：选择器@html + 换行 + @js:=r...） ---
+        // books.json 中同形态源共 23 个（如小说狂人、故事族书的 content 规则）；
+        // 脚本特征：@js: 后带 =、用变量 r、多行 r=r.replace(...) 繁简转换。
+        String qqPage = "<html><body><div id=\"article\">"
+                + "<p>小王子住在一個小小的星球上。</p>"
+                + "<p>壹天，他離開了自己的星球。</p>"
+                + "</div></body></html>";
+        Document qqDoc = Jsoup.parse(qqPage, "https://book.qq.com/book-read/1/1");
+        String qqRule = "id.article@p@html\n"
+                + "@js:=r.replace(/個/g,'个')\n"
+                + "r=r.replace(/壹/g,'一')\n"
+                + "r=r.replace(/離開/g,'离开')\n"
+                + "r";
+        String qqContent = AnalyzeRule.getString(new RuleContext(null), qqDoc, qqRule);
+        check("QQ形态正文 首行 =r.replace 已赋值执行（个）",
+                qqContent.contains("一个小小的星球"));
+        check("QQ形态正文 多行 r=r.replace 已执行（壹→一、離開→离开）",
+                qqContent.contains("一天") && qqContent.contains("离开"));
+        check("QQ形态正文 多段 p 都参与加工（未丢段）",
+                qqContent.contains("星球上") && qqContent.contains("一天"));
+        check("QQ形态正文 不含 @js 与 replace( 源码",
+                !qqContent.contains("@js") && !qqContent.contains("replace("));
+        // 链式形态：@js: 直接跟在 @html 后（无换行）
+        String chainContent = AnalyzeRule.getString(new RuleContext(null), qqDoc,
+                "id.article@p@html@js:=r.replace(/壹/g,'一')\nr");
+        check("链式 @js: 正文已转换", chainContent.contains("一天"));
+        check("链式 @js: 正文不含源码",
+                !chainContent.contains("@js") && !chainContent.contains("replace("));
+        // 整段 @js: 用 r 别名（无前段规则，base 即 result）
+        checkEq("整段 @js:=r 多行赋值", "一个小王子",
+                AnalyzeRule.getString(jsCtx, "壹個小王子",
+                        "@js:=r.replace(/個/g,'个')\n"
+                                + "r=r.replace(/壹/g,'一')\n"
+                                + "r"));
+        checkEq("整段 @js: result 写法仍可用（回归）", "一个",
+                AnalyzeRule.getString(jsCtx, "壹個",
+                        "@js:result.replace(/壹/g,'一').replace(/個/g,'个')"));
+        // <js> 段之后继续接规则链（后缀链）
+        checkEq("<js> 后缀链接 @js 段", "一个",
+                AnalyzeRule.getString(jsCtx, doc,
+                        "<js>'壹個'</js>@js:r.replace(/個/g,'个').replace(/壹/g,'一')"));
+        // getElements 路径同样不把 @js 源码当结果（extractContent 先走此路）
+        List<Object> qqEls = AnalyzeRule.getElements(new RuleContext(null), qqDoc, qqRule);
+        boolean elsClean = true;
+        for (Object o : qqEls) {
+            if (String.valueOf(o).contains("@js") || String.valueOf(o).contains("replace(")) {
+                elsClean = false;
+            }
+        }
+        check("QQ形态 getElements 结果不含 @js 源码", elsClean);
+
         System.out.println("==================================");
         System.out.println("PASS: " + passed + "  FAIL: " + failed);
         if (failed > 0) {

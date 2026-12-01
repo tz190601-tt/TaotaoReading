@@ -29,7 +29,8 @@ import java.util.Map;
  *
  * <p>一个 {@link RuleContext} 对应一个 JsEngine 实例与一个 Rhino 作用域：
  * 书源的 jsLib 在首次求值时执行一次（定义的全局函数可被后续规则 JS 调用）。
- * 每次求值前刷新绑定：{@code result}（当前结果）、{@code baseUrl}、
+ * 每次求值前刷新绑定：{@code result}（当前结果）与别名 {@code r}、
+ * {@code baseUrl}、
  * {@code book}、{@code source}、{@code chapter}、{@code key}、{@code page}，
  * 以及 Legado 兼容的 {@code java} 工具对象（见 {@link JavaBridge}）。</p>
  *
@@ -89,6 +90,7 @@ public final class JsEngine {
         if (code == null || code.trim().isEmpty()) {
             return null;
         }
+        String script = normalizeScript(code);
         synchronized (this) {
             Context cx = FACTORY.enterContext();
             try {
@@ -97,7 +99,7 @@ public final class JsEngine {
                 bindCommon(cx, result);
                 cx.putThreadLocal("deadlineMs",
                         System.currentTimeMillis() + Math.max(200L, ctx.jsTimeoutMs));
-                Object raw = cx.evaluateString(scope, code, "rule", 1, null);
+                Object raw = cx.evaluateString(scope, script, "rule", 1, null);
                 return fromJs(raw);
             } catch (Throwable t) {
                 // JS 报错 / 超时：隔离处理，返回 null（调用方按空结果走）
@@ -112,6 +114,49 @@ public final class JsEngine {
     /** 求值一个 JS 表达式（{{...}} 内嵌表达式与 URL 模板用），语义同 {@link #eval}。 */
     public Object evalExpr(String expr, Object result) {
         return eval(expr, result);
+    }
+
+    /**
+     * 脚本预处理，兼容两类书源写法（不改变正常脚本的语义）：
+     * <ol>
+     *   <li>{@code @js:} 段以 {@code =} 开头（如繁简转换脚本
+     *       {@code @js:=r.replace(...)}）：等号表示「脚本值即结果」，
+     *       并非 JS 语法，剥掉一层，否则 Rhino 直接语法错误、整段失效。</li>
+     *   <li>首行是未赋值的 {@code r.replace(...)} / {@code result.replace(...)}
+     *       调用、后续行又对同一变量赋值（或末行是裸变量收尾）时：首行结果
+     *       本会被丢弃（replace 不修改原字符串），按作者意图改写为赋值形式
+     *       {@code r = r.replace(...)}。仅当首行是一条完整的 replace 调用链
+     *       且后续确有同变量的赋值 / 裸变量收尾时才改写。</li>
+     * </ol>
+     */
+    static String normalizeScript(String code) {
+        String script = code.trim();
+        if (script.startsWith("=")) {
+            script = script.substring(1).trim();
+        }
+        int nl = script.indexOf('\n');
+        if (nl > 0) {
+            String first = script.substring(0, nl).trim();
+            String var = first.startsWith("result.replace(") ? "result"
+                    : first.startsWith("r.replace(") ? "r" : null;
+            if (var != null && first.endsWith(")")) {
+                String rest = script.substring(nl + 1);
+                boolean assignsLater = java.util.regex.Pattern.compile(
+                        "(?m)^\\s*" + var + "\\s*=[^=]").matcher(rest).find();
+                String[] restLines = rest.split("\n");
+                String lastLine = "";
+                for (int i = restLines.length - 1; i >= 0; i--) {
+                    if (!restLines[i].trim().isEmpty()) {
+                        lastLine = restLines[i].trim();
+                        break;
+                    }
+                }
+                if (assignsLater || lastLine.equals(var)) {
+                    script = var + " = " + first + script.substring(nl);
+                }
+            }
+        }
+        return script;
     }
 
     /** 把求值结果转为字符串：null/undefined → ""，Element → text()，其余 toString。 */
@@ -169,7 +214,11 @@ public final class JsEngine {
 
     /** 每次求值前刷新易变绑定（result / baseUrl / book / source / chapter / key / page）。 */
     private void bindCommon(Context cx, Object result) {
-        ScriptableObject.putProperty(scope, "result", toJs(cx, result));
+        Object jsResult = toJs(cx, result);
+        ScriptableObject.putProperty(scope, "result", jsResult);
+        // 大量书源的 @js 脚本假定 r 就是当前结果（如繁简转换脚本
+        // @js:=r.replace(...) / r=r.replace(...)），预绑定 r=result 别名
+        ScriptableObject.putProperty(scope, "r", jsResult);
         ScriptableObject.putProperty(scope, "baseUrl", ctx.baseUrl == null ? "" : ctx.baseUrl);
         ScriptableObject.putProperty(scope, "key", ctx.key == null ? "" : ctx.key);
         ScriptableObject.putProperty(scope, "page", ctx.page);

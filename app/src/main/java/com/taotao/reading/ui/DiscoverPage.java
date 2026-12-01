@@ -1,5 +1,6 @@
 package com.taotao.reading.ui;
 
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -25,11 +26,41 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 发现页：多书源并发搜索（结果实时回填）+ 书源发现分类浏览（ruleExplore 分页加载）。 */
+/**
+ * 发现页：多书源并发搜索（结果实时回填）+ 书源发现分类浏览（ruleExplore 分页加载）。
+ *
+ * 状态行（statusText）状态机 ——「事件 → 文案」表（改文案时同步更新本表）：
+ * 模式：BROWSE（空闲/分类列表）/ LOADING_KINDS（读某书源的分类中）/ EXPLORE（分类浏览中）/ SEARCH（搜索中及完成）。
+ * 任何模式切换都自增 searchToken 作废在途异步回调；回调写文案前必须校验 token 与 mode，
+ * 晚到的旧回调直接丢弃，不得把已退出模式的文案写回来。
+ * ┌ 事件                                   → 文案
+ * ├ 初始 / 点「← 分类」回浏览态             → ""（同时隐藏进度圈、复位 exploreLoading）
+ * ├ 点击书源读分类                         → 正在读取「源名」的分类…
+ * ├ 读分类返回：无可用分类                 → ""（回 BROWSE）+ toast 提示
+ * ├ 读分类返回：多个分类，弹窗打开         → ""（读取已完成，等用户选；取消弹窗回 BROWSE 仍为 ""）
+ * ├ 读分类返回：单个分类 / 弹窗选中分类    → 进入 EXPLORE，随即被「加载第 1 页」文案覆盖
+ * ├ 分类加载第 N 页                        → 正在加载「分类名」第 N 页…
+ * ├ 分类某页成功                           → 源名 · 分类名 — 已加载 X 本，滑动到底加载更多（X 为去重后数）
+ * ├ 分类某页为空                           → 首页：「分类名」暂无数据；后续页：已加载全部 X 本
+ * ├ 分类某页失败                           → 加载失败：<错误信息>
+ * ├ 发起搜索                               → 正在从 N 个书源搜索…
+ * ├ 搜索部分书源返回                       → 已找到 X 本，继续搜索中…（X 为去重后数）
+ * ├ 搜索全部完成且有结果                   → 共找到 X 本（F 个书源失败）
+ * ├ 搜索全部完成且无结果                   → 全部失败：所有书源都搜索失败，检查网络或书源可用性；
+ * │                                          否则：没有搜到相关书籍，换个关键词试试
+ * └ 搜索时无启用书源                       → 还没有启用的书源，先去「书源」页导入（不切模式）
+ */
 public class DiscoverPage extends PageView {
+
+    /** 页面模式：状态文案与异步回调校验的依据（与 exploreMode 互补，后者只表示 EXPLORE）。 */
+    private enum Mode { BROWSE, LOADING_KINDS, EXPLORE, SEARCH }
+
+    private Mode mode = Mode.BROWSE;
 
     private final SourceDao sourceDao;
     private EditText searchInput;
@@ -47,6 +78,8 @@ public class DiscoverPage extends PageView {
     /** 每次 refreshExplore 自增；后台结果回主线程填充前比对，过期结果直接丢弃。 */
     private int exploreRefreshSeq;
     private final List<SearchBook> results = new ArrayList<>();
+    /** 已收录结果的去重 key 集合，与 results 同步增清（搜索汇聚与分类分页共用）。 */
+    private final Set<String> resultKeys = new HashSet<>();
     private ResultAdapter adapter;
     private int searchToken;
 
@@ -190,11 +223,64 @@ public class DiscoverPage extends PageView {
         if (backToBrowseBtn != null) backToBrowseBtn.setVisibility(VISIBLE);
     }
 
-    /** 浏览态：恢复分类入口滚动区、隐藏结果列表与「← 分类」（已有搜索/浏览结果保留不清空）。 */
+    /**
+     * 浏览态：恢复分类入口滚动区、隐藏结果列表与「← 分类」（已有搜索/浏览结果保留不清空）。
+     * 这是「退出分类浏览/搜索」的统一出口：切回 BROWSE 模式、自增 searchToken 作废一切
+     * 在途回调（搜索 / 分类分页 / 读分类），并清空状态文案与进度圈——否则退出后状态行
+     * 会残留「正在读取『X』的分类…」「…已加载 N 本」等已退出模式的文案，晚到的回调
+     * 还会把它们再写回来。
+     */
     private void showBrowseMode() {
+        mode = Mode.BROWSE;
+        exploreMode = false;
+        exploreLoading = false;
+        searchToken++;
+        if (progress != null) progress.setVisibility(GONE);
+        if (statusText != null) statusText.setText("");
         if (resultList != null) resultList.setVisibility(GONE);
         if (exploreScroll != null) exploreScroll.setVisibility(VISIBLE);
         if (backToBrowseBtn != null) backToBrowseBtn.setVisibility(GONE);
+    }
+
+    // ---------- 结果去重 ----------
+
+    /**
+     * 去重 key：(书名 trim, 作者 trim, 来源标识 trim)。
+     * SearchBook 没有 origin 字段：来源标识取 sourceUrl（书源唯一 URL），为空时回退
+     * sourceName。用 \u0001 分隔防字段拼接歧义（如 书名「ab」+作者「c」 撞 书名「a」+作者「bc」）。
+     */
+    private static String dedupKey(SearchBook b) {
+        String origin = b.sourceUrl != null && !b.sourceUrl.trim().isEmpty()
+                ? b.sourceUrl : b.sourceName;
+        return trim(b.name) + "\u0001" + trim(b.author) + "\u0001" + trim(origin);
+    }
+
+    private static String trim(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    /**
+     * 把一批结果去重后追加进 results，保留先到的一条；返回实际新增条数。
+     * 搜索多源汇聚、单源内重复、分类分页（加载更多）追加都走这里，防同一本书
+     * 同一来源重复出现（实测 QQ 阅读《小王子》曾在结果里重复六七条）。
+     */
+    private int addUniqueResults(List<SearchBook> found) {
+        if (found == null) return 0;
+        int added = 0;
+        for (SearchBook b : found) {
+            if (b == null) continue;
+            if (resultKeys.add(dedupKey(b))) {
+                results.add(b);
+                added++;
+            }
+        }
+        return added;
+    }
+
+    /** 清空结果时同步清去重集合（新搜索 / 进入新分类时调用）。 */
+    private void clearResults() {
+        results.clear();
+        resultKeys.clear();
     }
 
     @Override
@@ -299,11 +385,18 @@ public class DiscoverPage extends PageView {
     /** 点击带 explore 的书源：后台解析其分类（可能含 JS 求值），单个直接进入，多个弹窗选择。 */
     private void onExploreSourceClicked(BookSource source) {
         Context ctx = getContext();
+        mode = Mode.LOADING_KINDS;
+        exploreMode = false;
+        // 自增 token：作废在途的搜索 / 上一分类分页回调；本回调返回时校验 token+mode，
+        // 用户已回浏览态、已发起搜索或已改点别的书源时，晚到结果不得写文案、不得弹窗。
+        final int token = ++searchToken;
         statusText.setText("正在读取「" + source.bookSourceName + "」的分类…");
         App.io().execute(() -> {
             List<SourceEngine.ExploreKind> kinds = SourceEngine.exploreKinds(source);
             App.onMain(() -> {
+                if (token != searchToken || mode != Mode.LOADING_KINDS) return; // 已切走，丢弃
                 if (kinds.isEmpty()) {
+                    mode = Mode.BROWSE;
                     statusText.setText("");
                     Widgets.toast(ctx, "该书源没有可用的发现分类");
                     return;
@@ -312,11 +405,26 @@ public class DiscoverPage extends PageView {
                     openExplore(source, kinds.get(0));
                     return;
                 }
+                // 读取已完成：先清掉「正在读取…」，弹窗期间/取消后都不残留该文案
+                statusText.setText("");
                 List<String> titles = new ArrayList<>();
                 for (SourceEngine.ExploreKind k : kinds) titles.add(k.title);
-                GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
+                final boolean[] chosen = {false};
+                Dialog dialog = GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
                         titles.toArray(new String[0]),
-                        which -> openExplore(source, kinds.get(which)));
+                        which -> {
+                            chosen[0] = true;
+                            openExplore(source, kinds.get(which));
+                        });
+                if (dialog != null) {
+                    dialog.setOnDismissListener(d -> {
+                        // 未选任何分类就关掉弹窗：回浏览态，状态行保持为空
+                        if (!chosen[0] && token == searchToken && mode == Mode.LOADING_KINDS) {
+                            mode = Mode.BROWSE;
+                            statusText.setText("");
+                        }
+                    });
+                }
             });
         });
     }
@@ -324,6 +432,7 @@ public class DiscoverPage extends PageView {
     /** 进入分类浏览：重置结果列表并加载第一页。 */
     private void openExplore(BookSource source, SourceEngine.ExploreKind kind) {
         showResultMode();
+        mode = Mode.EXPLORE;
         exploreMode = true;
         exploreSource = source;
         exploreKind = kind;
@@ -331,7 +440,7 @@ public class DiscoverPage extends PageView {
         exploreEnded = false;
         exploreLoading = false;
         searchToken++; // 作废在途的搜索 / 上一分类回调
-        results.clear();
+        clearResults();
         adapter.notifyDataSetChanged();
         loadExplorePage(1);
     }
@@ -356,7 +465,7 @@ public class DiscoverPage extends PageView {
             final List<SearchBook> f = found;
             final String err = error;
             App.onMain(() -> {
-                if (token != searchToken) return; // 已切走（新搜索 / 新分类），不碰状态位
+                if (token != searchToken || mode != Mode.EXPLORE) return; // 已切走（新搜索 / 新分类 / 回浏览态），不碰状态位
                 exploreLoading = false;
                 progress.setVisibility(GONE);
                 if (err != null) {
@@ -370,8 +479,8 @@ public class DiscoverPage extends PageView {
                             : "已加载全部 " + results.size() + " 本");
                     return;
                 }
-                results.addAll(f);
-                adapter.notifyDataSetChanged();
+                int added = addUniqueResults(f); // 分页追加同样去重，整页都是重复项时不算结束
+                if (added > 0) adapter.notifyDataSetChanged();
                 explorePage = page;
                 statusText.setText(src.bookSourceName + " · " + kind.title
                         + " — 已加载 " + results.size() + " 本，滑动到底加载更多");
@@ -406,10 +515,11 @@ public class DiscoverPage extends PageView {
         }
 
         showResultMode(); // 进入结果态：结果列表占满内容区（状态文案语义不变）
+        mode = Mode.SEARCH;
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
         final int token = ++searchToken;
-        results.clear();
+        clearResults();
         adapter.notifyDataSetChanged();
         progress.setVisibility(VISIBLE);
         statusText.setText("正在从 " + sources.size() + " 个书源搜索…");
@@ -425,10 +535,10 @@ public class DiscoverPage extends PageView {
                 }
                 List<SearchBook> finalFound = found;
                 App.onMain(() -> {
-                    if (token != searchToken) return; // 已有新搜索
+                    if (token != searchToken || mode != Mode.SEARCH) return; // 已有新搜索 / 已切走
                     int finished = done.incrementAndGet();
-                    if (finalFound != null && !finalFound.isEmpty()) {
-                        results.addAll(finalFound);
+                    if (finalFound != null && !finalFound.isEmpty()
+                            && addUniqueResults(finalFound) > 0) { // 同源重复、跨批重复都在此过滤
                         adapter.notifyDataSetChanged();
                     }
                     if (finished >= sources.size()) {

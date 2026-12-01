@@ -1,13 +1,20 @@
 package com.taotao.reading;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 
 import com.taotao.reading.glass.GlassTabBar;
@@ -47,7 +54,12 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Design.bg);
 
         BlurTarget contentTarget = new BlurTarget(this);
-        FrameLayout pageContainer = new FrameLayout(this);
+        SwipePageContainer pageContainer = new SwipePageContainer(this);
+        // 横滑切页：direction=+1 下一页（左滑）、-1 上一页（右滑）；首/尾页不越界、不循环、无回弹反馈
+        pageContainer.setOnSwipeListener(direction -> {
+            int target = currentPage + direction;
+            if (target >= 0 && target < pages.length) showPage(target);
+        });
         contentTarget.addView(pageContainer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(contentTarget, new FrameLayout.LayoutParams(
@@ -177,6 +189,140 @@ public class MainActivity extends Activity {
             bookshelfPage.handleImportResult(data.getData());
         } else if (requestCode == REQ_IMPORT_SOURCE && sourcesPage != null) {
             sourcesPage.handleImportResult(data.getData());
+        }
+    }
+
+    /**
+     * 四页容器：只「旁路观察」触摸做横滑切页判定，绝不拦截子 View 的事件流。
+     *
+     * <p>实现要点：仅重写 {@link #dispatchTouchEvent}——每个事件先记录坐标/速度，
+     * 然后原样 {@code super.dispatchTouchEvent(ev)} 分发给子 View（点击、长按、
+     * ListView/ScrollView/GridView 纵向滚动全部照常走原路径）；本类不重写
+     * onInterceptTouchEvent、不调用 requestDisallowInterceptTouchEvent、
+     * onTouchEvent 也不消费事件。判定放在 ACTION_UP 已完成 super 分发之后：
+     * 即使判定成立，也只是回调切页，本次手势的 DOWN/MOVE/UP 早已完整送达子 View，
+     * 不会抢事件、不会给子 View 补发 CANCEL。因此页内纵向滚动与点击零影响。
+     *
+     * <p>防误触阈值（全部满足才切页）：水平位移 ≥ 48dp 且 ≥ touchSlop；
+     * |dx| &gt; 1.8×|dy|（方向主导）；VelocityTracker 速度 |vx| ≥ 系统最小 fling 速度、
+     * |vx| &gt; |vy| 且与位移同向。起点落在 EditText 上时整段手势豁免
+     * （保护发现页搜索框横拖移光标/选字）；四页均无横向滚动控件，书源页 Switch
+     * 的横拖行程远小于 48dp，不会误触。
+     */
+    private static final class SwipePageContainer extends FrameLayout {
+
+        /** 切页回调：+1 = 左滑去下一页，-1 = 右滑回上一页。 */
+        interface OnSwipeListener {
+            void onSwipe(int direction);
+        }
+
+        private static final float MIN_DISTANCE_DP = 48f;
+        private static final float DOMINANCE_RATIO = 1.8f;
+
+        private final int touchSlop;
+        private final int minFlingVelocity;
+        private final int maxFlingVelocity;
+        private final float minDistancePx;
+
+        private OnSwipeListener swipeListener;
+        private VelocityTracker velocityTracker;
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+        private float downX;
+        private float downY;
+        private boolean tracking;
+        private boolean downOnEditText;
+
+        SwipePageContainer(Context context) {
+            super(context);
+            ViewConfiguration vc = ViewConfiguration.get(context);
+            touchSlop = vc.getScaledTouchSlop();
+            minFlingVelocity = vc.getScaledMinimumFlingVelocity();
+            maxFlingVelocity = vc.getScaledMaximumFlingVelocity();
+            minDistancePx = Dimen.dp(context, MIN_DISTANCE_DP);
+        }
+
+        void setOnSwipeListener(OnSwipeListener listener) {
+            this.swipeListener = listener;
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                beginGesture(ev);
+            } else if (tracking && velocityTracker != null) {
+                velocityTracker.addMovement(ev);
+            }
+            // 原样分发：子 View 的点击/滚动/长按完全不受影响
+            boolean handled = super.dispatchTouchEvent(ev);
+            if (action == MotionEvent.ACTION_UP) {
+                finishGesture(ev);
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                resetGesture();
+            }
+            return handled;
+        }
+
+        private void beginGesture(MotionEvent ev) {
+            resetGesture();
+            activePointerId = ev.getPointerId(0);
+            downX = ev.getX(0);
+            downY = ev.getY(0);
+            downOnEditText = hitEditText(this, ev.getRawX(), ev.getRawY());
+            velocityTracker = VelocityTracker.obtain();
+            velocityTracker.addMovement(ev);
+            tracking = true;
+        }
+
+        private void finishGesture(MotionEvent ev) {
+            if (!tracking) return;
+            int pointerIndex = ev.findPointerIndex(activePointerId);
+            OnSwipeListener listener = swipeListener;
+            boolean exempt = downOnEditText;
+            float vx = 0f, vy = 0f;
+            if (velocityTracker != null) {
+                velocityTracker.computeCurrentVelocity(1000, maxFlingVelocity);
+                vx = velocityTracker.getXVelocity(activePointerId);
+                vy = velocityTracker.getYVelocity(activePointerId);
+            }
+            float dx = pointerIndex >= 0 ? ev.getX(pointerIndex) - downX : 0f;
+            float dy = pointerIndex >= 0 ? ev.getY(pointerIndex) - downY : 0f;
+            resetGesture();
+            if (listener == null || exempt || pointerIndex < 0) return;
+            float adx = Math.abs(dx), ady = Math.abs(dy);
+            if (adx < Math.max(minDistancePx, touchSlop)) return;
+            if (adx <= DOMINANCE_RATIO * ady) return;
+            if (Math.abs(vx) < minFlingVelocity) return;
+            if (Math.abs(vx) <= Math.abs(vy)) return;
+            if ((dx < 0) != (vx < 0)) return;
+            listener.onSwipe(dx < 0 ? 1 : -1);
+        }
+
+        private void resetGesture() {
+            tracking = false;
+            downOnEditText = false;
+            activePointerId = MotionEvent.INVALID_POINTER_ID;
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
+        }
+
+        /** 起点是否落在某个可见 EditText 内（按屏幕坐标递归命中测试，仅 DOWN 时跑一次）。 */
+        private static boolean hitEditText(View view, float rawX, float rawY) {
+            if (view.getVisibility() != VISIBLE) return false;
+            if (view instanceof EditText) {
+                Rect rect = new Rect();
+                return view.getGlobalVisibleRect(rect)
+                        && rect.contains((int) rawX, (int) rawY);
+            }
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    if (hitEditText(group.getChildAt(i), rawX, rawY)) return true;
+                }
+            }
+            return false;
         }
     }
 }
