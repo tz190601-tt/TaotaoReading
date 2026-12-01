@@ -257,7 +257,7 @@ public final class GlassDialog {
             int s = surface();
             int alpha = Design.dark ? 0xE8 : 0xF0;
             d.setColor(Color.argb(alpha, Color.red(s), Color.green(s), Color.blue(s)));
-            // 主题卡片描边（如 Kitty 粉描边）优先；阅读器自定义色时仍走通用描边
+            // 主题卡片描边优先；阅读器自定义色时仍走通用描边
             if (!hasColors && Design.cardStroke != 0) {
                 d.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
             } else {

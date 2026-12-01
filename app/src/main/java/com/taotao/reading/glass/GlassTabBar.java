@@ -338,8 +338,6 @@ public class GlassTabBar extends FrameLayout {
             }
             if (tabIcons[i] != null && tabIcons[i].getDrawable() != null) {
                 tabIcons[i].setColorFilter(color, PorterDuff.Mode.SRC_IN);
-                // Kitty 主题：选中项图标右上角亮一枚小蝴蝶结（非 Kitty 图标内部自动忽略）
-                Icons.setTabDeco(tabIcons[i].getDrawable(), i == selectedIndex);
             }
         }
     }

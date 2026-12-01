@@ -3,10 +3,6 @@ package com.taotao.reading.reader;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import com.taotao.reading.ui.AppThemes;
-import com.taotao.reading.ui.Design;
-import com.taotao.reading.util.Prefs;
-
 /** 阅读设置：SharedPreferences "reader_settings" 持久化。 */
 public class ReaderSettings {
     public float fontSizeSp = 18f;
@@ -23,9 +19,8 @@ public class ReaderSettings {
             {0xFFDCEBDC, 0xFF22331F}, // 护眼绿
             {0xFFE9E9E9, 0xFF222222}, // 浅灰
             {0xFF121212, 0xFFB5B5B5}, // 夜间
-            {0xFFFFF5F8, 0xFF4A3436}, // Kitty 粉白（下标 5，与全局 Kitty 主题联动）
     };
-    public static final String[] THEME_NAMES = {"纯白", "纸皮黄", "护眼绿", "浅灰", "夜间", "Kitty 粉白"};
+    public static final String[] THEME_NAMES = {"纯白", "纸皮黄", "护眼绿", "浅灰", "夜间"};
 
     public int bgColor() { return THEME_COLORS[clampTheme()][0]; }
     public int fgColor() { return THEME_COLORS[clampTheme()][1]; }
@@ -42,13 +37,6 @@ public class ReaderSettings {
             s.marginDp = sp.getInt("marginDp", s.marginDp);
             s.paragraphSpacing = sp.getBoolean("paragraphSpacing", s.paragraphSpacing);
             s.theme = sp.getInt("theme", s.theme);
-            // 纸色与全局主题联动规则：仅当 sp 从未存过 "theme" 键（用户从没在设置
-            // 面板手动选过纸色）且全局主题为 Kitty 时，默认纸色才跟随为 Kitty 粉白
-            // （下标 5）。用户一旦手动选过纸色，save() 会落 "theme" 键，此后永不强改。
-            if (!sp.contains("theme")
-                    && AppThemes.ID_KITTY.equals(Prefs.getString(c, Design.KEY_THEME, AppThemes.ID_SKY))) {
-                s.theme = 5;
-            }
             s.pageAnim = sp.getInt("pageAnim", s.pageAnim);
         } catch (Exception ignored) {}
         // 持久化值防篡改/防旧版异常数据：夹回设置面板的合法范围，

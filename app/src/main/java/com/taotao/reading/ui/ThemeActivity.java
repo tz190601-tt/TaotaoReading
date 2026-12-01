@@ -19,7 +19,7 @@ import com.taotao.reading.R;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
 
-/** 主题选择：三张主题预览卡，点选即写入 Prefs 并 recreate 立即换装。 */
+/** 主题选择：主题预览卡列表，点选即写入 Prefs 并 recreate 立即换装。 */
 public class ThemeActivity extends Activity {
 
     @Override
@@ -157,18 +157,10 @@ public class ThemeActivity extends Activity {
 
         card.addView(previewArea(def, palette));
 
-        // 名称行：（Kitty 卡先放新版猫脸小图，与空状态插图同一造型）+ 名称 + 当前主题的选中标记
+        // 名称行：名称 + 当前主题的选中标记
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        if (def.deco == Design.DECO_KITTY) {
-            ImageView cat = new ImageView(this);
-            cat.setImageDrawable(DecoArt.catFace(this, 30));
-            LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(
-                    Dimen.dp(this, 30), Dimen.dp(this, 30));
-            catLp.rightMargin = Dimen.dp(this, Design.SPACE_SM);
-            nameRow.addView(cat, catLp);
-        }
         TextView name = Widgets.text(this, def.name, Design.TEXT_HEADING, Design.textPrimary, true);
         nameRow.addView(name, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -268,18 +260,6 @@ public class ThemeActivity extends Activity {
         dotsLp.rightMargin = inset;
         dotsLp.bottomMargin = inset;
         preview.addView(dots, dotsLp);
-
-        // Kitty 主题：右上角叠一枚蝴蝶结（造型与猫脸上的蝴蝶结同一套 DecoArt 绘制）
-        if (def.deco == Design.DECO_KITTY) {
-            ImageView bow = new ImageView(this);
-            bow.setImageDrawable(DecoArt.bow(this, 30));
-            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                    Dimen.dp(this, 30), Dimen.dp(this, 30));
-            blp.gravity = Gravity.TOP | Gravity.END;
-            blp.rightMargin = Dimen.dp(this, Design.SPACE_SM);
-            blp.topMargin = Dimen.dp(this, Design.SPACE_SM);
-            preview.addView(bow, blp);
-        }
         return preview;
     }
 

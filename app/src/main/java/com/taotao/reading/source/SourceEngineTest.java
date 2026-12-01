@@ -377,6 +377,50 @@ public class SourceEngineTest {
         checkEq("searchUrl {{java.base64Encode(key)}} 模板",
                 "https://tpl.example.com/s?k=YWJj", specC.url);
 
+        // --- 1.0.5 回归：相对 searchUrl 必须按 bookSourceUrl 解析（与发现页同口径），
+        // 否则原样进入请求、Http 层报「不支持的 URL 协议」整源搜不到 ---
+        BookSource srcRel = BookSource.parse("{\"bookSourceUrl\":\"https://rel.example.com\","
+                + "\"bookSourceName\":\"相对源\","
+                + "\"searchUrl\":\"/search.php?q={{key}}\","
+                + "\"ruleSearch\":{}}");
+        RuleContext ctxRel = new RuleContext(srcRel);
+        ctxRel.key = "斗破";
+        SourceEngine.RequestSpec specRel = SourceEngine.buildSearchRequest(ctxRel, srcRel, "斗破");
+        checkEq("相对 searchUrl（根路径）转绝对地址",
+                "https://rel.example.com/search.php?q=%E6%96%97%E7%A0%B4", specRel.url);
+
+        BookSource srcRel2 = BookSource.parse("{\"bookSourceUrl\":\"https://rel.example.com/book/\","
+                + "\"bookSourceName\":\"相对源2\","
+                + "\"searchUrl\":\"search?q={{key}}&p={{page}}\","
+                + "\"ruleSearch\":{}}");
+        RuleContext ctxRel2 = new RuleContext(srcRel2);
+        ctxRel2.key = "abc";
+        SourceEngine.RequestSpec specRel2 = SourceEngine.buildSearchRequest(ctxRel2, srcRel2, "abc");
+        checkEq("相对 searchUrl（相对路径+{{page}}）转绝对地址",
+                "https://rel.example.com/book/search?q=abc&p=1", specRel2.url);
+
+        BookSource srcRel3 = BookSource.parse("{\"bookSourceUrl\":\"https://rel.example.com\","
+                + "\"bookSourceName\":\"相对源3\","
+                + "\"searchUrl\":\"//cdn.example.com/s?q={{key}}\","
+                + "\"ruleSearch\":{}}");
+        RuleContext ctxRel3 = new RuleContext(srcRel3);
+        ctxRel3.key = "abc";
+        SourceEngine.RequestSpec specRel3 = SourceEngine.buildSearchRequest(ctxRel3, srcRel3, "abc");
+        checkEq("相对 searchUrl（协议相对 //）转绝对地址",
+                "https://cdn.example.com/s?q=abc", specRel3.url);
+
+        BookSource srcRelOpt = BookSource.parse("{\"bookSourceUrl\":\"https://rel.example.com\","
+                + "\"bookSourceName\":\"相对源选项\","
+                + "\"searchUrl\":\"/s?q={{key}},{\\\"method\\\":\\\"POST\\\"}\","
+                + "\"ruleSearch\":{}}");
+        RuleContext ctxRelOpt = new RuleContext(srcRelOpt);
+        ctxRelOpt.key = "abc";
+        SourceEngine.RequestSpec specRelOpt = SourceEngine.buildSearchRequest(ctxRelOpt, srcRelOpt, "abc");
+        checkEq("相对 searchUrl 带 ,{选项} 后缀：URL 部分转绝对",
+                "https://rel.example.com/s?q=abc", specRelOpt.url);
+        checkEq("相对 searchUrl 带 ,{选项} 后缀：method 保留",
+                "POST", specRelOpt.method);
+
         // --- @put / @get 变量规则（与 java.put/get 共用 ctx.vars） ---
         RuleContext putCtx = new RuleContext(null);
         putCtx.baseUrl = "https://example.com/search?q=x";

@@ -3,11 +3,11 @@ package com.taotao.reading.ui;
 import android.graphics.Color;
 
 /**
- * 内置主题注册表：一套主题 = 浅色 + 深色两套完整色板 + 装饰钩子。
+ * 内置主题注册表：一套主题 = 浅色 + 深色两套完整色板。
  *
  * <p>主题与日夜模式的关系（定版方案）：</p>
  * <ul>
- *   <li>「晴空」「Hello Kitty」自带日夜两套色板，用哪套由现有夜间模式设置
+ *   <li>「晴空」自带日夜两套色板，用哪套由现有夜间模式设置
  *       （跟随系统 / 浅色 / 深色）决定，与旧行为一致；</li>
  *   <li>「夜间」主题 forceDark=true：忽略夜间模式设置，恒用其深色板，
  *       适合想长期深色的用户，语义简单自洽。</li>
@@ -22,7 +22,6 @@ public final class AppThemes {
 
     public static final String ID_SKY = "sky";
     public static final String ID_NIGHT = "night";
-    public static final String ID_KITTY = "kitty";
 
     /** 一套明暗色板（字段与 Design 的语义色一一对应）。 */
     public static final class Palette {
@@ -79,18 +78,15 @@ public final class AppThemes {
         public final String desc;
         /** true 时恒深色（忽略夜间模式设置），只使用 dark 色板。 */
         public final boolean forceDark;
-        /** 装饰钩子：Design.DECO_*。 */
-        public final int deco;
         public final Palette light;
         public final Palette dark;
 
-        ThemeDef(String id, String name, String desc, boolean forceDark, int deco,
+        ThemeDef(String id, String name, String desc, boolean forceDark,
                  Palette light, Palette dark) {
             this.id = id;
             this.name = name;
             this.desc = desc;
             this.forceDark = forceDark;
-            this.deco = deco;
             this.light = light;
             this.dark = dark;
         }
@@ -129,39 +125,21 @@ public final class AppThemes {
             Color.rgb(0xFF, 0x7A, 0x72), Color.rgb(0x1C, 0x25, 0x31),
             0x730D1420, 0, 0, 0, 0);
 
-    // ---------------------------------------------------------------- Hello Kitty（粉白奶油 / 深梅夜）
-
-    private static final Palette KITTY_LIGHT = new Palette(
-            Color.rgb(0xFF, 0xF7, 0xF9), Color.WHITE, Color.rgb(0xFD, 0xEC, 0xEF),
-            Color.rgb(0x4A, 0x34, 0x36), Color.rgb(0x8A, 0x6D, 0x70), Color.rgb(0xC0, 0x9A, 0xA1),
-            Color.argb(0x2E, 0xE8, 0x8A, 0xA8),
-            Color.rgb(0xEF, 0x5E, 0x93), Color.argb(0x26, 0xEF, 0x5E, 0x93),
-            Color.rgb(0xDE, 0x5D, 0x54), Color.rgb(0xFB, 0xDC, 0xE6),
-            0x7AFFD9E6, 0xFFF2C4D5,
-            0xFF7A2E4A, 0x8C7A2E4A, 0x2BF06292);
-
-    private static final Palette KITTY_DARK = new Palette(
-            Color.rgb(0x26, 0x19, 0x1E), Color.rgb(0x2F, 0x21, 0x26), Color.rgb(0x3C, 0x2B, 0x32),
-            Color.rgb(0xF8, 0xE9, 0xED), Color.rgb(0xCD, 0xA9, 0xB2), Color.rgb(0x9A, 0x7A, 0x83),
-            Color.argb(0x24, 0xFF, 0xD3, 0xE0),
-            Color.rgb(0xFF, 0x9E, 0xBB), Color.argb(0x30, 0xFF, 0x9E, 0xBB),
-            Color.rgb(0xFF, 0x9A, 0x94), Color.rgb(0x47, 0x31, 0x3A),
-            0x80402A35, 0xFF5A3D47,
-            0xFFFFFFFF, 0x8CFFFFFF, 0x2EFF9EBB);
-
     // ---------------------------------------------------------------- 注册表
 
     public static final ThemeDef SKY = new ThemeDef(ID_SKY, "晴空",
-            "清爽的蓝色液态玻璃，默认之选", false, Design.DECO_NONE, SKY_LIGHT, SKY_DARK);
+            "清爽的蓝色液态玻璃，默认之选", false, SKY_LIGHT, SKY_DARK);
     public static final ThemeDef NIGHT = new ThemeDef(ID_NIGHT, "夜间",
-            "恒深色的午夜蓝黑，护眼省电", true, Design.DECO_NONE, NIGHT_PALETTE, NIGHT_PALETTE);
-    public static final ThemeDef KITTY = new ThemeDef(ID_KITTY, "Hello Kitty",
-            "粉白奶油配色，蝴蝶结与小猫点缀", false, Design.DECO_KITTY, KITTY_LIGHT, KITTY_DARK);
+            "恒深色的午夜蓝黑，护眼省电", true, NIGHT_PALETTE, NIGHT_PALETTE);
 
-    public static final ThemeDef[] ALL = {SKY, NIGHT, KITTY};
+    public static final ThemeDef[] ALL = {SKY, NIGHT};
 
     private AppThemes() {}
 
+    /**
+     * 按 id 查主题：null / 未知 id（包括已被移除的旧主题标识）一律回落默认
+     * 主题「晴空」，保证 Prefs 里存着旧标识的设备升级后不崩、不白屏。
+     */
     public static ThemeDef byId(String id) {
         if (id != null) {
             for (ThemeDef t : ALL) {

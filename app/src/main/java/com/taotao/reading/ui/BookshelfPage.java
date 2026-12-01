@@ -19,6 +19,7 @@ import android.widget.TextView;
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
+import com.taotao.reading.data.DownloadedStore;
 import com.taotao.reading.data.EpubImporter;
 import com.taotao.reading.data.TxtImporter;
 import com.taotao.reading.reader.ReaderActivity;
@@ -28,14 +29,18 @@ import com.taotao.reading.util.Dimen;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** 书架页：3 列封面网格、进度显示、长按管理、TXT 导入、空状态。 */
 public class BookshelfPage extends PageView {
 
     private final BookDao bookDao;
     private final List<Book> books = new ArrayList<>();
+    /** 整本下载状态快照（reload 时与书单一起刷新）：book_id → 下载元数据。 */
+    private Map<Long, DownloadedStore.Meta> dlMeta = new HashMap<>();
     private GridView grid;
     private ShelfAdapter adapter;
     private LinearLayout emptyView;
@@ -69,14 +74,6 @@ public class BookshelfPage extends PageView {
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(Widgets.pageTitle(ctx, "书架"));
-        if (Design.deco == Design.DECO_KITTY) {
-            ImageView bow = new ImageView(ctx);
-            bow.setImageDrawable(DecoArt.bow(ctx, 24));
-            LinearLayout.LayoutParams bowLp = new LinearLayout.LayoutParams(
-                    Dimen.dp(ctx, 24), Dimen.dp(ctx, 24));
-            bowLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-            titleRow.addView(bow, bowLp);
-        }
         titles.addView(titleRow);
         countText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         titles.addView(countText);
@@ -164,9 +161,11 @@ public class BookshelfPage extends PageView {
         loading = true;
         App.io().execute(() -> {
             List<Book> list = bookDao.listAll();
+            Map<Long, DownloadedStore.Meta> meta = new DownloadedStore(getContext()).allMeta();
             App.onMain(() -> {
                 loading = false;
                 if (isAttachedToWindow()) {
+                    dlMeta = meta;
                     books.clear();
                     books.addAll(list);
                     adapter.notifyDataSetChanged();
@@ -341,14 +340,25 @@ public class BookshelfPage extends PageView {
             Book b = books.get(position);
             cover.setBook(b);
             name.setText(b.name == null ? "" : b.name);
+            String subText;
             if (b.totalChapters > 0 && b.lastChapterIndex > 0) {
                 int pct = (int) Math.min(100, (b.lastChapterIndex + 1) * 100f / b.totalChapters);
-                sub.setText("已读 " + pct + "%");
+                subText = "已读 " + pct + "%";
             } else if (b.author != null && !b.author.isEmpty()) {
-                sub.setText(b.author);
+                subText = b.author;
             } else {
-                sub.setText(b.type == 0 ? "本地导入" : "");
+                subText = b.type == 0 ? "本地导入" : "";
             }
+            // 整本下载状态角标：整本下完标「已下载」，部分下载标已缓存章数
+            if (b.type == 1) {
+                DownloadedStore.Meta m = dlMeta.get(b.id);
+                if (m != null && m.done > 0) {
+                    String badge = m.status == DownloadedStore.STATUS_COMPLETE
+                            ? "已下载" : "已缓存 " + m.done + " 章";
+                    subText = subText.isEmpty() ? badge : subText + " · " + badge;
+                }
+            }
+            sub.setText(subText);
             return cell;
         }
     }

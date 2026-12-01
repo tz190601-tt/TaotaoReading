@@ -5,14 +5,15 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 /**
- * 数据库 taotao.db（version 2）。
+ * 数据库 taotao.db（version 3）。
  * 表：books（书架）、chapters（章节目录）、sources（书源）、content_cache（正文缓存）、
- * replace_rules（全局净化规则，v2 新增）。
+ * replace_rules（全局净化规则，v2 新增）、
+ * downloads / downloaded_chapters（整本下载的离线正文与进度元数据，v3 新增，1.0.5）。
  */
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 2;
+    public static final int DB_VERSION = 3;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -68,6 +69,25 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "replacement TEXT,"
                     + "enabled INTEGER DEFAULT 1)";
 
+    /** 整本下载元数据：一书一行（状态/总数/已下数/失败章下标 CSV）。 */
+    private static final String SQL_DOWNLOADS =
+            "CREATE TABLE IF NOT EXISTS downloads("
+                    + "book_id INTEGER PRIMARY KEY,"
+                    + "total INTEGER DEFAULT 0,"
+                    + "done INTEGER DEFAULT 0,"
+                    + "status INTEGER DEFAULT 0,"
+                    + "failed_csv TEXT,"
+                    + "update_time INTEGER DEFAULT 0)";
+
+    /** 整本下载的章节正文（永久保存，不受 content_cache 的 TTL/条数淘汰影响）。 */
+    private static final String SQL_DOWNLOADED_CHAPTERS =
+            "CREATE TABLE IF NOT EXISTS downloaded_chapters("
+                    + "book_id INTEGER,"
+                    + "idx INTEGER,"
+                    + "url TEXT,"
+                    + "content TEXT,"
+                    + "PRIMARY KEY(book_id, idx))";
+
     public DbHelper(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
     }
@@ -79,6 +99,8 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_SOURCES);
         db.execSQL(SQL_CONTENT_CACHE);
         db.execSQL(SQL_REPLACE_RULES);
+        db.execSQL(SQL_DOWNLOADS);
+        db.execSQL(SQL_DOWNLOADED_CHAPTERS);
     }
 
     @Override
@@ -87,11 +109,16 @@ public class DbHelper extends SQLiteOpenHelper {
             // v2 新增全局净化规则表
             db.execSQL(SQL_REPLACE_RULES);
         }
+        if (oldVersion < 3) {
+            // v3 新增整本下载两表
+            db.execSQL(SQL_DOWNLOADS);
+            db.execSQL(SQL_DOWNLOADED_CHAPTERS);
+        }
     }
 
     @Override
     public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // 降级安装旧版时不抛异常：v2 只是多一张 replace_rules 表，
-        // 旧版不读它即可，保留数据不删表。
+        // 降级安装旧版时不抛异常：新版只是多几张表（replace_rules / downloads /
+        // downloaded_chapters），旧版不读它们即可，保留数据不删表。
     }
 }

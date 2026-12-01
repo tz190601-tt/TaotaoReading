@@ -32,17 +32,12 @@ public final class Design {
 
     // 主题
     public static final String KEY_THEME = "app_theme";
-    /** 装饰钩子：无装饰。 */
-    public static final int DECO_NONE = 0;
-    /** 装饰钩子：Hello Kitty（蝴蝶结 / 简笔小猫 / 爱心，全部代码自绘）。 */
-    public static final int DECO_KITTY = 1;
 
     public static boolean dark;
 
     // ---- 当前主题（apply 时赋值） ----
     public static String themeId = AppThemes.ID_SKY;
     public static String themeName = "晴空";
-    public static int deco = DECO_NONE;
     /** 卡片描边色；0 = 不描边。 */
     public static int cardStroke;
     /** 当前明暗下解析出的玻璃 tint；0 = 用 GlassHelper 定版 tint。 */
@@ -121,7 +116,6 @@ public final class Design {
         AppThemes.ThemeDef theme = currentTheme(ctx);
         themeId = theme.id;
         themeName = theme.name;
-        deco = theme.deco;
         dark = theme.forceDark || resolveDark(ctx);
 
         AppThemes.Palette p = dark ? theme.dark : theme.light;

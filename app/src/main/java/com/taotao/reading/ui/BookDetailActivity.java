@@ -24,6 +24,7 @@ import com.taotao.reading.R;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
+import com.taotao.reading.data.DownloadedStore;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.reader.ReaderActivity;
 import com.taotao.reading.source.BookDetail;
@@ -46,9 +47,13 @@ public class BookDetailActivity extends Activity {
     private TextView introText;
     private TextView addBtn;
     private TextView changeBtn;
+    private TextView dlBtn;
     private TextView readBtn;
+    private TextView dlStatus;
     private BookDao bookDao;
     private long shelfBookId = -1;
+    /** 点了「下载整本」但书还没入架：入架成功后自动接着打开下载。 */
+    private boolean pendingDownload = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -155,6 +160,9 @@ public class BookDetailActivity extends Activity {
         info.addView(infoLine("作者：" + (author.isEmpty() ? "佚名" : author)));
         if (!lastChapter.isEmpty()) info.addView(infoLine("最新章节：" + lastChapter));
         info.addView(infoLine("来源：在线书源"));
+        dlStatus = infoLine("");
+        dlStatus.setVisibility(View.GONE);
+        info.addView(dlStatus);
         head.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         content.addView(head);
 
@@ -180,6 +188,8 @@ public class BookDetailActivity extends Activity {
         addBtn.setOnClickListener(v -> addToShelf(false));
         changeBtn = Widgets.ghostButton(this, "换源");
         changeBtn.setOnClickListener(v -> onChangeSourceClicked());
+        dlBtn = Widgets.ghostButton(this, "下载整本");
+        dlBtn.setOnClickListener(v -> onDownloadClicked());
         readBtn = Widgets.primaryButton(this, "开始阅读");
         readBtn.setOnClickListener(v -> addToShelf(true));
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -187,9 +197,12 @@ public class BookDetailActivity extends Activity {
         b2.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         b3.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
+        LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        b4.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         bottomBar.addView(addBtn, b1);
         bottomBar.addView(changeBtn, b2);
-        bottomBar.addView(readBtn, b3);
+        bottomBar.addView(dlBtn, b3);
+        bottomBar.addView(readBtn, b4);
         FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         botLp.gravity = Gravity.BOTTOM;
@@ -243,6 +256,7 @@ public class BookDetailActivity extends Activity {
                     addBtn.setEnabled(false);
                     addBtn.setAlpha(0.55f);
                 }
+                refreshDownloadStatus();
             });
         });
     }
@@ -326,6 +340,14 @@ public class BookDetailActivity extends Activity {
                     addBtn.setAlpha(0.55f);
                     readBtn.setEnabled(true);
                     Widgets.toast(this, "已加入书架");
+                    refreshDownloadStatus();
+                    if (pendingDownload) {
+                        pendingDownload = false;
+                        Book shelf = bookDao.get(id);
+                        if (shelf != null) {
+                            DownloadUi.show(this, shelf, this::refreshDownloadStatus, null);
+                        }
+                    }
                     if (thenRead) openReader(id);
                 });
             } catch (Exception e) {
@@ -333,6 +355,7 @@ public class BookDetailActivity extends Activity {
                 // 两个按钮已置灰、界面永久卡死。失败必须恢复按钮并提示
                 App.onMain(() -> {
                     if (isFinishing()) return;
+                    pendingDownload = false;
                     addBtn.setEnabled(true);
                     readBtn.setEnabled(true);
                     Widgets.toast(this, "加入书架失败，请重试");
@@ -467,5 +490,55 @@ public class BookDetailActivity extends Activity {
         Intent i = new Intent(this, ReaderActivity.class);
         i.putExtra("bookId", bookId);
         startActivity(i);
+    }
+
+    // ---------- 整本下载 ----------
+    /** 「下载整本」：未入架先入架（下载按书架记录落盘），再走统一下载入口。 */
+    private void onDownloadClicked() {
+        if (shelfBookId <= 0) {
+            pendingDownload = true;
+            addToShelf(false);
+            return;
+        }
+        Book shelf = bookDao.get(shelfBookId);
+        if (shelf == null) {
+            Widgets.toast(this, "书籍不存在");
+            return;
+        }
+        DownloadUi.show(this, shelf, this::refreshDownloadStatus, null);
+    }
+
+    /** 刷新头部「下载：…」状态行（无下载记录时隐藏）。 */
+    private void refreshDownloadStatus() {
+        if (dlStatus == null) return;
+        if (shelfBookId <= 0) {
+            dlStatus.setVisibility(View.GONE);
+            return;
+        }
+        App.io().execute(() -> {
+            DownloadedStore.Meta m = new DownloadedStore(this).meta(shelfBookId);
+            App.onMain(() -> {
+                if (isFinishing() || dlStatus == null) return;
+                if (m == null || (m.done <= 0 && m.status == 0)) {
+                    dlStatus.setVisibility(View.GONE);
+                    return;
+                }
+                dlStatus.setVisibility(View.VISIBLE);
+                if (m.status == DownloadedStore.STATUS_COMPLETE) {
+                    dlStatus.setText("下载：已全部下载（共 " + m.total + " 章）");
+                } else if (m.status == DownloadedStore.STATUS_DOWNLOADING) {
+                    dlStatus.setText("下载：下载中 " + m.done + " / " + m.total + " 章");
+                } else {
+                    dlStatus.setText("下载：已下载 " + m.done + " / " + m.total + " 章");
+                }
+            });
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 从阅读器删/下完回来时同步状态行
+        refreshDownloadStatus();
     }
 }

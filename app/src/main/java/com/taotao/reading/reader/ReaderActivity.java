@@ -28,6 +28,8 @@ import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.ContentCache;
+import com.taotao.reading.data.DownloadLogic;
+import com.taotao.reading.data.DownloadedStore;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
@@ -39,6 +41,7 @@ import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.source.SourceSwitchHelper;
 import com.taotao.reading.source.TocItem;
 import com.taotao.reading.ui.Design;
+import com.taotao.reading.ui.DownloadUi;
 import com.taotao.reading.ui.GlassDialog;
 import com.taotao.reading.ui.Widgets;
 import com.taotao.reading.util.App;
@@ -67,6 +70,7 @@ public class ReaderActivity extends Activity {
     private int chapterLoadSeq = 0;
     private BookDao bookDao;
     private ContentCache contentCache;
+    private DownloadedStore downloadedStore;
     private ReaderSettings settings;
     private List<Chapter> chapters = new ArrayList<Chapter>();
     private int chapterIndex = 0;
@@ -148,6 +152,7 @@ public class ReaderActivity extends Activity {
         if (bookId < 0) { Widgets.toast(this, "书籍无效"); finish(); return; }
         bookDao = new BookDao(this);
         contentCache = new ContentCache(this);
+        downloadedStore = new DownloadedStore(this);
         settings = ReaderSettings.load(this);
         book = bookDao.get(bookId);
         if (book == null) { Widgets.toast(this, "书籍不存在"); finish(); return; }
@@ -255,15 +260,16 @@ public class ReaderActivity extends Activity {
         botIn.addView(progressSeek, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView prevB = btn("上一章"), tocB = btn("目录"), setB = btn("设置"), nextB = btn("下一章"), changeB = btn("换源"), ttsB = btn("朗读");
+        TextView prevB = btn("上一章"), tocB = btn("目录"), setB = btn("设置"), nextB = btn("下一章"), changeB = btn("换源"), dlB = btn("下载"), ttsB = btn("朗读");
         prevB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { prevChapter(false); } });
         nextB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { nextChapter(); } });
         tocB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showToc(); } });
         setB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showSettings(); } });
         changeB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onChangeSourceClicked(); } });
+        dlB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onDownloadClicked(); } });
         ttsB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startReading(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(setB, lp); row.addView(nextB, lp); row.addView(changeB, lp); row.addView(ttsB, lp);
+        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(setB, lp); row.addView(nextB, lp); row.addView(changeB, lp); row.addView(dlB, lp); row.addView(ttsB, lp);
         botIn.addView(row);
         bottomBar.addView(botIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
@@ -506,14 +512,31 @@ public class ReaderActivity extends Activity {
         App.io().execute(new Runnable() {
             @Override public void run() {
                 try {
-                    String txt = ch.url == null ? null : contentCache.get(ch.url);
-                    if (txt == null || txt.isEmpty()) {
-                        SourceDao dao = new SourceDao(ReaderActivity.this);
-                        SourceDao.SourceRow row = book.sourceUrl == null ? null : dao.getByUrl(book.sourceUrl);
-                        if (row == null || row.rawJson == null) throw new Exception("书源不存在");
-                        BookSource src = BookSource.parse(row.rawJson);
-                        txt = SourceEngine.fetchContent(src, ch.url);
-                        if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
+                    // 1.0.5 本地优先：整本下载的正文（永久）> 临时缓存 > 在线抓取，
+                    // 优先级判定走 DownloadLogic.chooseSource（有自测覆盖）；
+                    // 已下载书无网络可读，本地缺章自动回退在线抓取
+                    String dl = downloadedStore.get(bookId, idx);
+                    String cc = null;
+                    if ((dl == null || dl.isEmpty()) && ch.url != null) {
+                        cc = contentCache.get(ch.url);
+                    }
+                    String txt;
+                    switch (DownloadLogic.chooseSource(
+                            dl != null && !dl.isEmpty(), cc != null && !cc.isEmpty())) {
+                        case DOWNLOADED:
+                            txt = dl;
+                            break;
+                        case CACHE:
+                            txt = cc;
+                            break;
+                        default:
+                            SourceDao dao = new SourceDao(ReaderActivity.this);
+                            SourceDao.SourceRow row = book.sourceUrl == null ? null : dao.getByUrl(book.sourceUrl);
+                            if (row == null || row.rawJson == null) throw new Exception("书源不存在");
+                            BookSource src = BookSource.parse(row.rawJson);
+                            txt = SourceEngine.fetchContent(src, ch.url);
+                            if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
+                            break;
                     }
                     // 缓存里存的是原文，展示前才净化（每次加载同一确定性结果）
                     final String ft = purify(txt == null ? "" : txt);
@@ -541,6 +564,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showChapter(String txt, Chapter ch, int startOffset) {
+        errorBox.setVisibility(View.GONE); // 章节已成功加载：错误遮罩必须撤下，否则全屏拦截翻页触摸
         currentChapterText = txt;
         readerView.setChapterTitle(ch.title == null ? "" : ch.title);
         readerView.setContent(txt, settings, Math.max(0, startOffset));
@@ -801,6 +825,14 @@ public class ReaderActivity extends Activity {
                 .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
                 .build();
         dlg[0].show();
+    }
+
+    // ---------- 整本下载 ----------
+    /** 底栏「下载」入口：整本离线缓存（详情见 DownloadUi 的状态分流）。 */
+    private void onDownloadClicked() {
+        if (book == null) return;
+        DownloadUi.show(this, book, null,
+                new int[]{settings.bgColor(), primaryColor(), secondaryColor(), Design.accent});
     }
 
     // ---------- 换源 ----------

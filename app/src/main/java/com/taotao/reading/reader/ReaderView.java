@@ -198,12 +198,14 @@ public class ReaderView extends View {
     }
 
     public boolean nextPage() {
+        if (animating && animator == null) animating = false; // 标志残留但动画器已不存在：自愈，避免翻页被永久拦截
         if (animating) return true; // 动画中忽略重复触发
         if (pages.isEmpty() || currentPage >= pages.size() - 1) return false;
         if (isCurl()) startCurlAuto(-1); else startAnim(-1, 0f);
         return true;
     }
     public boolean prevPage() {
+        if (animating && animator == null) animating = false; // 同 nextPage 的残留标志自愈
         if (animating) return true;
         if (pages.isEmpty() || currentPage <= 0) return false;
         if (isCurl()) startCurlAuto(1); else startAnim(1, 0f);

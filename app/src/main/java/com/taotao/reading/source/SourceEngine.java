@@ -1139,7 +1139,13 @@ public final class SourceEngine {
         if (raw.isEmpty()) {
             throw new IllegalArgumentException("书源缺少 searchUrl");
         }
-        return buildListRequest(ctx, src, raw, keyword, 1);
+        // 1.0.5 修复：相对 searchUrl 先按 bookSourceUrl 解析为绝对地址，与发现页
+        // resolveKindUrl 同口径（JS 形态原样、,{...} 选项后缀只解析 URL 部分）。
+        // 此前搜索路径漏了这一步，相对地址（如 /search.php?q={{key}}）原样成为
+        // 请求 URL，Http 层报「不支持的 URL 协议」整源搜不到（候选池 807/1525、
+        // curated 67/137 个源的 searchUrl 为相对形态）。
+        String base = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
+        return buildListRequest(ctx, src, resolveKindUrl(base, raw), keyword, 1);
     }
 
     /**

@@ -41,25 +41,9 @@ public final class Icons {
 
     public static Drawable of(Context ctx, int type, int color, float sizeDp) {
         int px = Dimen.dp(ctx, sizeDp);
-        // Kitty 主题下全 App 图标统一走圆润粗线风格（Design.deco 由主题应用时写入，
-        // 非 Kitty 主题 kitty=false，图形与旧版逐像素一致）
-        LineIcon d = new LineIcon(type, color, px, Design.deco == Design.DECO_KITTY);
+        LineIcon d = new LineIcon(type, color, px);
         d.setBounds(0, 0, px, px);
         return d;
-    }
-
-    /**
-     * 底栏专用：给 Kitty 风格图标开关「选中装饰」（右上角小蝴蝶结）。
-     * 由 GlassTabBar 在刷新选中态时调用；非 LineIcon 或非 Kitty 图标调用无副作用。
-     */
-    public static void setTabDeco(Drawable d, boolean on) {
-        if (d instanceof LineIcon) {
-            LineIcon li = (LineIcon) d;
-            if (li.decoOn != on) {
-                li.decoOn = on;
-                li.invalidateSelf();
-            }
-        }
     }
 
     private static class LineIcon extends Drawable {
@@ -68,16 +52,12 @@ public final class Icons {
         /** 固有尺寸（px）：构造时确定，永不依赖 bounds——框架经 ConstantState 复制出的
          *  新实例 bounds 为空，若 intrinsic 读 bounds 会得到 0，ImageView 直接跳过绘制。 */
         private final int sizePx;
-        /** Kitty 主题风格：更粗的圆头线条；选中装饰（小蝴蝶结）仅在此风格下绘制。 */
-        private final boolean kitty;
-        private boolean decoOn;
         private final Paint paint;
 
-        LineIcon(int type, int color, int sizePx, boolean kitty) {
+        LineIcon(int type, int color, int sizePx) {
             this.type = type;
             this.color = color;
             this.sizePx = sizePx;
-            this.kitty = kitty;
             paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setColor(color);
             paint.setStyle(Paint.Style.STROKE);
@@ -100,18 +80,14 @@ public final class Icons {
 
         @Override
         public ConstantState getConstantState() {
-            // 捕获 type/color/sizePx/kitty/decoOn，newDrawable() 完整恢复（color 取调用时刻的当前值）
+            // 捕获 type/color/sizePx，newDrawable() 完整恢复（color 取调用时刻的当前值）
             final int capturedType = type;
             final int capturedColor = color;
             final int capturedSize = sizePx;
-            final boolean capturedKitty = kitty;
-            final boolean capturedDeco = decoOn;
             return new ConstantState() {
                 @Override
                 public Drawable newDrawable() {
-                    LineIcon d = new LineIcon(capturedType, capturedColor, capturedSize, capturedKitty);
-                    d.decoOn = capturedDeco;
-                    return d;
+                    return new LineIcon(capturedType, capturedColor, capturedSize);
                 }
 
                 @Override
@@ -146,33 +122,10 @@ public final class Icons {
             canvas.save();
             canvas.translate(left, top);
             canvas.scale(s, s);
-            // 在 24 网格内描边宽约 1.7 个网格单位（随图标尺寸等比缩放）；
-            // Kitty 风格加粗到 2.15，圆头圆角下视觉更圆润
-            paint.setStrokeWidth(kitty ? 2.15f : 1.7f);
+            // 在 24 网格内描边宽约 1.7 个网格单位（随图标尺寸等比缩放）
+            paint.setStrokeWidth(1.7f);
             drawGlyph(canvas, type, paint);
-            if (kitty && decoOn) {
-                drawMiniBow(canvas, paint);
-            }
             canvas.restore();
-        }
-
-        /** 选中装饰：右上角一枚实心小蝴蝶结（两片环 + 结心），与图标同色（底栏还会整体套主题色滤镜）。 */
-        private static void drawMiniBow(Canvas c, Paint strokePaint) {
-            Paint fill = new Paint(strokePaint);
-            fill.setStyle(Paint.Style.FILL);
-            Path left = new Path();
-            left.moveTo(19.4f, 5f);
-            left.lineTo(16f, 2.7f);
-            left.lineTo(16f, 7.3f);
-            left.close();
-            Path right = new Path();
-            right.moveTo(19.4f, 5f);
-            right.lineTo(22.8f, 2.7f);
-            right.lineTo(22.8f, 7.3f);
-            right.close();
-            c.drawPath(left, fill);
-            c.drawPath(right, fill);
-            c.drawCircle(19.4f, 5f, 1.35f, fill);
         }
 
         private static void drawGlyph(Canvas c, int type, Paint p) {
