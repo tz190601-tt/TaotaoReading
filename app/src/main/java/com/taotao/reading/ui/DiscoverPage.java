@@ -21,6 +21,7 @@ import android.widget.TextView;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.SearchBook;
+import com.taotao.reading.source.SearchRanker;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
@@ -83,6 +84,8 @@ public class DiscoverPage extends PageView {
     /** 已收录结果的去重 key 集合，与 results 同步增清（搜索汇聚与分类分页共用）。 */
     private final Set<String> resultKeys = new HashSet<>();
     private ResultAdapter adapter;
+    /** 当前搜索关键词（搜索收尾时按相关性重排用；分类浏览不设值）。 */
+    private String searchKeyword = "";
     /** 搜索/浏览代次：主线程递增，搜索池后台任务也会读它做「过期免跑」判断，故 volatile。 */
     private volatile int searchToken;
 
@@ -552,6 +555,7 @@ public class DiscoverPage extends PageView {
 
         showResultMode(); // 进入结果态：结果列表占满内容区（状态文案语义不变）
         mode = Mode.SEARCH;
+        searchKeyword = keyword;
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
         final int token = searchToken; // doSearch 已递增并捕获校验，此处沿用同一 token
@@ -611,6 +615,13 @@ public class DiscoverPage extends PageView {
     private void finishSearch(int token, int total, int failedCount, int pendingCount) {
         if (token != searchToken || mode != Mode.SEARCH) return;
         progress.setVisibility(GONE);
+        if (!results.isEmpty()) {
+            // v1.0.7：汇聚顺序是「哪个源先返回」，与相关性无关（搜《活着》
+            // 时正版被不相干的书压到第 5 位）。收尾统一按相关性稳定重排：
+            // 书名精确匹配 > 书名包含 > 作者匹配 > 其余（保持原顺序）。
+            SearchRanker.sortByRelevance(results, searchKeyword);
+            adapter.notifyDataSetChanged();
+        }
         if (results.isEmpty()) {
             if (failedCount >= total) {
                 statusText.setText("所有书源都搜索失败，检查网络或书源可用性");

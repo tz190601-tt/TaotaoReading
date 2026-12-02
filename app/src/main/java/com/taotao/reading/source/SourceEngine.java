@@ -2,6 +2,7 @@ package com.taotao.reading.source;
 
 import com.taotao.reading.util.FriendlyError;
 import com.taotao.reading.util.Http;
+import com.taotao.reading.util.IntroCleaner;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
 
@@ -131,7 +132,7 @@ public final class SourceEngine {
         }
         book.name = AnalyzeRule.stripHtml(book.name);
         book.author = AnalyzeRule.stripHtml(book.author);
-        book.intro = AnalyzeRule.stripHtml(book.intro);
+        book.intro = IntroCleaner.clean(AnalyzeRule.stripHtml(book.intro));
         book.lastChapter = AnalyzeRule.stripHtml(book.lastChapter);
         book.kind = AnalyzeRule.stripHtml(book.kind);
     }
@@ -143,7 +144,7 @@ public final class SourceEngine {
         }
         detail.name = AnalyzeRule.stripHtml(detail.name);
         detail.author = AnalyzeRule.stripHtml(detail.author);
-        detail.intro = AnalyzeRule.stripHtml(detail.intro);
+        detail.intro = IntroCleaner.clean(AnalyzeRule.stripHtml(detail.intro));
         detail.lastChapter = AnalyzeRule.stripHtml(detail.lastChapter);
         detail.kind = AnalyzeRule.stripHtml(detail.kind);
     }

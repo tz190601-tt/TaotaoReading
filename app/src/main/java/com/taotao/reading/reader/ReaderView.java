@@ -488,12 +488,30 @@ public class ReaderView extends View {
         float lh = lineHeightPx();
         for (Paginator.Line ln : p.lines) {
             if (ln.end > ln.start) {
+                // 两端对齐（v1.0.7）：版心左右边距本就相等，但每行按字宽取整
+                // 排字后右侧总差不到一个字宽没排满，右留白被系统性放大近一倍，
+                // 视觉上正文像整体偏移（真机截图量算：左留白 48、右约 84）。
+                // 非段末行把剩余宽度均摊进字距，使满行恰好撑满版心、左右
+                // 留白严格相等；段末行（其后是换行/章末）保持左对齐自然收尾。
+                // 行首禁则并入的行天然宽于版心（slack<0），不处理。
+                float spacing = 0f;
+                boolean paraEnd = ln.end >= text.length() || text.charAt(ln.end) == '\n';
+                int n = ln.end - ln.start;
+                if (!paraEnd && n > 1) {
+                    float w = textPaint.measureText(text, ln.start, ln.end);
+                    float slack = contentW() - w;
+                    if (slack > 0.5f && slack < sp(settings.fontSizeSp) * 1.5f) {
+                        spacing = slack / (n - 1);
+                    }
+                }
+                textPaint.setLetterSpacing(spacing);
                 canvas.drawText(text, ln.start, ln.end, x, y, textPaint);
             }
             y += lh;
             // 段落间距：空行已占一行；paragraphSpacing 时段末额外半行（仅视觉，偏移不变）
             if (settings.paragraphSpacing && ln.end < text.length() && text.charAt(ln.end) == '\n') y += lh * 0.3f;
         }
+        textPaint.setLetterSpacing(0f); // 复位：分页测宽（breakText）必须在无字距下进行
         // 页眉：章节标题（左上，小字弱化）
         metaPaint.setTextSize(sp(11));
         metaPaint.setAlpha(120);

@@ -192,12 +192,16 @@ public class BookDetailActivity extends Activity {
         dlBtn.setOnClickListener(v -> onDownloadClicked());
         readBtn = Widgets.primaryButton(this, "开始阅读");
         readBtn.setOnClickListener(v -> addToShelf(true));
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        // v1.0.7：四钮统一 MATCH_PARENT 高度——原 WRAP_CONTENT 时各钮按自身
+        // 文字行数定高，两行字的「加入书架/下载整本/开始阅读」高、单行字的
+        // 「换源」明显矮一截（真机截图实证）。等高后由最高者决定行高，
+        // 文字已在 Widgets 按钮里 Gravity.CENTER 居中。
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         b2.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
-        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         b3.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
-        LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         b4.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         bottomBar.addView(addBtn, b1);
         bottomBar.addView(changeBtn, b2);

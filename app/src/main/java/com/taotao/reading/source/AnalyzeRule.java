@@ -406,6 +406,11 @@ public final class AnalyzeRule {
         // 整段 {{...}} 表达式：求值结果即为字符串结果
         String wholeExpr = wholeTemplateExpr(r);
         if (wholeExpr != null) {
+            String e = wholeExpr.trim();
+            if (e.startsWith("@@")) {
+                // {{@@规则}}：内层按规则求值（同 substituteTemplates 的嵌规则处理）
+                return evalSingleString(ctx, base, e);
+            }
             return JsEngine.stringify(ctx.js().evalExpr(wholeExpr, base));
         }
         // JS 段（整段 @js:/<js>，或普通规则 + 尾部 <js> / 尾部 @js:）
@@ -485,6 +490,10 @@ public final class AnalyzeRule {
         }
         String wholeExpr = wholeTemplateExpr(r);
         if (wholeExpr != null) {
+            String e = wholeExpr.trim();
+            if (e.startsWith("@@")) {
+                return evalSingleElements(ctx, base, e);
+            }
             return jsToElements(ctx.js().evalExpr(wholeExpr, base));
         }
         JsParts js = splitJs(r);
@@ -1216,13 +1225,22 @@ public final class AnalyzeRule {
             sb.append(rule, i, start);
             outside.append(rule, i, start);
             String expr = rule.substring(start + 2, end);
-            Object value = null;
-            try {
-                value = ctx.js().evalExpr(expr, base);
-            } catch (Throwable ignored) {
-                // JsEngine 内部已吞异常，这里仅兜底
+            if (expr.trim().startsWith("@@")) {
+                // Legado 模板嵌规则：{{@@选择器@提取器}} 表示把内层文本当规则
+                // 对 base 求值，而不是 JS 表达式。旧实现一律走 JS 求值，
+                // 这类表达式必然语法错误被吞成空串——书源用模板拼 intro 时
+                // （如「🔔 更新时间：{{@@…}}」）只剩字面标签、值全空
+                // （v1.0.7 修复：笔趣阁132《活着》详情简介为空）。
+                sb.append(evalSingleString(ctx, base, expr.trim()));
+            } else {
+                Object value = null;
+                try {
+                    value = ctx.js().evalExpr(expr, base);
+                } catch (Throwable ignored) {
+                    // JsEngine 内部已吞异常，这里仅兜底
+                }
+                sb.append(JsEngine.stringify(value));
             }
-            sb.append(JsEngine.stringify(value));
             any = true;
             i = end + 2;
         }
