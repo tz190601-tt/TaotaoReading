@@ -3,7 +3,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.0.10`（versionCode 21），主线分支 `main`
+- 当前版本：`1.0.11`（versionCode 22），主线分支 `main`
+- v1.0.11：基于 v1.0.10，恢复并固定定稿位图应用图标（v1.0.10 误加的矢量前景已移除，定稿决策见 `docs/DECISIONS.md`），其余与 v1.0.10 相同。
 - 构建：Windows 下运行 `.\build.ps1`，默认先跑 JVM 自测再生成 `TaotaoReading.apk`（debug 签名）。`-SkipTests` 只构建，`-SkipBuild` 只自测；Android Studio 可直接使用仓库内 Gradle Wrapper。
 - 依赖：构建脚本从 Maven Central 下载固定版本依赖到 `.build/cache/` 并进行 SHA-256 校验，不向仓库提交 jar。
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35（本机无 35 平台时使用已安装的更高版本 android.jar）；minSdk 26 / targetSdk 35。
