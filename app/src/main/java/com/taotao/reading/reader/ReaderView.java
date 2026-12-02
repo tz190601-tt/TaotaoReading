@@ -24,13 +24,13 @@ import java.util.List;
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
  * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
- * <p>仿真卷页（v1.0.8 重做，QQ 阅读式）：几何由 {@link PageCurlGeometry} 纯函数
- * 计算——折痕 = 卷起角 C 与触点 P 的垂直平分线，R = 页面被折痕截出的含 C
- * 多边形，flap = R 的镜像。当前页/目标页先各渲染到一张离屏 Bitmap（内容
- * 不变时缓存复用），每帧只做「目标页 → 卷页投影 → 当前页裁掉 R → flap 反射
- * 合成」：flap 内是当前页内容的反射绘制，即纸背镜像文字，再叠纸色透印与
- * 沿卷轴法线的圆柱明暗渐变（折痕暗 → 卷面高光 → 外缘暗），观感接近真实
- * 卷页且每帧无文本重排，可跑满刷新率。</p>
+ * <p>仿真卷页（v1.1.0 圆柱卷曲，QQ 阅读式）：几何由 {@link CurlRoll} 纯函数
+ * 计算——纸面按弧长守恒卷到一个圆柱卷轴上（卷径随拖动深度连续变化，
+ * 前半圈正面、后半圈纸背、超一圈垂落），绘制层逐条带合成：底层页 →
+ * 未卷平坦区（裁剪跟随卷的切线）→ 卷的投影 → 条带（正面原图 / 纸背
+ * 镜像透印 + 按卷角算的明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
+ * （内容不变时缓存复用），每帧无文本重排。v1.0.8 的平面折叠
+ * （{@link PageCurlGeometry}）保留为 OOM 熔断时的回落路径。</p>
  */
 public class ReaderView extends View {
 
@@ -75,6 +75,14 @@ public class ReaderView extends View {
     private int curlDir = 0;               // -1 下一页（卷右角）, +1 上一页（卷左角）
     private final PointF curlP = new PointF(); // 触点（卷起角的镜像位置）
     private final PointF curlC = new PointF(); // 卷起角点
+
+    // 圆柱卷曲（v1.1.0）：几何结果与条带绘制缓冲全部预分配复用，onDraw 零分配
+    private final CurlRoll.Result roll = new CurlRoll.Result();
+    private final Path stripPath = new Path();
+    private final Path regionPath = new Path();
+    private final Matrix stripMatrix = new Matrix();
+    private final float[] polySrc = new float[6];
+    private final float[] polyDst = new float[6];
 
     // 卷页离屏页图：当前页/目标页各一张，与 View 同尺寸；内容（分页结果、
     // 标题、配色、尺寸）变化时置脏重绘，否则跨帧跨手势复用
@@ -733,12 +741,248 @@ public class ReaderView extends View {
         else drawPageAt(canvas, idx);
     }
 
+    /**
+     * 卷页绘制分发：优先 v1.1.0 圆柱卷曲；几何未成立（P≈C）时只画当前页；
+     * OOM 熔断（curlBitmapsDisabled）时回落 v1.0.8 平面折叠路径。
+     */
     private void drawCurl(Canvas canvas) {
         int target = currentPage - curlDir;
         if (target < 0 || target >= pages.size()) {
             drawPageAt(canvas, currentPage);
             return;
         }
+        if (!curlBitmapsDisabled) {
+            CurlRoll.compute(roll, getWidth(), getHeight(), curlC.x, curlC.y, curlP.x, curlP.y);
+            if (roll.valid) {
+                ensureCurlBitmaps(target);
+                if (!curlBitmapsDisabled) {
+                    drawCurlRoll(canvas, target);
+                    return;
+                }
+                // ensure 过程中刚触发 OOM 熔断：落到平面折叠（位图已回收，
+                // drawPageContent 会自动直绘兜底）
+            } else {
+                // P 与角点重合（尚未卷起）：只画当前页，不花屏
+                drawPageAt(canvas, currentPage);
+                return;
+            }
+        }
+        drawCurlFlat(canvas, target);
+    }
+
+    /**
+     * 圆柱卷曲合成（v1.1.0）：底层页 → 未卷平坦区/翻入页残影（裁剪跟随
+     * 卷的切线，即 {@link CurlRoll} 的 tangentT，而不是旧的直线折痕）→
+     * 卷在底层页上的柔和投影 → 逐条带绘制卷体（后卷的条带在外层）。
+     */
+    private void drawCurlRoll(Canvas canvas, int target) {
+        CurlRoll.Result r = roll;
+        int liftedIdx = curlDir < 0 ? currentPage : target;
+        Bitmap liftedBmp = curlDir < 0 ? curPageBmp : targetPageBmp;
+        if (curlDir < 0) {
+            // 下一页：底层整页目标页 -> 当前页未卷平坦区 -> 投影 -> 卷体
+            drawPageContent(canvas, target, targetPageBmp);
+            if (r.flatCount >= 3) {
+                fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
+                canvas.save();
+                canvas.clipPath(regionPath);
+                drawPageContent(canvas, currentPage, curPageBmp);
+                canvas.restore();
+            }
+        } else {
+            // 上一页：底层当前页 -> 被卷材料区是翻入页的残影（上一页内容 +
+            // 强纸色罩，与平面折叠版同语义）-> 投影 -> 卷体（上一页材料）
+            drawPageContent(canvas, currentPage, curPageBmp);
+            if (r.regionCount >= 3) {
+                fillPath(regionPath, r.regionX, r.regionY, r.regionCount);
+                canvas.save();
+                canvas.clipPath(regionPath);
+                drawPageContent(canvas, target, targetPageBmp);
+                overlayPaint.setColor(withAlpha(bgColor, 0x99));
+                canvas.drawPath(regionPath, overlayPaint);
+                canvas.restore();
+            }
+        }
+        drawRollShadow(canvas, r, curlDir < 0);
+        drawRollStrips(canvas, r, liftedIdx, liftedBmp);
+    }
+
+    /**
+     * 卷的投影：卷体在底层页上投下柔和的影——贴卷侧最暗、向外渐隐；
+     * 下一页时另在平坦区与卷的接触线处压一道根部影。
+     */
+    private void drawRollShadow(Canvas canvas, CurlRoll.Result r, boolean flatContact) {
+        float rad = r.radius;
+        float silT = r.tangentT - rad; // 卷在被卷侧的轮廓线
+        float shadowLen = rad * 0.9f + dp(10);
+        float ax = r.mx + (silT - shadowLen) * r.nx;
+        float ay = r.my + (silT - shadowLen) * r.ny;
+        float bx = r.mx + silT * r.nx;
+        float by = r.my + silT * r.ny;
+        LinearGradient grad = new LinearGradient(ax, ay, bx, by,
+                0x00000000, 0x36000000, Shader.TileMode.CLAMP);
+        shadowPaint.setShader(grad);
+        canvas.save();
+        // 只落在轮廓线外侧（底层页可见区），避免压到卷体与平坦区
+        clipHalfT(canvas, r, silT + 1f, false);
+        canvas.drawRect(0, 0, getWidth(), getHeight(), shadowPaint);
+        canvas.restore();
+        shadowPaint.setShader(null);
+        if (flatContact && r.flatCount >= 3) {
+            float cx = r.mx + r.tangentT * r.nx;
+            float cy = r.my + r.tangentT * r.ny;
+            float ex = r.mx + (r.tangentT + rad * 0.4f) * r.nx;
+            float ey = r.my + (r.tangentT + rad * 0.4f) * r.ny;
+            LinearGradient cg = new LinearGradient(cx, cy, ex, ey,
+                    0x26000000, 0x00000000, Shader.TileMode.CLAMP);
+            shadowPaint.setShader(cg);
+            fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
+            canvas.save();
+            canvas.clipPath(regionPath);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), shadowPaint);
+            canvas.restore();
+            shadowPaint.setShader(null);
+        }
+    }
+
+    /** 以法线坐标 t 钳制画布：keepAbove=true 留 t&gt;=bound，否则留 t&lt;=bound。 */
+    private void clipHalfT(Canvas canvas, CurlRoll.Result r, float bound, boolean keepAbove) {
+        // 半平面与页面矩形的交多边形作 clip：过 M+bound·n 作折线平行线，
+        // 取页面四角中在保留侧的角 + 交点。页面矩形角固定 4 个，手工构造。
+        float w = getWidth(), h = getHeight();
+        float[] px = {0, w, w, 0};
+        float[] py = {0, 0, h, h};
+        stripPath.rewind();
+        boolean started = false;
+        for (int i = 0; i < 4; i++) {
+            float curx = px[i], cury = py[i];
+            float nxtx = px[(i + 1) % 4], nxty = py[(i + 1) % 4];
+            float dc = (curx - r.mx) * r.nx + (cury - r.my) * r.ny;
+            float dn = (nxtx - r.mx) * r.nx + (nxty - r.my) * r.ny;
+            boolean curIn = keepAbove ? dc >= bound : dc <= bound;
+            boolean nxtIn = keepAbove ? dn >= bound : dn <= bound;
+            if (curIn) {
+                if (!started) { stripPath.moveTo(curx, cury); started = true; }
+                else stripPath.lineTo(curx, cury);
+            }
+            if (curIn != nxtIn) {
+                float t = (bound - dc) / (dn - dc);
+                float ix = curx + (nxtx - curx) * t;
+                float iy = cury + (nxty - cury) * t;
+                if (!started) { stripPath.moveTo(ix, iy); started = true; }
+                else stripPath.lineTo(ix, iy);
+            }
+        }
+        // 整页都在保留侧时多边形即页面矩形；整页在外侧时路径为空，
+        // clip 空路径 = 处处不画（不能跳过 clip，否则渐变会铺满屏）
+        if (started) stripPath.close();
+        canvas.clipPath(stripPath);
+    }
+
+    /**
+     * 逐条带绘制卷体：每条带把材料多边形按投影插值映射成屏幕裁剪区，
+     * 再用仿射（正面同向 / 纸背在弧长向反向，即镜像）画页图切片，
+     * 最后叠该条带的明暗。条带按弧长升序绘制，后卷的外层盖住先卷的。
+     */
+    private void drawRollStrips(Canvas canvas, CurlRoll.Result r, int pageIdx, Bitmap bmp) {
+        for (int i = 0; i < r.stripCount; i++) {
+            int cnt = r.stripPolyCount[i];
+            if (cnt < 3) continue;
+            // 裁剪区：材料多边形各顶点按自身弧长在条带内插值投影，
+            // 边界顶点沿投影向外扩 0.75px 防条带间露缝
+            stripPath.rewind();
+            for (int k = 0; k < cnt; k++) {
+                float vx = r.stripPolyX[i][k], vy = r.stripPolyY[i][k];
+                float tm = (vx - r.mx) * r.nx + (vy - r.my) * r.ny;
+                float beta = (vx - r.mx) * r.dx + (vy - r.my) * r.dy;
+                float s = r.tangentT - tm;
+                float tt = stripScreenT(r, i, s);
+                float sx = r.mx + tt * r.nx + beta * r.dx;
+                float sy = r.my + tt * r.ny + beta * r.dy;
+                if (k == 0) stripPath.moveTo(sx, sy);
+                else stripPath.lineTo(sx, sy);
+            }
+            stripPath.close();
+            canvas.save();
+            canvas.clipPath(stripPath);
+            if (r.back[i]) {
+                // 纸背先铺纸色底，内容以低不透明度压上 = 透印感
+                overlayPaint.setColor(bgColor);
+                canvas.drawPath(stripPath, overlayPaint);
+            }
+            buildStripMatrix(r, i);
+            canvas.concat(stripMatrix);
+            if (bmp != null) {
+                bitmapPaint.setAlpha(r.contentA[i]);
+                canvas.drawBitmap(bmp, 0, 0, bitmapPaint);
+                bitmapPaint.setAlpha(255);
+            } else {
+                drawPageAt(canvas, pageIdx);
+            }
+            canvas.restore();
+            // 明暗叠加（屏幕空间，不随内容矩阵）
+            int dark = r.darkA[i];
+            if (dark > 0) {
+                overlayPaint.setColor(dark << 24);
+                canvas.drawPath(stripPath, overlayPaint);
+            }
+            int light = r.lightA[i];
+            if (light > 0) {
+                overlayPaint.setColor((light << 24) | 0x00FFFFFF);
+                canvas.drawPath(stripPath, overlayPaint);
+            }
+        }
+    }
+
+    /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点向外扩 0.75px 防露缝。 */
+    private float stripScreenT(CurlRoll.Result r, int i, float s) {
+        float s0 = r.s0[i], s1 = r.s1[i];
+        float t0 = r.t0[i], t1 = r.t1[i];
+        float span = s1 - s0;
+        float f = span > 0.0001f ? (s - s0) / span : 0f;
+        if (f < 0f) f = 0f;
+        if (f > 1f) f = 1f;
+        float t = t0 + (t1 - t0) * f;
+        if (s <= s0 + 0.01f) t += (t0 <= t1 ? -0.75f : 0.75f);
+        else if (s >= s1 - 0.01f) t += (t1 >= t0 ? 0.75f : -0.75f);
+        return t;
+    }
+
+    /**
+     * 条带内容仿射：材料点（弧长向 = 法线，页宽向 = 折线方向保持）映射到
+     * 投影。正面端点同序；纸背端点互换——同一材料从背面看沿弧长向镜像，
+     * 与平面折叠版的整页反射同构。
+     */
+    private void buildStripMatrix(CurlRoll.Result r, int i) {
+        float s0 = r.s0[i], s1 = r.s1[i];
+        float ax = r.mx + (r.tangentT - s0) * r.nx;
+        float ay = r.my + (r.tangentT - s0) * r.ny;
+        float cx = r.mx + (r.tangentT - s1) * r.nx;
+        float cy = r.my + (r.tangentT - s1) * r.ny;
+        float tA = r.t0[i], tC = r.t1[i];
+        if (r.back[i]) { float tmp = tA; tA = tC; tC = tmp; }
+        float L = 100f;
+        polySrc[0] = ax; polySrc[1] = ay;
+        polySrc[2] = ax + r.dx * L; polySrc[3] = ay + r.dy * L;
+        polySrc[4] = cx; polySrc[5] = cy;
+        float dax = r.mx + tA * r.nx, day = r.my + tA * r.ny;
+        float dcx = r.mx + tC * r.nx, dcy = r.my + tC * r.ny;
+        polyDst[0] = dax; polyDst[1] = day;
+        polyDst[2] = dax + r.dx * L; polyDst[3] = day + r.dy * L;
+        polyDst[4] = dcx; polyDst[5] = dcy;
+        stripMatrix.setPolyToPoly(polySrc, 0, polyDst, 0, 3);
+    }
+
+    private static void fillPath(Path path, float[] xs, float[] ys, int n) {
+        path.rewind();
+        if (n <= 0) return;
+        path.moveTo(xs[0], ys[0]);
+        for (int i = 1; i < n; i++) path.lineTo(xs[i], ys[i]);
+        path.close();
+    }
+
+    /** v1.0.8 平面折叠路径（OOM 熔断回落）：折痕镜像 flap + 渐变模拟卷轴。 */
+    private void drawCurlFlat(Canvas canvas, int target) {
         PageCurlGeometry.Result g = PageCurlGeometry.compute(
                 getWidth(), getHeight(), curlC.x, curlC.y, curlP.x, curlP.y);
         if (g == null || !g.valid) {
@@ -759,7 +1003,7 @@ public class ReaderView extends View {
             // 下一页：底层整页目标页 -> 卷页在目标页上的投影 -> 当前页裁掉 R
             // -> flap（当前页纸背：镜像文字 + 纸色透印 + 圆柱渐变）
             drawPageContent(canvas, target, targetPageBmp);
-            drawCurlShadow(canvas, g, region, true);
+            drawFlatShadow(canvas, g, region, true);
             canvas.save();
             canvas.clipOutPath(region);
             drawPageContent(canvas, currentPage, curPageBmp);
@@ -775,7 +1019,7 @@ public class ReaderView extends View {
             overlayPaint.setColor(withAlpha(bgColor, 0x99));
             canvas.drawPath(region, overlayPaint);
             canvas.restore();
-            drawCurlShadow(canvas, g, region, false);
+            drawFlatShadow(canvas, g, region, false);
             drawFlap(canvas, g, flap, reflect, target, targetPageBmp, 0x1A);
         }
     }
@@ -786,7 +1030,7 @@ public class ReaderView extends View {
      * 折痕处最暗、向角点 C 渐隐；false（上一页）：影落在当前页上、flap 的
      * 一侧，clip 在 R 外，折痕处最暗、向触点 P 渐隐。
      */
-    private void drawCurlShadow(Canvas canvas, PageCurlGeometry.Result g, Path region, boolean towardCorner) {
+    private void drawFlatShadow(Canvas canvas, PageCurlGeometry.Result g, Path region, boolean towardCorner) {
         float ex = towardCorner ? curlC.x : curlP.x;
         float ey = towardCorner ? curlC.y : curlP.y;
         LinearGradient grad = new LinearGradient(g.mx, g.my, ex, ey,
