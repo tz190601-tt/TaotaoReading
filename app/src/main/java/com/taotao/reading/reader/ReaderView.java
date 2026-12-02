@@ -174,6 +174,10 @@ public class ReaderView extends View {
 
     private void repaginate(int keepOffset) {
         pageBitmapsDirty = true;
+        // 测宽纪律（v1.0.9）：分页测宽（breakText）与缩进测宽必须在
+        // letterSpacing=0 的干净状态下进行——残留字距会被 breakText 计入
+        // 而虚增测宽，是 v1.0.8 正文溢出故障的连锁源之一（见 Justify）
+        textPaint.setLetterSpacing(0f);
         if (getWidth() <= 0 || getHeight() <= 0) {
             pendingOffset = keepOffset;
             pages = new ArrayList<Paginator.Page>();
@@ -405,15 +409,20 @@ public class ReaderView extends View {
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - downX;
-                if (Math.abs(dx) > dp(4)) dragging = true;
+                float dy = e.getY() - downY;
+                // v1.0.9（要求 D）：任意位置起拖——横向位移过阈值且横向占优才算
+                // 拖动（中部/边缘/角落一视同仁）；竖向占优不触发翻页，
+                // 阈值内松手仍走 tap 三分区（判定见 CurlGesture）
+                if (!dragging && CurlGesture.isHorizontalDrag(dx, dy, dp(10))) dragging = true;
                 if (dragging) {
                     if (dragMode == 0) {
                         // 首次拖动定模式：仿真开启且拖动方向有相邻页时走卷页，否则滑动跟手
                         boolean hasAdj = dx < 0 ? currentPage < pages.size() - 1 : currentPage > 0;
                         if (isCurl() && hasAdj) {
                             dragMode = 2;
-                            curlDir = dx < 0 ? -1 : 1;
-                            curlC.set(dx < 0 ? getWidth() : 0, downY > getHeight() / 2f ? getHeight() : 0);
+                            curlDir = CurlGesture.dirForDx(dx);
+                            float[] corner = CurlGesture.cornerFor(curlDir, downY, getWidth(), getHeight());
+                            curlC.set(corner[0], corner[1]);
                             curlP.set(clampCurlX(e.getX()), clampCurlY(e.getY()));
                             curlActive = true;
                         } else {
@@ -436,7 +445,7 @@ public class ReaderView extends View {
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
                 long dt = Math.max(1, System.currentTimeMillis() - downTime);
-                if (!dragging && Math.abs(dx) < dp(10) && Math.abs(dy) < dp(10)) {
+                if (!dragging && CurlGesture.isTap(dx, dy, dp(10))) {
                     performClick();
                     handleTap(e.getX());
                 } else if (dragging && dragMode == 2) {
@@ -542,21 +551,22 @@ public class ReaderView extends View {
         int gap = paraGapPx();
         for (Paginator.Line ln : p.lines) {
             if (ln.end > ln.start) {
-                // 两端对齐（v1.0.7）：非段末行把剩余宽度均摊进字距，使满行恰好
-                // 撑满版心、左右留白严格相等；段末行保持左对齐自然收尾。
-                // v1.0.8：可用宽与绘制 x 都按行缩进（段首行）扣减/偏移。
+                // 两端对齐（v1.0.7 提出；v1.0.9 按平台真实语义重写）：非段末行
+                // 把剩余宽度均摊进字距使满行撑满版心；段末行左对齐自然收尾。
+                // 计算走 Justify：setLetterSpacing 的单位是 em 而非 px——
+                // v1.0.8 把 px 直传使字距被放大 textSize 倍、整行溢出切字；
+                // 测宽前先清零字距，避免上一行残留污染本行 measureText；
+                // 单 gap 超上限则放弃对齐。可用宽与绘制 x 按行缩进扣减/偏移。
                 float lx = x + ln.indentPx;
                 float avail = contentW() - ln.indentPx;
-                float spacing = 0f;
+                float spacingEm = 0f;
                 int n = ln.end - ln.start;
                 if (!ln.paraLast && n > 1) {
+                    textPaint.setLetterSpacing(0f);
                     float w = textPaint.measureText(text, ln.start, ln.end);
-                    float slack = avail - w;
-                    if (slack > 0.5f && slack < sp(settings.fontSizeSp) * 1.5f) {
-                        spacing = slack / (n - 1);
-                    }
+                    spacingEm = Justify.letterSpacingEm(w, avail, n, textPaint.getTextSize());
                 }
-                textPaint.setLetterSpacing(spacing);
+                textPaint.setLetterSpacing(spacingEm);
                 canvas.drawText(text, ln.start, ln.end, lx, y, textPaint);
             }
             y += lh;

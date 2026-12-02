@@ -1076,11 +1076,12 @@ public class ReaderActivity extends Activity {
     }
 
     private void refreshAutoReadBtn() {
+        // v1.0.9：底行格改为名/值两行，这里只刷值行
         if (autoReadBtn != null) {
-            autoReadBtn.setText("自动阅读：" + (autoReadOn ? "开" : "关"));
+            autoReadBtn.setText(autoReadOn ? "开" : "关");
         }
         if (autoSpeedBtn != null) {
-            autoSpeedBtn.setText("速度：" + AUTO_READ_SPEEDS[autoReadSpeedIdx]);
+            autoSpeedBtn.setText(AUTO_READ_SPEEDS[autoReadSpeedIdx]);
         }
     }
 
@@ -1176,23 +1177,24 @@ public class ReaderActivity extends Activity {
         buildPaperRow();
 
         // 第四行：护眼 / 自动阅读 / 速度 / 更多设置
+        // v1.0.9（问题 B）：四格等宽两行结构——上行功能名、下行状态值，
+        // 各自单行不折行；旧版单个 TextView 拼「功能：状态」在窄屏被挤到
+        // 词中折行（「自动阅/读：关」）。字段 eyeCareBtn 等指向值 TextView。
         LinearLayout funcRow = new LinearLayout(this);
         funcRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams funcLp = new LinearLayout.LayoutParams(-1, -2);
         funcLp.topMargin = dp(Design.SPACE_PAGE);
         LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1f);
-        eyeCareBtn = btn(eyeCareLabel());
-        eyeCareBtn.setOnClickListener(new View.OnClickListener() {
+        eyeCareBtn = funcValueText();
+        funcRow.addView(funcCell("护眼", eyeCareBtn, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleEyeCare(); }
-        });
-        funcRow.addView(eyeCareBtn, cell);
-        autoReadBtn = btn("");
-        autoReadBtn.setOnClickListener(new View.OnClickListener() {
+        }), cell);
+        autoReadBtn = funcValueText();
+        funcRow.addView(funcCell("自动阅读", autoReadBtn, new View.OnClickListener() {
             @Override public void onClick(View v) { setAutoRead(!autoReadOn); }
-        });
-        funcRow.addView(autoReadBtn, cell);
-        autoSpeedBtn = btn("");
-        autoSpeedBtn.setOnClickListener(new View.OnClickListener() {
+        }), cell);
+        autoSpeedBtn = funcValueText();
+        funcRow.addView(funcCell("速度", autoSpeedBtn, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 autoReadSpeedIdx = (autoReadSpeedIdx + 1) % AUTO_READ_SPEEDS.length;
                 refreshAutoReadBtn();
@@ -1202,18 +1204,18 @@ public class ReaderActivity extends Activity {
                     autoReadHandler.postDelayed(autoReadTick, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
                 }
             }
-        });
-        funcRow.addView(autoSpeedBtn, cell);
-        TextView moreBtn = btn("更多设置");
-        moreBtn.setOnClickListener(new View.OnClickListener() {
+        }), cell);
+        TextView moreValue = funcValueText();
+        moreValue.setText("›");
+        funcRow.addView(funcCell("更多设置", moreValue, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (settingsDialog != null) settingsDialog.dismiss();
                 showMoreSettings();
             }
-        });
-        funcRow.addView(moreBtn, cell);
+        }), cell);
         box.addView(funcRow, funcLp);
         refreshAutoReadBtn();
+        if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
 
         settingsDialog = new GlassDialog.Builder(this)
                 .bottomSheet(true)
@@ -1223,7 +1225,35 @@ public class ReaderActivity extends Activity {
         settingsDialog.show();
     }
 
-    private String eyeCareLabel() { return "护眼：" + (settings.eyeCare ? "开" : "关"); }
+    private String eyeCareValue() { return settings.eyeCare ? "开" : "关"; }
+
+    /** 底行格的值 TextView：次级色 12sp、单行居中（字段 eyeCareBtn 等指向它）。 */
+    private TextView funcValueText() {
+        TextView t = label("", 12);
+        t.setTextColor(secondaryColor());
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    /** 设置面板底行格：等宽两行——上行功能名（主色 13sp）、下行状态值，两行均单行不折行。 */
+    private LinearLayout funcCell(String name, TextView value, View.OnClickListener click) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(2), dp(6), dp(2), dp(6));
+        c.setClickable(true);
+        c.setBackground(pressFeedback());
+        TextView n = label(name, 13);
+        n.setSingleLine(true);
+        n.setGravity(Gravity.CENTER);
+        c.addView(n, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-1, -2);
+        vlp.topMargin = dp(2);
+        c.addView(value, vlp);
+        if (click != null) c.setOnClickListener(click);
+        return c;
+    }
 
     /** 字号步进（A-/A+）：14..26 钳制，即时生效+保存，数值同步。 */
     private void stepFontSize(float delta) {
@@ -1275,7 +1305,7 @@ public class ReaderActivity extends Activity {
                     settings.eyeCare = false; // 手动选纸色即退出护眼联动
                     applySettingsChanged();
                     buildPaperRow();
-                    if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareLabel());
+                    if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
@@ -1296,7 +1326,7 @@ public class ReaderActivity extends Activity {
         }
         applySettingsChanged();
         buildPaperRow();
-        if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareLabel());
+        if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
     }
 
     /** 更多设置：承接原设置面板的行距 / 边距 / 段落间距 / 翻页 / 主题（持久化 key 不变）。 */

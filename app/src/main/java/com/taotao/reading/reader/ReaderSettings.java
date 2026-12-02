@@ -10,7 +10,9 @@ public class ReaderSettings {
     public int marginDp = 20;
     public boolean paragraphSpacing = true; // v1.0.8 默认开：段距约半行，计入分页
     public int theme = 0;
-    public int pageAnim = 0;              // 0=滑动
+    public static final int PAGE_ANIM_SLIDE = 0;  // 滑动
+    public static final int PAGE_ANIM_CURL = 1;   // 仿真（卷页）
+    public int pageAnim = PAGE_ANIM_CURL;         // v1.0.9 起默认仿真（见迁移）
     /** 窗口亮度覆盖：-1 = 跟随系统；0.05..1 = 手动值（v1.0.8 新增）。 */
     public float brightness = -1f;
     /** 字体：0=系统默认 1=宋体(serif) 2=等宽(monospace)（v1.0.8 新增）。 */
@@ -65,6 +67,17 @@ public class ReaderSettings {
         return migrated ? stored : true;
     }
 
+    /**
+     * 翻页模式迁移（v1.0.9，要求 C：默认 = 仿真）：旧默认是滑动（0），且
+     * save() 会把全部字段一并落盘，存量 0 与「用户显式选了滑动」不可区分、
+     * 也无法靠 key 是否存在判断。沿用 v1.0.8 纪律：未迁移时一律落到新默认
+     * 仿真（存量 1 本就是仿真，不受影响）；迁移打标后尊重用户此后的选择，
+     * 显式选回滑动（0）会被保留。
+     */
+    public static int migratePageAnim(int stored, boolean migrated) {
+        return migrated ? stored : PAGE_ANIM_CURL;
+    }
+
     public static ReaderSettings load(Context c) {
         ReaderSettings s = new ReaderSettings();
         if (c == null) return s;
@@ -93,6 +106,17 @@ public class ReaderSettings {
                             .apply();
                 } catch (Exception ignored) {}
             }
+            // v1.0.9 翻页模式迁移（一次性）：未迁移过的存量/新装一律默认仿真，
+            // 迁移后落盘打标，此后用户显式选择（含选回滑动）不再被干预
+            boolean animMigrated = sp.getBoolean("mig_anim_v109", false);
+            if (!animMigrated) {
+                s.pageAnim = migratePageAnim(s.pageAnim, false);
+                try {
+                    sp.edit().putBoolean("mig_anim_v109", true)
+                            .putInt("pageAnim", s.pageAnim)
+                            .apply();
+                } catch (Exception ignored) {}
+            }
         } catch (Exception ignored) {}
         // 持久化值防篡改/防旧版异常数据：夹回设置面板的合法范围，
         // 否则负字号/超大行距会让分页得到空页、阅读页全白（theme 已有 clampTheme）
@@ -100,7 +124,7 @@ public class ReaderSettings {
         s.fontSizeSp = clampFloat(s.fontSizeSp, 14f, 26f, 18f);
         s.lineSpacing = clampFloat(s.lineSpacing, 1.2f, 2.2f, 1.8f);
         if (s.marginDp < 8 || s.marginDp > 40) s.marginDp = 20;
-        if (s.pageAnim < 0 || s.pageAnim > 2) s.pageAnim = 0;
+        if (s.pageAnim < 0 || s.pageAnim > 2) s.pageAnim = PAGE_ANIM_CURL;
         // 亮度：NaN/Inf/>1 回落跟随系统（-1）；手动值不得低于 0.05（0 是黑屏）
         if (Float.isNaN(s.brightness) || Float.isInfinite(s.brightness) || s.brightness > 1f) {
             s.brightness = -1f;
