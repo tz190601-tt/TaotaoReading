@@ -83,14 +83,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 30 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 31 个零框架 JVM 自测类，由 build.ps1 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 30 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 31 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```
@@ -104,6 +104,7 @@ teststubs/                    # 自测专用的最小 Android 功能桩，不进
 ## 文档
 
 - `docs/ARCHITECTURE.md`：技术选型、分层架构、开发阶段与设计原则
+- `docs/DECISIONS.md`：定稿决策记录（图标固定位图版、默认翻页固定仿真等）
 - `docs/design-research.md`：界面设计调研
 - `docs/opensource-research.md`：开源方案调研
 - `docs/coolapk-glass-research.md`：液态玻璃材质调研与参数定版
