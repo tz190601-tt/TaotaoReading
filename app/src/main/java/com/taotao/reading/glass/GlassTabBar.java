@@ -119,6 +119,10 @@ public class GlassTabBar extends FrameLayout {
     private boolean dragging;
     private ValueAnimator scaleAnimator;
 
+    // 图标点击跳动（v1.0.8）：同一时刻只跑一个，新动画先 cancel 旧的防叠加错乱
+    private ValueAnimator bounceAnimator;
+    private ImageView bouncingIcon;
+
     public GlassTabBar(Context context) {
         super(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -555,11 +559,52 @@ public class GlassTabBar extends FrameLayout {
         return clampInt(idx, 0, tabItems.length - 1);
     }
 
-    /** 用户交互提交选中：弹簧归位 + 变化时触觉反馈与回调。 */
+    /** 被点图标跳动一次（曲线见 TabIconBounce）；快速连点先 cancel 旧动画并复位旧图标。 */
+    private void bounceIcon(int index) {
+        if (index < 0 || index >= tabIcons.length) {
+            return;
+        }
+        final ImageView icon = tabIcons[index];
+        if (icon == null || icon.getVisibility() != VISIBLE) {
+            return;
+        }
+        if (bounceAnimator != null) {
+            bounceAnimator.cancel();
+            bounceAnimator = null;
+        }
+        if (bouncingIcon != null && bouncingIcon != icon) {
+            bouncingIcon.setScaleX(1f);
+            bouncingIcon.setScaleY(1f);
+        }
+        bouncingIcon = icon;
+        bounceAnimator = ValueAnimator.ofFloat(0f, 1f);
+        bounceAnimator.setDuration(TabIconBounce.DURATION_MS);
+        bounceAnimator.addUpdateListener(animation -> {
+            float s = TabIconBounce.scaleAt((Float) animation.getAnimatedValue());
+            icon.setScaleX(s);
+            icon.setScaleY(s);
+        });
+        bounceAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                icon.setScaleX(1f);
+                icon.setScaleY(1f);
+            }
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                icon.setScaleX(1f);
+                icon.setScaleY(1f);
+            }
+        });
+        bounceAnimator.start();
+    }
+
+    /** 用户交互提交选中：弹簧归位 + 图标跳动 + 变化时触觉反馈与回调。 */
     private void commitSelection(int index, boolean haptic) {
         boolean changed = index != selectedIndex;
         selectedIndex = index;
         refreshThemeColors();
+        bounceIcon(index);
         startSpring(indicatorLeftFor(index));
         if (changed) {
             if (haptic) {
@@ -584,6 +629,15 @@ public class GlassTabBar extends FrameLayout {
         if (scaleAnimator != null) {
             scaleAnimator.cancel();
             scaleAnimator = null;
+        }
+        if (bounceAnimator != null) {
+            bounceAnimator.cancel();
+            bounceAnimator = null;
+        }
+        if (bouncingIcon != null) {
+            bouncingIcon.setScaleX(1f);
+            bouncingIcon.setScaleY(1f);
+            bouncingIcon = null;
         }
         dragging = false;
     }

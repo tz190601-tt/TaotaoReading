@@ -8,6 +8,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -18,6 +20,7 @@ import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -103,6 +106,37 @@ public class ReaderActivity extends Activity {
     private static final float[] TTS_RATES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     private int ttsRateIdx = 1;          // 默认 1.0x，Prefs "tts_rate_idx" 持久化
 
+    // ---- 自动阅读（v1.0.8）：定速自动翻页，与 TTS 互斥；会话级状态不持久化 ----
+    private final Handler autoReadHandler = new Handler(Looper.getMainLooper());
+    private boolean autoReadOn = false;
+    private int autoReadSpeedIdx = 1;    // 0 慢 / 1 标准 / 2 快
+    private static final long[] AUTO_READ_INTERVALS = {12000L, 8000L, 5000L};
+    private static final String[] AUTO_READ_SPEEDS = {"慢", "标准", "快"};
+    private final Runnable autoReadTick = new Runnable() {
+        @Override public void run() {
+            if (!autoReadOn || !alive()) return;
+            if (!loading) {
+                if (!readerView.nextPage()) {
+                    if (chapterIndex + 1 < chapters.size()) {
+                        loadChapter(chapterIndex + 1, 0); // 章末自动切章
+                    } else {
+                        setAutoRead(false);
+                        Widgets.toast(ReaderActivity.this, "已读到最后一页");
+                        return;
+                    }
+                }
+            }
+            if (autoReadOn) autoReadHandler.postDelayed(this, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
+        }
+    };
+
+    // ---- 设置面板（v1.0.8 QQ 阅读式布局）控件引用：供面板内互相刷新 ----
+    private Dialog settingsDialog;
+    private SeekBar brightSeek;
+    private CheckBox followBrightCheck;
+    private TextView fontValueTv, fontEntryTv, eyeCareBtn, autoReadBtn, autoSpeedBtn;
+    private LinearLayout paperRow;
+
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
     private boolean alive() { return !isFinishing() && !isDestroyed(); }
@@ -148,6 +182,7 @@ public class ReaderActivity extends Activity {
         if (book == null) { Widgets.toast(this, "书籍不存在"); finish(); return; }
 
         buildUi();
+        applyBrightness();
         hideSystemBars();
         loadBook();
     }
@@ -654,9 +689,16 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    @Override protected void onPause() { super.onPause(); saveProgress(); }
+    @Override protected void onPause() {
+        super.onPause();
+        // 自动阅读是前台行为：切后台即停（TTS 按既有设计继续，不受影响）
+        if (autoReadOn) setAutoRead(false);
+        saveProgress();
+    }
 
     @Override protected void onDestroy() {
+        autoReadHandler.removeCallbacks(autoReadTick);
+        autoReadOn = false;
         // 退出阅读页才释放 TTS；onPause 不停（见字段处设计取舍注释）
         if (ttsPlayer != null) { try { ttsPlayer.shutdown(); } catch (Exception ignored) {} ttsPlayer = null; }
         super.onDestroy();
@@ -679,6 +721,7 @@ public class ReaderActivity extends Activity {
     /** 底栏「朗读」入口：从当前页首所在片段开始；多次点击防重入。 */
     private void startReading() {
         if (ttsActive) return; // 已在朗读（含等待引擎就绪），忽略重复点击
+        if (autoReadOn) setAutoRead(false); // 与自动阅读互斥
         if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
             Widgets.toast(this, "本章暂无内容可朗读");
             return;
@@ -1005,19 +1048,266 @@ public class ReaderActivity extends Activity {
         return lp;
     }
 
+    // ---------- 亮度（v1.0.8） ----------
+
+    /** 把 settings.brightness 应用到窗口：-1 = 不覆盖（跟随系统）。 */
+    private void applyBrightness() {
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = settings.brightness < 0f
+                    ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    : settings.brightness;
+            getWindow().setAttributes(lp);
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- 自动阅读（v1.0.8） ----------
+
+    private void setAutoRead(boolean on) {
+        if (on && ttsActive) {
+            Widgets.toast(this, "朗读中，不能同时自动阅读");
+            refreshAutoReadBtn();
+            return;
+        }
+        autoReadOn = on;
+        autoReadHandler.removeCallbacks(autoReadTick);
+        if (on) autoReadHandler.postDelayed(autoReadTick, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
+        refreshAutoReadBtn();
+    }
+
+    private void refreshAutoReadBtn() {
+        if (autoReadBtn != null) {
+            autoReadBtn.setText("自动阅读：" + (autoReadOn ? "开" : "关"));
+        }
+        if (autoSpeedBtn != null) {
+            autoSpeedBtn.setText("速度：" + AUTO_READ_SPEEDS[autoReadSpeedIdx]);
+        }
+    }
+
+    // ---------- 设置面板（v1.0.8 QQ 阅读式布局） ----------
+
     private void showSettings() {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE));
 
-        final TextView fontValue = settingValue((int) settings.fontSizeSp + "sp");
-        box.addView(settingHeader("字号", fontValue), headerParams(true));
-        SeekBar fontSeek = new SeekBar(this);
-        fontSeek.setMax(26 - 14); fontSeek.setProgress((int) settings.fontSizeSp - 14);
-        box.addView(fontSeek);
+        // 第一行：亮度滑杆 + 跟随系统
+        LinearLayout brightRow = new LinearLayout(this);
+        brightRow.setOrientation(LinearLayout.HORIZONTAL);
+        brightRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brightLabel = label("亮度", 14);
+        brightRow.addView(brightLabel, new LinearLayout.LayoutParams(dp(44), -2));
+        brightSeek = new SeekBar(this);
+        brightSeek.setMax(100);
+        boolean follow = settings.brightness < 0f;
+        brightSeek.setProgress(follow ? 70 : Math.round(settings.brightness * 100f));
+        brightSeek.setEnabled(!follow);
+        brightRow.addView(brightSeek, new LinearLayout.LayoutParams(0, -2, 1f));
+        followBrightCheck = new CheckBox(this);
+        followBrightCheck.setText("跟随系统");
+        followBrightCheck.setTextSize(13);
+        followBrightCheck.setTextColor(primaryColor());
+        followBrightCheck.setChecked(follow);
+        brightRow.addView(followBrightCheck, new LinearLayout.LayoutParams(-2, -2));
+        box.addView(brightRow);
+
+        brightSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u) return;
+                settings.brightness = 0.05f + 0.95f * (p / 100f);
+                if (followBrightCheck != null && followBrightCheck.isChecked()) {
+                    followBrightCheck.setChecked(false);
+                }
+                applyBrightness();
+                settings.save(ReaderActivity.this);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        followBrightCheck.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean checked = followBrightCheck.isChecked();
+                if (checked) {
+                    settings.brightness = -1f;
+                    brightSeek.setEnabled(false);
+                } else {
+                    settings.brightness = 0.7f;
+                    brightSeek.setEnabled(true);
+                    brightSeek.setProgress(Math.round(settings.brightness * 100f));
+                }
+                applyBrightness();
+                settings.save(ReaderActivity.this);
+            }
+        });
+
+        // 第二行：字号 A- / 数值 / A+ + 字体入口
+        LinearLayout fontRow = new LinearLayout(this);
+        fontRow.setOrientation(LinearLayout.HORIZONTAL);
+        fontRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams fontRowLp = new LinearLayout.LayoutParams(-1, -2);
+        fontRowLp.topMargin = dp(Design.SPACE_PAGE);
+        fontRow.addView(label("字号", 14), new LinearLayout.LayoutParams(dp(44), -2));
+        TextView minusBtn = btn("A−");
+        minusBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stepFontSize(-1f); }
+        });
+        fontRow.addView(minusBtn, new LinearLayout.LayoutParams(dp(52), -2));
+        fontValueTv = label(String.valueOf((int) settings.fontSizeSp), 15);
+        fontValueTv.setGravity(Gravity.CENTER);
+        fontRow.addView(fontValueTv, new LinearLayout.LayoutParams(dp(40), -2));
+        TextView plusBtn = btn("A+");
+        plusBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { stepFontSize(1f); }
+        });
+        fontRow.addView(plusBtn, new LinearLayout.LayoutParams(dp(52), -2));
+        fontEntryTv = btn(ReaderSettings.FONT_NAMES[settings.fontFamily] + " ›");
+        fontEntryTv.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        fontEntryTv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showFontPicker(); }
+        });
+        fontRow.addView(fontEntryTv, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(fontRow, fontRowLp);
+
+        // 第三行：纸色圆点横排
+        box.addView(settingHeader("纸色", null), headerParams(false));
+        paperRow = new LinearLayout(this);
+        paperRow.setOrientation(LinearLayout.HORIZONTAL);
+        paperRow.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(paperRow);
+        buildPaperRow();
+
+        // 第四行：护眼 / 自动阅读 / 速度 / 更多设置
+        LinearLayout funcRow = new LinearLayout(this);
+        funcRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams funcLp = new LinearLayout.LayoutParams(-1, -2);
+        funcLp.topMargin = dp(Design.SPACE_PAGE);
+        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1f);
+        eyeCareBtn = btn(eyeCareLabel());
+        eyeCareBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { toggleEyeCare(); }
+        });
+        funcRow.addView(eyeCareBtn, cell);
+        autoReadBtn = btn("");
+        autoReadBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setAutoRead(!autoReadOn); }
+        });
+        funcRow.addView(autoReadBtn, cell);
+        autoSpeedBtn = btn("");
+        autoSpeedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                autoReadSpeedIdx = (autoReadSpeedIdx + 1) % AUTO_READ_SPEEDS.length;
+                refreshAutoReadBtn();
+                if (autoReadOn) {
+                    // 换速立即生效：重置计时
+                    autoReadHandler.removeCallbacks(autoReadTick);
+                    autoReadHandler.postDelayed(autoReadTick, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
+                }
+            }
+        });
+        funcRow.addView(autoSpeedBtn, cell);
+        TextView moreBtn = btn("更多设置");
+        moreBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (settingsDialog != null) settingsDialog.dismiss();
+                showMoreSettings();
+            }
+        });
+        funcRow.addView(moreBtn, cell);
+        box.addView(funcRow, funcLp);
+        refreshAutoReadBtn();
+
+        settingsDialog = new GlassDialog.Builder(this)
+                .bottomSheet(true)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
+                .content(box)
+                .build();
+        settingsDialog.show();
+    }
+
+    private String eyeCareLabel() { return "护眼：" + (settings.eyeCare ? "开" : "关"); }
+
+    /** 字号步进（A-/A+）：14..26 钳制，即时生效+保存，数值同步。 */
+    private void stepFontSize(float delta) {
+        float v = settings.fontSizeSp + delta;
+        if (v < 14f) v = 14f;
+        if (v > 26f) v = 26f;
+        if (v == settings.fontSizeSp) return;
+        settings.fontSizeSp = v;
+        applySettingsChanged();
+        if (fontValueTv != null) fontValueTv.setText(String.valueOf((int) settings.fontSizeSp));
+    }
+
+    /** 字体入口：系统默认 / 宋体 / 等宽三选一（真实生效于正文 Paint 与分页测宽）。 */
+    private void showFontPicker() {
+        new GlassDialog.Builder(this)
+                .title("字体")
+                .singleChoice(ReaderSettings.FONT_NAMES, settings.fontFamily,
+                        new GlassDialog.ItemListener() {
+                            @Override public void onItem(int index) {
+                                settings.fontFamily = index;
+                                applySettingsChanged();
+                                if (fontEntryTv != null) {
+                                    fontEntryTv.setText(ReaderSettings.FONT_NAMES[index] + " ›");
+                                }
+                            }
+                        })
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
+                .show();
+    }
+
+    /** 纸色圆点行：填充纸色、选中 accent 描边；点选即切主题并关护眼联动状态。 */
+    private void buildPaperRow() {
+        if (paperRow == null) return;
+        paperRow.removeAllViews();
+        for (int i = 0; i < ReaderSettings.THEME_COLORS.length; i++) {
+            final int ti = i;
+            View circle = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(ReaderSettings.THEME_COLORS[i][0]);
+            if (i == settings.theme) g.setStroke(dp(2), Design.accent);
+            else g.setStroke(dp(1), 0x33000000);
+            circle.setBackground(g);
+            circle.setContentDescription(ReaderSettings.THEME_NAMES[i]);
+            circle.setClickable(true);
+            circle.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    settings.theme = ti;
+                    settings.eyeCare = false; // 手动选纸色即退出护眼联动
+                    applySettingsChanged();
+                    buildPaperRow();
+                    if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareLabel());
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            lp.setMargins(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS));
+            paperRow.addView(circle, lp);
+        }
+    }
+
+    /** 护眼开关：开 = 切到护眼绿预设并记住原纸色；关 = 恢复原纸色。状态持久化。 */
+    private void toggleEyeCare() {
+        if (settings.eyeCare) {
+            settings.theme = settings.themeBeforeEyeCare;
+            settings.eyeCare = false;
+        } else {
+            settings.themeBeforeEyeCare = settings.theme;
+            settings.theme = ReaderSettings.EYE_CARE_THEME;
+            settings.eyeCare = true;
+        }
+        applySettingsChanged();
+        buildPaperRow();
+        if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareLabel());
+    }
+
+    /** 更多设置：承接原设置面板的行距 / 边距 / 段落间距 / 翻页 / 主题（持久化 key 不变）。 */
+    private void showMoreSettings() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE), dp(Design.SPACE_PAGE));
+
         final TextView lineValue = settingValue(
                 String.format(Locale.getDefault(), "%.1f", settings.lineSpacing));
-        box.addView(settingHeader("行距", lineValue), headerParams(false));
+        box.addView(settingHeader("行距", lineValue), headerParams(true));
         SeekBar lineSeek = new SeekBar(this);
         lineSeek.setMax(10); lineSeek.setProgress(Math.round((settings.lineSpacing - 1.2f) / 0.1f));
         box.addView(lineSeek);
@@ -1026,6 +1316,24 @@ public class ReaderActivity extends Activity {
         SeekBar marginSeek = new SeekBar(this);
         marginSeek.setMax(40 - 8); marginSeek.setProgress(settings.marginDp - 8);
         box.addView(marginSeek);
+
+        final TextView paraBtn = btn(paragraphLabel());
+        LinearLayout paraRow = new LinearLayout(this);
+        paraRow.setOrientation(LinearLayout.HORIZONTAL);
+        paraRow.setGravity(Gravity.CENTER_VERTICAL);
+        paraRow.addView(label("段落间距", 14), new LinearLayout.LayoutParams(0, -2, 1f));
+        paraRow.addView(paraBtn, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams paraLp = new LinearLayout.LayoutParams(-1, -2);
+        paraLp.topMargin = dp(Design.SPACE_PAGE);
+        box.addView(paraRow, paraLp);
+        paraBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                settings.paragraphSpacing = !settings.paragraphSpacing;
+                applySettingsChanged();
+                paraBtn.setText(paragraphLabel());
+            }
+        });
+
         box.addView(settingHeader("翻页", null), headerParams(false));
         final LinearLayout animRow = new LinearLayout(this);
         animRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1035,13 +1343,8 @@ public class ReaderActivity extends Activity {
         final LinearLayout themeRow = new LinearLayout(this);
         themeRow.setOrientation(LinearLayout.HORIZONTAL);
         box.addView(themeRow);
-
         buildThemeRow(themeRow);
-        // 每条 SeekBar 独立监听，变更即时生效+保存，右侧数值同步实时更新
-        fontSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.fontSizeSp = 14 + p; applySettingsChanged(); fontValue.setText((int) settings.fontSizeSp + "sp"); } }
-            @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
-        });
+
         lineSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); lineValue.setText(String.format(Locale.getDefault(), "%.1f", settings.lineSpacing)); } }
             @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
@@ -1057,6 +1360,8 @@ public class ReaderActivity extends Activity {
                 .content(box)
                 .show();
     }
+
+    private String paragraphLabel() { return settings.paragraphSpacing ? "开" : "关"; }
 
     /** 翻页方式行：滑动 / 仿真 两个并排选项，样式仿主题色块（普通底色 + 选中 accent 描边）。 */
     private void buildAnimRow(final LinearLayout animRow) {

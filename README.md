@@ -3,7 +3,7 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.0.7`（versionCode 18），主线分支 `main`
+- 当前版本：`1.0.8`（versionCode 19），主线分支 `main`
 - 构建：Windows 下运行 `.\build.ps1`，默认先跑 JVM 自测再生成 `TaotaoReading.apk`（debug 签名）。`-SkipTests` 只构建，`-SkipBuild` 只自测；Android Studio 可直接使用仓库内 Gradle Wrapper。
 - 依赖：构建脚本从 Maven Central 下载固定版本依赖到 `.build/cache/` 并进行 SHA-256 校验，不向仓库提交 jar。
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35（本机无 35 平台时使用已安装的更高版本 android.jar）；minSdk 26 / targetSdk 35。
@@ -11,7 +11,7 @@
 ## 已实现功能
 
 ### 页面与导航
-- 书架、发现、书源、我的四个 Tab，主界面支持左右滑动切页。
+- 书架、发现、书源、我的四个 Tab，主界面支持左右滑动切页；点击 Tab 时图标播一次弹簧跳动动画（曲线为纯类 TabIconBounce，有 JVM 自测）。
 - 书籍详情页、阅读器、净化规则管理页、主题选择页。
 - 书籍详情页底部操作栏四按钮等高对齐（统一行高，文字居中）；启动图标为定稿位图版（磨砂玻璃砖+浪花+页角，自适应图标 + 五档密度 PNG）。
 - 弹窗统一为 GlassDialog 玻璃组件，提示条统一走 Widgets。
@@ -25,7 +25,10 @@
 ### 阅读器
 - TXT 导入与智能分章；EPUB 导入解析。
 - Canvas 排版分页、翻页动画、点击分区与阅读进度。
+- 仿真翻页为真实卷页：当前页/目标页预渲染离屏图，每帧按卷页几何（折痕为页角与触点的垂直平分线）合成——纸背透印镜像正文、卷轴圆柱明暗渐变、卷页在底层页的投影；几何为纯函数 PageCurlGeometry 并有 JVM 自测。
 - 正文排版两端对齐：非段末行把剩余宽度均摊进字距撑满版心，左右留白严格对称；段末行左对齐自然收尾。
+- 排版默认：行距 1.8、段落间距开启且计入分页高度、段首缩进两字（缩进计入行宽测算）；旧默认行距 1.7 的存量设置一次性迁移到 1.8，用户显式改过的值保留。
+- 阅读设置面板（QQ 阅读式布局）：亮度滑杆 + 跟随系统（真实调节窗口亮度）、字号 A−/数值/A+ 步进与字体切换（系统默认/宋体/等宽，真实作用于正文与分页测宽）、纸色圆点横排、护眼模式（一键暖绿纸色并可恢复）、自动阅读（慢/标准/快三档定速翻页，章末自动切章，与听书互斥）；行距、边距等原有设置移入「更多设置」，持久化 key 不变。
 - 阅读设置：字号、行距、边距、纸色等全局与单书偏好。
 - 整本下载：章节串行抓取、断点续下、失败章重试与汇总、取消后保留已下内容；阅读时按「永久下载 > 临时缓存 > 在线抓取」取正文，下载完成后可离线阅读。
 - 听书：系统 TTS 朗读，含文本分段；朗读片段按代次隔离，过期会话结果不上屏。
@@ -75,14 +78,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 23 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 20 个零框架 JVM 自测类，由 build.ps1 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 23 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 20 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```

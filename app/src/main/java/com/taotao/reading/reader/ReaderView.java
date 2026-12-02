@@ -2,6 +2,7 @@ package com.taotao.reading.reader;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
@@ -9,6 +10,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PointF;
 import android.graphics.Shader;
+import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
@@ -19,11 +21,15 @@ import java.util.List;
 /**
  * Canvas 自绘分页阅读视图。
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
- * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（贝塞尔卷页近似）。
+ * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
- * <p>仿真卷页几何：以页角 C（触点在下半屏取下角、上半屏取上角；右角=下一页、左角=上一页）
- * 与触点 P 的垂直平分线为折痕，当前页被折起区域 R = 页面矩形被折痕半平面截出的含 C 多边形；
- * flap = R 关于折痕的镜像，flap 内以反射矩阵绘制纸面内容。每帧至多绘制两页文本，无离屏 Bitmap。</p>
+ * <p>仿真卷页（v1.0.8 重做，QQ 阅读式）：几何由 {@link PageCurlGeometry} 纯函数
+ * 计算——折痕 = 卷起角 C 与触点 P 的垂直平分线，R = 页面被折痕截出的含 C
+ * 多边形，flap = R 的镜像。当前页/目标页先各渲染到一张离屏 Bitmap（内容
+ * 不变时缓存复用），每帧只做「目标页 → 卷页投影 → 当前页裁掉 R → flap 反射
+ * 合成」：flap 内是当前页内容的反射绘制，即纸背镜像文字，再叠纸色透印与
+ * 沿卷轴法线的圆柱明暗渐变（折痕暗 → 卷面高光 → 外缘暗），观感接近真实
+ * 卷页且每帧无文本重排，可跑满刷新率。</p>
  */
 public class ReaderView extends View {
 
@@ -37,6 +43,7 @@ public class ReaderView extends View {
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint overlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint foldLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private String text = "";
     private String chapterTitle = "";
     private ReaderSettings settings = new ReaderSettings();
@@ -68,6 +75,12 @@ public class ReaderView extends View {
     private final PointF curlP = new PointF(); // 触点（卷起角的镜像位置）
     private final PointF curlC = new PointF(); // 卷起角点
 
+    // 卷页离屏页图：当前页/目标页各一张，与 View 同尺寸；内容（分页结果、
+    // 标题、配色、尺寸）变化时置脏重绘，否则跨帧跨手势复用
+    private Bitmap curPageBmp, targetPageBmp;
+    private int bmpForCurrent = -1, bmpForTarget = -1;
+    private boolean pageBitmapsDirty = true;
+
     private final Paginator.Measurer measurer = new Paginator.Measurer() {
         @Override public int fitChars(String s, int start, float maxWidthPx) {
             if (start >= s.length()) return 0;
@@ -92,6 +105,15 @@ public class ReaderView extends View {
         textPaint.setColor(fgColor);
         metaPaint.setColor(fgColor);
     }
+    private void applyTypeface() {
+        Typeface tf;
+        switch (settings.fontFamily) {
+            case 1: tf = Typeface.SERIF; break;
+            case 2: tf = Typeface.MONOSPACE; break;
+            default: tf = Typeface.DEFAULT; break;
+        }
+        textPaint.setTypeface(tf);
+    }
     public void setListener(Listener l) { listener = l; }
 
     private boolean isCurl() { return settings != null && settings.pageAnim == 1; }
@@ -103,8 +125,17 @@ public class ReaderView extends View {
         topInsetPx = v;
         repaginate(getCurrentPageStartOffset());
     }
-    public void setChapterTitle(String t) { chapterTitle = t == null ? "" : t; invalidate(); }
-    public void setColors(int bg, int fg) { bgColor = bg; fgColor = fg; textPaint.setColor(fg); metaPaint.setColor(fg); invalidate(); }
+    public void setChapterTitle(String t) {
+        chapterTitle = t == null ? "" : t;
+        pageBitmapsDirty = true; // 页眉画在页图里，标题变了要重绘
+        invalidate();
+    }
+    public void setColors(int bg, int fg) {
+        bgColor = bg; fgColor = fg;
+        textPaint.setColor(fg); metaPaint.setColor(fg);
+        pageBitmapsDirty = true;
+        invalidate();
+    }
 
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
     private float sp(float v) { return v * getResources().getDisplayMetrics().scaledDensity; }
@@ -114,6 +145,10 @@ public class ReaderView extends View {
     private int lineHeightPx() { return Math.max(1, (int) (sp(settings.fontSizeSp) * settings.lineSpacing)); }
     private int contentW() { return Math.max(0, getWidth() - marginPx() * 2); }
     private int contentH() { return Math.max(0, getHeight() - topInsetPx - headerPx() - footerPx()); }
+    /** 段首缩进：两个全角字宽（按当前正文 Paint 实测）。 */
+    private int indentPx() { return Math.max(0, Math.round(textPaint.measureText("　　"))); }
+    /** 段距：开启时约半行高，与 Paginator 分页共用同一数值，保证不溢出页底。 */
+    private int paraGapPx() { return settings.paragraphSpacing ? Math.round(lineHeightPx() * 0.5f) : 0; }
 
     /** 设置正文并分页，定位到包含 startOffset 的页。 */
     public void setContent(String chapterText, ReaderSettings s, int startOffset) {
@@ -121,6 +156,7 @@ public class ReaderView extends View {
         text = chapterText == null ? "" : chapterText;
         if (s != null) settings = s;
         textPaint.setTextSize(sp(settings.fontSizeSp));
+        applyTypeface();
         applyColors();
         repaginate(startOffset);
     }
@@ -131,11 +167,13 @@ public class ReaderView extends View {
         int off = getCurrentPageStartOffset();
         if (s != null) settings = s;
         textPaint.setTextSize(sp(settings.fontSizeSp));
+        applyTypeface();
         applyColors();
         repaginate(off);
     }
 
     private void repaginate(int keepOffset) {
+        pageBitmapsDirty = true;
         if (getWidth() <= 0 || getHeight() <= 0) {
             pendingOffset = keepOffset;
             pages = new ArrayList<Paginator.Page>();
@@ -144,7 +182,10 @@ public class ReaderView extends View {
             return;
         }
         pendingOffset = -1;
-        pages = Paginator.paginate(text, measurer, contentW(), lineHeightPx(), contentH());
+        Paginator.LayoutOptions opts = new Paginator.LayoutOptions();
+        opts.paraGapPx = paraGapPx();
+        opts.firstLineIndentPx = indentPx();
+        pages = Paginator.paginate(text, measurer, contentW(), lineHeightPx(), contentH(), opts);
         currentPage = 0;
         for (int i = 0; i < pages.size(); i++) {
             if (keepOffset >= pages.get(i).startOffset && keepOffset < Math.max(pages.get(i).endOffset, pages.get(i).startOffset + 1)) { currentPage = i; break; }
@@ -155,6 +196,7 @@ public class ReaderView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
+        pageBitmapsDirty = true;
         if ((w != ow || h != oh) && text != null && !text.isEmpty()) {
             // 首次有尺寸且此前零尺寸时暂存过续读偏移：用它分页而不是章首
             repaginate(pendingOffset >= 0 ? pendingOffset : getCurrentPageStartOffset());
@@ -164,7 +206,15 @@ public class ReaderView extends View {
     @Override protected void onDetachedFromWindow() {
         // 销毁/分离时停掉翻页动画，避免结束回调打到已分离的 View 与宿主
         cancelAnim();
+        recycleBitmaps();
         super.onDetachedFromWindow();
+    }
+
+    private void recycleBitmaps() {
+        if (curPageBmp != null) { curPageBmp.recycle(); curPageBmp = null; }
+        if (targetPageBmp != null) { targetPageBmp.recycle(); targetPageBmp = null; }
+        bmpForCurrent = -1; bmpForTarget = -1;
+        pageBitmapsDirty = true;
     }
 
     public int getCurrentPageStartOffset() {
@@ -192,6 +242,7 @@ public class ReaderView extends View {
         if (target == currentPage) return false;
         cancelAnim();
         currentPage = target;
+        pageBitmapsDirty = true;
         invalidate();
         if (listener != null) listener.onPageChanged(currentPage, pages.size());
         return true;
@@ -239,6 +290,7 @@ public class ReaderView extends View {
                 // cancel 也会走到这里：被取消时不切页、不回调（cancelAnim 语义是放弃本次翻页）
                 if (!animCancelled) {
                     currentPage = target;
+                    pageBitmapsDirty = true;
                     invalidate();
                     if (listener != null) listener.onPageChanged(currentPage, pages.size());
                 } else {
@@ -311,6 +363,7 @@ public class ReaderView extends View {
                 // 与滑动路径一致：被 cancel 时不切页（此前注释与实现不符，cancel 实际会切页）
                 if (complete && !animCancelled) {
                     currentPage = target;
+                    pageBitmapsDirty = true;
                     invalidate();
                     if (listener != null) listener.onPageChanged(currentPage, pages.size());
                 } else {
@@ -476,7 +529,7 @@ public class ReaderView extends View {
     /**
      * 在当前画布变换下、原点处绘制某页完整内容（背景 + 正文 + 页眉页脚），
      * 不做 save/restore，调用方负责变换与配平。滑动（translate 后）、
-     * 仿真（clip / 反射矩阵下）共用。
+     * 仿真（离屏页图渲染 / 反射矩阵兜底）共用。
      */
     private void drawPageAt(Canvas canvas, int idx) {
         if (idx < 0 || idx >= pages.size()) return;
@@ -486,30 +539,29 @@ public class ReaderView extends View {
         float x = marginPx();
         float y = topInsetPx + headerPx() + sp(settings.fontSizeSp); // 首行基线
         float lh = lineHeightPx();
+        int gap = paraGapPx();
         for (Paginator.Line ln : p.lines) {
             if (ln.end > ln.start) {
-                // 两端对齐（v1.0.7）：版心左右边距本就相等，但每行按字宽取整
-                // 排字后右侧总差不到一个字宽没排满，右留白被系统性放大近一倍，
-                // 视觉上正文像整体偏移（真机截图量算：左留白 48、右约 84）。
-                // 非段末行把剩余宽度均摊进字距，使满行恰好撑满版心、左右
-                // 留白严格相等；段末行（其后是换行/章末）保持左对齐自然收尾。
-                // 行首禁则并入的行天然宽于版心（slack<0），不处理。
+                // 两端对齐（v1.0.7）：非段末行把剩余宽度均摊进字距，使满行恰好
+                // 撑满版心、左右留白严格相等；段末行保持左对齐自然收尾。
+                // v1.0.8：可用宽与绘制 x 都按行缩进（段首行）扣减/偏移。
+                float lx = x + ln.indentPx;
+                float avail = contentW() - ln.indentPx;
                 float spacing = 0f;
-                boolean paraEnd = ln.end >= text.length() || text.charAt(ln.end) == '\n';
                 int n = ln.end - ln.start;
-                if (!paraEnd && n > 1) {
+                if (!ln.paraLast && n > 1) {
                     float w = textPaint.measureText(text, ln.start, ln.end);
-                    float slack = contentW() - w;
+                    float slack = avail - w;
                     if (slack > 0.5f && slack < sp(settings.fontSizeSp) * 1.5f) {
                         spacing = slack / (n - 1);
                     }
                 }
                 textPaint.setLetterSpacing(spacing);
-                canvas.drawText(text, ln.start, ln.end, x, y, textPaint);
+                canvas.drawText(text, ln.start, ln.end, lx, y, textPaint);
             }
             y += lh;
-            // 段落间距：空行已占一行；paragraphSpacing 时段末额外半行（仅视觉，偏移不变）
-            if (settings.paragraphSpacing && ln.end < text.length() && text.charAt(ln.end) == '\n') y += lh * 0.3f;
+            // 段距：与 Paginator 分页共用 paraGapPx()，分页时已计入页高
+            if (ln.paraLast) y += gap;
         }
         textPaint.setLetterSpacing(0f); // 复位：分页测宽（breakText）必须在无字距下进行
         // 页眉：章节标题（左上，小字弱化）
@@ -524,17 +576,39 @@ public class ReaderView extends View {
     }
 
     // ------------------------------------------------------------------
-    // 仿真卷页绘制
+    // 仿真卷页绘制（离屏页图 + 几何合成）
     // ------------------------------------------------------------------
 
-    /** 一帧卷页几何：R 区域、flap 多边形、反射矩阵、折痕中点与折痕段端点。 */
-    private static class CurlGeom {
-        Path region;
-        Path flap;
-        Matrix reflect;
-        float mx, my;      // 折痕上一点（P 与 C 的中点）
-        float[] foldSeg;   // 折痕与矩形交段端点 {x1,y1,x2,y2}，无则 null
-        boolean fullCover; // R 覆盖整页（折痕已扫出页面）
+    /** 确保当前页/目标页的离屏页图就绪（脏或页号变了才重绘）。失败（OOM）时回收并回落直绘。 */
+    private void ensureCurlBitmaps(int targetIdx) {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        try {
+            if (curPageBmp == null || curPageBmp.getWidth() != w || curPageBmp.getHeight() != h) {
+                recycleBitmaps();
+                curPageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                targetPageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            }
+            if (pageBitmapsDirty || bmpForCurrent != currentPage) {
+                Canvas c = new Canvas(curPageBmp);
+                drawPageAt(c, currentPage);
+                bmpForCurrent = currentPage;
+            }
+            if (pageBitmapsDirty || bmpForTarget != targetIdx) {
+                Canvas c = new Canvas(targetPageBmp);
+                drawPageAt(c, targetIdx);
+                bmpForTarget = targetIdx;
+            }
+            pageBitmapsDirty = false;
+        } catch (Throwable t) {
+            recycleBitmaps();
+        }
+    }
+
+    /** 画一页内容：有离屏图用图（快路径），没有则直绘（兜底）。 */
+    private void drawPageContent(Canvas canvas, int idx, Bitmap bmp) {
+        if (bmp != null) canvas.drawBitmap(bmp, 0, 0, bitmapPaint);
+        else drawPageAt(canvas, idx);
     }
 
     private void drawCurl(Canvas canvas) {
@@ -543,9 +617,10 @@ public class ReaderView extends View {
             drawPageAt(canvas, currentPage);
             return;
         }
-        CurlGeom g = computeCurlGeom();
-        if (g == null) {
-            // P 与角点重合（尚未卷起）或折痕无有效交点：只画当前页，不花屏
+        PageCurlGeometry.Result g = PageCurlGeometry.compute(
+                getWidth(), getHeight(), curlC.x, curlC.y, curlP.x, curlP.y);
+        if (g == null || !g.valid) {
+            // P 与角点重合（尚未卷起）：只画当前页，不花屏
             drawPageAt(canvas, currentPage);
             return;
         }
@@ -553,162 +628,94 @@ public class ReaderView extends View {
             drawPageAt(canvas, target);
             return;
         }
+        ensureCurlBitmaps(target);
+        Path region = pathOf(g.regionX, g.regionY);
+        Path flap = pathOf(g.flapX, g.flapY);
+        Matrix reflect = new Matrix();
+        reflect.setValues(new float[]{g.ra, g.rb, g.rc, g.rb, g.re, g.rf, 0, 0, 1});
         if (curlDir < 0) {
-            // 下一页：先画目标页整页，当前页 clip 掉 R 露出目标页
-            drawPageAt(canvas, target);
+            // 下一页：底层整页目标页 -> 卷页在目标页上的投影 -> 当前页裁掉 R
+            // -> flap（当前页纸背：镜像文字 + 纸色透印 + 圆柱渐变）
+            drawPageContent(canvas, target, targetPageBmp);
+            drawCurlShadow(canvas, g, region, true);
             canvas.save();
-            canvas.clipOutPath(g.region);
-            drawPageAt(canvas, currentPage);
+            canvas.clipOutPath(region);
+            drawPageContent(canvas, currentPage, curPageBmp);
             canvas.restore();
-            drawFoldShadow(canvas, g);
-            // flap = 当前页纸背（反射绘制当前页内容 + 半透明白 + 折痕阴影）
-            drawFlap(canvas, g, currentPage, 0x59FFFFFF);
+            drawFlap(canvas, g, flap, reflect, currentPage, curPageBmp, 0x30);
         } else {
-            // 上一页：base 画当前页；R 区为上一页纸背近似（上一页内容 + 半透明白）；
-            // flap 为上一页正面内容的反射，与下一页方向视觉自洽
-            drawPageAt(canvas, currentPage);
+            // 上一页：底层当前页 -> R 区是翻入页的纸背（上一页内容 + 强纸色罩）
+            // -> flap 在当前页上的投影 -> flap（上一页正面反射）
+            drawPageContent(canvas, currentPage, curPageBmp);
             canvas.save();
-            canvas.clipPath(g.region);
-            drawPageAt(canvas, target);
-            overlayPaint.setColor(0xA6FFFFFF);
-            canvas.drawPath(g.region, overlayPaint);
+            canvas.clipPath(region);
+            drawPageContent(canvas, target, targetPageBmp);
+            overlayPaint.setColor(withAlpha(bgColor, 0x99));
+            canvas.drawPath(region, overlayPaint);
             canvas.restore();
-            drawFoldShadow(canvas, g);
-            drawFlap(canvas, g, target, 0x2EFFFFFF);
+            drawCurlShadow(canvas, g, region, false);
+            drawFlap(canvas, g, flap, reflect, target, targetPageBmp, 0x1A);
         }
-    }
-
-    /** R 区域内沿折痕的渐变阴影（折痕处暗、向角点透明）+ 折痕描边。 */
-    private void drawFoldShadow(Canvas canvas, CurlGeom g) {
-        LinearGradient grad = new LinearGradient(g.mx, g.my, curlC.x, curlC.y,
-                0x4D000000, 0x00000000, Shader.TileMode.CLAMP);
-        shadowPaint.setShader(grad);
-        canvas.save();
-        canvas.clipPath(g.region);
-        canvas.drawPath(g.region, shadowPaint);
-        canvas.restore();
-        shadowPaint.setShader(null);
-        if (g.foldSeg != null) {
-            canvas.drawLine(g.foldSeg[0], g.foldSeg[1], g.foldSeg[2], g.foldSeg[3], foldLinePaint);
-        }
-    }
-
-    /** 翻起的纸 flap：clip 到 flap 多边形后用反射矩阵画纸面内容，再叠纸色与折痕附近阴影梯度。 */
-    private void drawFlap(Canvas canvas, CurlGeom g, int pageIdx, int tintColor) {
-        canvas.save();
-        canvas.clipPath(g.flap);
-        canvas.concat(g.reflect);
-        drawPageAt(canvas, pageIdx);
-        canvas.restore();
-        canvas.save();
-        canvas.clipPath(g.flap);
-        overlayPaint.setColor(tintColor);
-        canvas.drawPath(g.flap, overlayPaint);
-        // 折痕附近阴影：从折痕中点向 P（角点镜像）渐变
-        LinearGradient grad = new LinearGradient(g.mx, g.my, curlP.x, curlP.y,
-                0x38000000, 0x00000000, Shader.TileMode.CLAMP);
-        shadowPaint.setShader(grad);
-        canvas.drawPath(g.flap, shadowPaint);
-        shadowPaint.setShader(null);
-        canvas.restore();
     }
 
     /**
-     * 由当前 curlP / curlC 计算卷页几何：折痕为 P–C 垂直平分线，
-     * R = 页面矩形 ∩ 含 C 的半平面（Sutherland–Hodgman 裁剪）。
-     * P≈C 或 R 退化（&lt;3 点）时返回 null，调用方退化为单页绘制。
+     * 卷页投影：柔和的渐变暗影。
+     * towardCorner=true（下一页）：影落在被揭开的目标页上，clip 在 R 内，
+     * 折痕处最暗、向角点 C 渐隐；false（上一页）：影落在当前页上、flap 的
+     * 一侧，clip 在 R 外，折痕处最暗、向触点 P 渐隐。
      */
-    private CurlGeom computeCurlGeom() {
-        float w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return null;
-        float nx = curlP.x - curlC.x, ny = curlP.y - curlC.y;
-        float len2 = nx * nx + ny * ny;
-        if (len2 < 4f) return null; // P 与 C 几乎重合，还没卷起来
-        float mx = (curlP.x + curlC.x) / 2f, my = (curlP.y + curlC.y) / 2f;
-
-        List<PointF> rect = new ArrayList<PointF>(4);
-        rect.add(new PointF(0, 0));
-        rect.add(new PointF(w, 0));
-        rect.add(new PointF(w, h));
-        rect.add(new PointF(0, h));
-        List<PointF> r = clipHalfPlane(rect, mx, my, nx, ny);
-        if (r.size() < 3) return null;
-
-        CurlGeom g = new CurlGeom();
-        g.mx = mx; g.my = my;
-        g.region = pathOf(r);
-        // R 面积 ≈ 整页面积 => 折痕已扫出，整页都是被折起区域
-        g.fullCover = Math.abs(polygonArea(r)) >= w * h * 0.999f;
-
-        float len = (float) Math.sqrt(len2);
-        float ux = nx / len, uy = ny / len;   // 折痕法线单位向量（C -> P 方向）
-        float dx = -uy, dy = ux;              // 折痕方向单位向量
-        float a = dx * dx - dy * dy, b = 2f * dx * dy;
-        float c = mx - (a * mx + b * my);
-        float e = dy * dy - dx * dx;
-        float f = my - (b * mx + e * my);
-        Matrix reflect = new Matrix();
-        reflect.setValues(new float[]{a, b, c, b, e, f, 0, 0, 1});
-        g.reflect = reflect;
-
-        // flap 多边形 = R 各顶点关于折痕的镜像（C 的镜像恰为 P）
-        List<PointF> fl = new ArrayList<PointF>(r.size());
-        for (PointF p : r) {
-            float d = (p.x - mx) * ux + (p.y - my) * uy;
-            fl.add(new PointF(p.x - 2f * d * ux, p.y - 2f * d * uy));
-        }
-        g.flap = pathOf(fl);
-
-        // 折痕段端点：R 顶点中落在折痕上（到折痕距离 ~0）的点，取前两个
-        float[] seg = new float[4];
-        int found = 0;
-        for (PointF p : r) {
-            float d = (p.x - mx) * ux + (p.y - my) * uy;
-            if (Math.abs(d) <= 1.5f) {
-                if (found == 0) { seg[0] = p.x; seg[1] = p.y; found = 1; }
-                else if (found == 1 && (Math.abs(p.x - seg[0]) > 1f || Math.abs(p.y - seg[1]) > 1f)) {
-                    seg[2] = p.x; seg[3] = p.y; found = 2; break;
-                }
-            }
-        }
-        g.foldSeg = found == 2 ? seg : null;
-        return g;
+    private void drawCurlShadow(Canvas canvas, PageCurlGeometry.Result g, Path region, boolean towardCorner) {
+        float ex = towardCorner ? curlC.x : curlP.x;
+        float ey = towardCorner ? curlC.y : curlP.y;
+        LinearGradient grad = new LinearGradient(g.mx, g.my, ex, ey,
+                0x4D000000, 0x00000000, Shader.TileMode.CLAMP);
+        shadowPaint.setShader(grad);
+        canvas.save();
+        if (towardCorner) canvas.clipPath(region);
+        else canvas.clipOutPath(region);
+        canvas.drawRect(0, 0, getWidth(), getHeight(), shadowPaint);
+        canvas.restore();
+        shadowPaint.setShader(null);
     }
 
-    /** 半平面裁剪：保留 (X-M)·n &lt;= 0 一侧（角点 C 所在侧）。 */
-    private static List<PointF> clipHalfPlane(List<PointF> poly, float mx, float my, float nx, float ny) {
-        List<PointF> out = new ArrayList<PointF>();
-        int n = poly.size();
-        for (int i = 0; i < n; i++) {
-            PointF cur = poly.get(i);
-            PointF nxt = poly.get((i + 1) % n);
-            float dc = (cur.x - mx) * nx + (cur.y - my) * ny;
-            float dn = (nxt.x - mx) * nx + (nxt.y - my) * ny;
-            boolean curIn = dc <= 0.01f, nxtIn = dn <= 0.01f;
-            if (curIn) out.add(cur);
-            if (curIn != nxtIn) {
-                float t = dc / (dc - dn);
-                out.add(new PointF(cur.x + (nxt.x - cur.x) * t, cur.y + (nxt.y - cur.y) * t));
-            }
+    /**
+     * 翻起的纸 flap：clip 到 flap 后用反射矩阵画纸面（纸背即镜像文字），
+     * 再叠纸色透印与圆柱卷轴明暗渐变（折痕暗 → 卷面高光 → 外缘暗，
+     * 沿法线从折痕采样到触点 P），最后描折痕线。
+     */
+    private void drawFlap(Canvas canvas, PageCurlGeometry.Result g, Path flap, Matrix reflect,
+                          int pageIdx, Bitmap bmp, int tintAlpha) {
+        canvas.save();
+        canvas.clipPath(flap);
+        canvas.concat(reflect);
+        drawPageContent(canvas, pageIdx, bmp);
+        canvas.restore();
+        canvas.save();
+        canvas.clipPath(flap);
+        overlayPaint.setColor(withAlpha(bgColor, tintAlpha));
+        canvas.drawPath(flap, overlayPaint);
+        LinearGradient grad = new LinearGradient(g.mx, g.my, curlP.x, curlP.y,
+                new int[]{0x4A000000, 0x14FFFFFF, 0x0A000000, 0x59000000},
+                new float[]{0f, 0.32f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+        shadowPaint.setShader(grad);
+        canvas.drawPath(flap, shadowPaint);
+        shadowPaint.setShader(null);
+        canvas.restore();
+        if (g.hasFoldSeg) {
+            canvas.drawLine(g.segX1, g.segY1, g.segX2, g.segY2, foldLinePaint);
         }
-        return out;
     }
 
-    private static Path pathOf(List<PointF> pts) {
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private static Path pathOf(float[] xs, float[] ys) {
         Path path = new Path();
-        if (pts.isEmpty()) return path;
-        path.moveTo(pts.get(0).x, pts.get(0).y);
-        for (int i = 1; i < pts.size(); i++) path.lineTo(pts.get(i).x, pts.get(i).y);
+        if (xs == null || xs.length == 0) return path;
+        path.moveTo(xs[0], ys[0]);
+        for (int i = 1; i < xs.length; i++) path.lineTo(xs[i], ys[i]);
         path.close();
         return path;
-    }
-
-    private static float polygonArea(List<PointF> pts) {
-        float s = 0f;
-        for (int i = 0; i < pts.size(); i++) {
-            PointF p = pts.get(i), q = pts.get((i + 1) % pts.size());
-            s += p.x * q.y - q.x * p.y;
-        }
-        return s / 2f;
     }
 }
