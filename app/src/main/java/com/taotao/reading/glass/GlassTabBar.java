@@ -13,6 +13,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.ViewOutlineProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
@@ -211,9 +212,33 @@ public class GlassTabBar extends FrameLayout {
             item.setGravity(Gravity.CENTER);
             item.setClickable(false);
             item.setFocusable(false);
+            item.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+            final int tabIndex = i;
+            item.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(
+                        View host, AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName("android.widget.Button");
+                    info.setClickable(true);
+                    info.setSelected(selectedIndex == tabIndex);
+                    info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
+
+                @Override public boolean performAccessibilityAction(
+                        View host, int action, android.os.Bundle args) {
+                    if (action == AccessibilityNodeInfo.ACTION_CLICK) {
+                        commitSelection(tabIndex, true);
+                        host.sendAccessibilityEvent(
+                                android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED);
+                        return true;
+                    }
+                    return super.performAccessibilityAction(host, action, args);
+                }
+            });
 
             ImageView icon = new ImageView(getContext());
             icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             int iconSize = dp(ICON_SIZE_DP);
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             item.addView(icon, iconLp);
@@ -225,6 +250,7 @@ public class GlassTabBar extends FrameLayout {
             }
 
             TextView label = new TextView(getContext());
+            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             label.setText(this.labels[i] != null ? this.labels[i] : "");
             label.setTextSize(LABEL_SIZE_SP);
             label.setGravity(Gravity.CENTER);
@@ -246,6 +272,7 @@ public class GlassTabBar extends FrameLayout {
         if (selectedIndex < 0 && count > 0) {
             selectedIndex = 0;
         }
+        refreshTabAccessibility();
         refreshThemeColors();
         // 宽度可能未定，等 onSizeChanged 里统一摆放指示器
         if (getWidth() > 0) {
@@ -264,6 +291,7 @@ public class GlassTabBar extends FrameLayout {
             return;
         }
         selectedIndex = index;
+        refreshTabAccessibility();
         refreshThemeColors();
         if (itemWidth <= 0) {
             return; // 等布局完成由 onSizeChanged 摆放
@@ -603,6 +631,7 @@ public class GlassTabBar extends FrameLayout {
     private void commitSelection(int index, boolean haptic) {
         boolean changed = index != selectedIndex;
         selectedIndex = index;
+        refreshTabAccessibility();
         refreshThemeColors();
         bounceIcon(index);
         startSpring(indicatorLeftFor(index));
@@ -617,6 +646,16 @@ public class GlassTabBar extends FrameLayout {
             if (listener != null) {
                 listener.onTabSelected(index);
             }
+        }
+    }
+
+    private void refreshTabAccessibility() {
+        if (labels == null || tabItems == null) return;
+        for (int i = 0; i < tabItems.length && i < labels.length; i++) {
+            if (tabItems[i] == null) continue;
+            String name = labels[i] == null ? "" : labels[i];
+            tabItems[i].setContentDescription(
+                    name + (selectedIndex == i ? "，已选中" : ""));
         }
     }
 

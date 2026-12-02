@@ -36,7 +36,9 @@ public final class IntroCleaner {
     private static final Pattern LABEL_PATTERN = buildLabelPattern();
 
     private static Pattern buildLabelPattern() {
-        StringBuilder sb = new StringBuilder("(");
+        // 标签必须位于段首，或前面是空白/标点/符号边界；避免正常句子里的
+        // “这本书的简介：……”被误判成字段标签。
+        StringBuilder sb = new StringBuilder("(^|[\\s\\p{P}\\p{S}])(");
         boolean first = true;
         for (String l : DROP_LABELS) {
             if (!first) sb.append('|');
@@ -68,8 +70,8 @@ public final class IntroCleaner {
         boolean found = false;
         while (m.find()) {
             found = true;
-            addSegment(kept, prevLabel, s.substring(prevEnd, m.start()));
-            prevLabel = m.group(1);
+            addSegment(kept, prevLabel, s.substring(prevEnd, m.start(2)));
+            prevLabel = m.group(2);
             prevEnd = m.end();
         }
         if (!found) {

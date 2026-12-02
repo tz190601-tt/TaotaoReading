@@ -28,6 +28,10 @@ public final class PaginatorTest {
             @Override public int fitChars(String s, int start, float maxWidthPx) {
                 return Math.max(0, (int) (maxWidthPx / charW));
             }
+
+            @Override public boolean fits(String s, int start, int end, float maxWidthPx) {
+                return (end - start) * charW <= maxWidthPx + 0.01f;
+            }
         };
     }
 
@@ -142,6 +146,15 @@ public final class PaginatorTest {
             }
         }
         check("空行不带段距/缩进标记", blankOk);
+        boolean noGapBeforeBlank = false;
+        for (Paginator.Page p : bl) {
+            for (int i = 0; i + 1 < p.lines.size(); i++) {
+                Paginator.Line line = p.lines.get(i);
+                Paginator.Line next = p.lines.get(i + 1);
+                if (next.start == next.end) noGapBeforeBlank = !line.paraLast;
+            }
+        }
+        check("空行前不再叠加段距", noGapBeforeBlank);
         check("含空行无丢字", coveredText(withBlank, bl).equals(para1 + para2));
 
         // 8) 单字段（短段）缩进：整段一行，paraFirst 与 paraLast 同时成立
@@ -161,6 +174,18 @@ public final class PaginatorTest {
         // 10) 空文本 / 退化参数不崩
         check("空文本 0 页", Paginator.paginate("", m, 100, 30, 95, ind).isEmpty());
         check("零宽 0 页", Paginator.paginate(text, m, 0, 30, 95, ind).isEmpty());
+
+        // 11) 行首禁则只能在实测宽度可容纳时并入，不能为了避头点把行挤出版心
+        String punctuation = "一二三四五六七八九十，后续";
+        List<Paginator.Page> pp = Paginator.paginate(punctuation, m, 100, 30, 300, null);
+        boolean punctuationWidthOk = true;
+        for (Paginator.Page p : pp) {
+            for (Paginator.Line ln : p.lines) {
+                if ((ln.end - ln.start) * 10 > 100) punctuationWidthOk = false;
+            }
+        }
+        check("禁则标点不把行宽撑出版心", punctuationWidthOk);
+        check("禁则标点场景无丢字", coveredText(punctuation, pp).equals(punctuation));
 
         if (failures > 0) {
             System.out.println("PaginatorTest FAILURES: " + failures);

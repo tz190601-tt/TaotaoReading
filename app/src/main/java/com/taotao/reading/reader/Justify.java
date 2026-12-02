@@ -54,4 +54,10 @@ public final class Justify {
                                      float spacingEm, float textSizePx) {
         return naturalWidthPx + charCount * spacingEm * textSizePx;
     }
+
+    /** 平台字距按可绘制字符簇近似；至少不能把代理对当成两个独立字形。 */
+    public static int glyphCount(String s, int start, int end) {
+        if (s == null || start < 0 || end < start || end > s.length()) return 0;
+        return Character.codePointCount(s, start, end);
+    }
 }

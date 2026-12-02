@@ -41,21 +41,23 @@ public final class ReaderSettingsMigrationTest {
         check("已迁移段距尊重关", !ReaderSettings.migrateParagraphSpacing(false, true));
         check("已迁移段距尊重开", ReaderSettings.migrateParagraphSpacing(true, true));
 
-        // ---- v1.0.9 新增：翻页模式迁移（默认 滑动 -> 仿真） ----
-        // 未迁移：存量 0（旧默认，与「显式选滑动」不可区分）-> 仿真
-        check("未迁移存量滑动迁到仿真",
+        // ---- 翻页模式兼容：新装默认仿真，存量偏好不被强制覆盖 ----
+        check("新装无存量值默认仿真",
                 ReaderSettings.migratePageAnim(0, false) == ReaderSettings.PAGE_ANIM_CURL);
-        // 未迁移：存量 1 本就是仿真 -> 仍仿真
-        check("未迁移存量仿真保持仿真",
-                ReaderSettings.migratePageAnim(1, false) == ReaderSettings.PAGE_ANIM_CURL);
-        // 已迁移：用户此后显式选回滑动 -> 必须保留，不得再被迁移覆盖
-        check("已迁移后显式滑动保留",
+        check("存量显式滑动保留",
                 ReaderSettings.migratePageAnim(0, true) == ReaderSettings.PAGE_ANIM_SLIDE);
-        check("已迁移后仿真保持",
+        check("存量仿真保留",
                 ReaderSettings.migratePageAnim(1, true) == ReaderSettings.PAGE_ANIM_CURL);
+        check("非法存量翻页值回落仿真",
+                ReaderSettings.migratePageAnim(2, true) == ReaderSettings.PAGE_ANIM_CURL);
         // 字段默认值（新装路径：无 pref 时 load 的起点）即仿真
         check("新装默认值为仿真",
                 new ReaderSettings().pageAnim == ReaderSettings.PAGE_ANIM_CURL);
+        check("自动阅读速度默认标准", new ReaderSettings().autoReadSpeedIdx == 1);
+        check("自动阅读慢档 12 秒", AutoReadPolicy.intervalMs(0) == 12000L);
+        check("自动阅读快档 5 秒", AutoReadPolicy.intervalMs(2) == 5000L);
+        check("自动阅读非法速度回落标准", AutoReadPolicy.intervalMs(99) == 8000L);
+        check("自动阅读速度循环", AutoReadPolicy.nextSpeed(2) == 0);
 
         if (failures > 0) {
             System.out.println("ReaderSettingsMigrationTest FAILURES: " + failures);

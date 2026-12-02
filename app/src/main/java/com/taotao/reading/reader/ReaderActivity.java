@@ -2,6 +2,7 @@ package com.taotao.reading.reader;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -25,6 +26,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -109,24 +111,32 @@ public class ReaderActivity extends Activity {
     // ---- 自动阅读（v1.0.8）：定速自动翻页，与 TTS 互斥；会话级状态不持久化 ----
     private final Handler autoReadHandler = new Handler(Looper.getMainLooper());
     private boolean autoReadOn = false;
-    private int autoReadSpeedIdx = 1;    // 0 慢 / 1 标准 / 2 快
-    private static final long[] AUTO_READ_INTERVALS = {12000L, 8000L, 5000L};
-    private static final String[] AUTO_READ_SPEEDS = {"慢", "标准", "快"};
+    private boolean autoReadPaused = false;
     private final Runnable autoReadTick = new Runnable() {
         @Override public void run() {
-            if (!autoReadOn || !alive()) return;
-            if (!loading) {
-                if (!readerView.nextPage()) {
-                    if (chapterIndex + 1 < chapters.size()) {
-                        loadChapter(chapterIndex + 1, 0); // 章末自动切章
-                    } else {
-                        setAutoRead(false);
-                        Widgets.toast(ReaderActivity.this, "已读到最后一页");
-                        return;
-                    }
+            if (!autoReadOn || autoReadPaused || menuVisible || !alive()) return;
+            if (loading) {
+                scheduleAutoRead();
+                return;
+            }
+            if (!readerView.nextPage()) {
+                if (chapterIndex + 1 < chapters.size()) {
+                    loadChapter(chapterIndex + 1, 0); // 章末自动切章
+                } else {
+                    setAutoRead(false);
+                    Widgets.toast(ReaderActivity.this, "已读到最后一页");
+                    return;
                 }
             }
-            if (autoReadOn) autoReadHandler.postDelayed(this, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
+            scheduleAutoRead();
+        }
+    };
+
+    private final Handler settingsChangeHandler = new Handler(Looper.getMainLooper());
+    private static final long SETTINGS_APPLY_DELAY_MS = 100L;
+    private final Runnable settingsApplyRunnable = new Runnable() {
+        @Override public void run() {
+            applySettingsChanged();
         }
     };
 
@@ -138,6 +148,24 @@ public class ReaderActivity extends Activity {
     private LinearLayout paperRow;
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+    private static final class BoundedScrollView extends ScrollView {
+        private final int maxHeightPx;
+
+        BoundedScrollView(Context context, int maxHeightPx) {
+            super(context);
+            this.maxHeightPx = maxHeightPx;
+            setFillViewport(false);
+            setVerticalScrollBarEnabled(true);
+            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            int bounded = Math.min(getMeasuredHeight(), maxHeightPx);
+            setMeasuredDimension(getMeasuredWidth(), bounded);
+        }
+    }
 
     private boolean alive() { return !isFinishing() && !isDestroyed(); }
 
@@ -221,6 +249,7 @@ public class ReaderActivity extends Activity {
             @Override public void onPageChanged(int pageIndex, int pageCount) {
                 updateProgressUi();
                 saveProgress();
+                scheduleAutoRead();
             }
         });
 
@@ -405,7 +434,13 @@ public class ReaderActivity extends Activity {
     private void toggleMenu() { setMenuVisible(!menuVisible); }
     private void setMenuVisible(boolean vis) {
         menuVisible = vis;
-        if (vis) showSystemBars(); else hideSystemBars();
+        if (vis) {
+            showSystemBars();
+            pauseAutoReadForOverlay();
+        } else {
+            hideSystemBars();
+            resumeAutoReadAfterOverlay();
+        }
         animateBar(topBar, vis, true);
         animateBar(bottomBar, vis, false);
     }
@@ -429,6 +464,7 @@ public class ReaderActivity extends Activity {
     }
     private void showError(String msg) {
         if (!alive()) return;
+        setAutoRead(false);
         setLoading(false);
         // 「点击重试」已拆为独立子视图，这里只放消息本体
         errorTv.setText(msg);
@@ -624,6 +660,7 @@ public class ReaderActivity extends Activity {
         setLoading(false);
         updateProgressUi();
         saveProgress();
+        scheduleAutoRead();
         if (pendingTts) {
             pendingTts = false;
             beginTts(0); // 自动续读 / 手动切章续读：新章一律从第 0 片开始
@@ -698,6 +735,7 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onDestroy() {
         autoReadHandler.removeCallbacks(autoReadTick);
+        settingsChangeHandler.removeCallbacks(settingsApplyRunnable);
         autoReadOn = false;
         // 退出阅读页才释放 TTS；onPause 不停（见字段处设计取舍注释）
         if (ttsPlayer != null) { try { ttsPlayer.shutdown(); } catch (Exception ignored) {} ttsPlayer = null; }
@@ -1070,18 +1108,39 @@ public class ReaderActivity extends Activity {
             return;
         }
         autoReadOn = on;
+        autoReadPaused = on && menuVisible;
+        scheduleAutoRead();
+        refreshAutoReadBtn();
+    }
+
+    private void scheduleAutoRead() {
         autoReadHandler.removeCallbacks(autoReadTick);
-        if (on) autoReadHandler.postDelayed(autoReadTick, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
+        if (autoReadOn && !autoReadPaused && !menuVisible && alive()) {
+            autoReadHandler.postDelayed(
+                    autoReadTick, AutoReadPolicy.intervalMs(settings.autoReadSpeedIdx));
+        }
+    }
+
+    private void pauseAutoReadForOverlay() {
+        if (!autoReadOn) return;
+        autoReadPaused = true;
+        autoReadHandler.removeCallbacks(autoReadTick);
+        refreshAutoReadBtn();
+    }
+
+    private void resumeAutoReadAfterOverlay() {
+        if (!autoReadOn) return;
+        autoReadPaused = false;
+        scheduleAutoRead();
         refreshAutoReadBtn();
     }
 
     private void refreshAutoReadBtn() {
-        // v1.0.9：底行格改为名/值两行，这里只刷值行
         if (autoReadBtn != null) {
-            autoReadBtn.setText(autoReadOn ? "开" : "关");
+            autoReadBtn.setText(!autoReadOn ? "关" : (autoReadPaused ? "暂停" : "开"));
         }
         if (autoSpeedBtn != null) {
-            autoSpeedBtn.setText(AUTO_READ_SPEEDS[autoReadSpeedIdx]);
+            autoSpeedBtn.setText(AutoReadPolicy.label(settings.autoReadSpeedIdx));
         }
     }
 
@@ -1120,9 +1179,11 @@ public class ReaderActivity extends Activity {
                     followBrightCheck.setChecked(false);
                 }
                 applyBrightness();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {
                 settings.save(ReaderActivity.this);
             }
-            @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         followBrightCheck.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1196,13 +1257,11 @@ public class ReaderActivity extends Activity {
         autoSpeedBtn = funcValueText();
         funcRow.addView(funcCell("速度", autoSpeedBtn, new View.OnClickListener() {
             @Override public void onClick(View v) {
-                autoReadSpeedIdx = (autoReadSpeedIdx + 1) % AUTO_READ_SPEEDS.length;
+                settings.autoReadSpeedIdx =
+                        AutoReadPolicy.nextSpeed(settings.autoReadSpeedIdx);
+                settings.save(ReaderActivity.this);
                 refreshAutoReadBtn();
-                if (autoReadOn) {
-                    // 换速立即生效：重置计时
-                    autoReadHandler.removeCallbacks(autoReadTick);
-                    autoReadHandler.postDelayed(autoReadTick, AUTO_READ_INTERVALS[autoReadSpeedIdx]);
-                }
+                scheduleAutoRead();
             }
         }), cell);
         TextView moreValue = funcValueText();
@@ -1220,12 +1279,20 @@ public class ReaderActivity extends Activity {
         settingsDialog = new GlassDialog.Builder(this)
                 .bottomSheet(true)
                 .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
-                .content(box)
+                .content(boundedSettingsScroll(box))
                 .build();
         settingsDialog.show();
     }
 
     private String eyeCareValue() { return settings.eyeCare ? "开" : "关"; }
+
+    private ScrollView boundedSettingsScroll(View content) {
+        int maxHeight = Math.round(getResources().getDisplayMetrics().heightPixels * 0.82f);
+        BoundedScrollView scroll = new BoundedScrollView(this, maxHeight);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
 
     /** 底行格的值 TextView：次级色 12sp、单行居中（字段 eyeCareBtn 等指向它）。 */
     private TextView funcValueText() {
@@ -1301,11 +1368,7 @@ public class ReaderActivity extends Activity {
             circle.setClickable(true);
             circle.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    settings.theme = ti;
-                    settings.eyeCare = false; // 手动选纸色即退出护眼联动
-                    applySettingsChanged();
-                    buildPaperRow();
-                    if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
+                    selectPaperTheme(ti);
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(38), dp(38));
@@ -1324,6 +1387,16 @@ public class ReaderActivity extends Activity {
             settings.theme = ReaderSettings.EYE_CARE_THEME;
             settings.eyeCare = true;
         }
+        applySettingsChanged();
+        buildPaperRow();
+        if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
+    }
+
+    /** 所有用户纸色入口共用：手动选纸色统一退出护眼联动，避免状态分裂。 */
+    private void selectPaperTheme(int index) {
+        if (index < 0 || index >= ReaderSettings.THEME_COLORS.length) return;
+        settings.theme = index;
+        settings.eyeCare = false;
         applySettingsChanged();
         buildPaperRow();
         if (eyeCareBtn != null) eyeCareBtn.setText(eyeCareValue());
@@ -1376,22 +1449,44 @@ public class ReaderActivity extends Activity {
         buildThemeRow(themeRow);
 
         lineSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.lineSpacing = 1.2f + p * 0.1f; applySettingsChanged(); lineValue.setText(String.format(Locale.getDefault(), "%.1f", settings.lineSpacing)); } }
-            @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u) return;
+                settings.lineSpacing = 1.2f + p * 0.1f;
+                lineValue.setText(String.format(Locale.getDefault(), "%.1f", settings.lineSpacing));
+                scheduleSettingsApply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { flushSettingsApply(); }
         });
         marginSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) { if (u) { settings.marginDp = 8 + p; applySettingsChanged(); marginValue.setText(settings.marginDp + "dp"); } }
-            @Override public void onStartTrackingTouch(SeekBar s) {} @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (!u) return;
+                settings.marginDp = 8 + p;
+                marginValue.setText(settings.marginDp + "dp");
+                scheduleSettingsApply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { flushSettingsApply(); }
         });
 
         new GlassDialog.Builder(this)
                 .bottomSheet(true)
                 .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
-                .content(box)
+                .content(boundedSettingsScroll(box))
                 .show();
     }
 
     private String paragraphLabel() { return settings.paragraphSpacing ? "开" : "关"; }
+
+    private void scheduleSettingsApply() {
+        settingsChangeHandler.removeCallbacks(settingsApplyRunnable);
+        settingsChangeHandler.postDelayed(settingsApplyRunnable, SETTINGS_APPLY_DELAY_MS);
+    }
+
+    private void flushSettingsApply() {
+        settingsChangeHandler.removeCallbacks(settingsApplyRunnable);
+        applySettingsChanged();
+    }
 
     /** 翻页方式行：滑动 / 仿真 两个并排选项，样式仿主题色块（普通底色 + 选中 accent 描边）。 */
     private void buildAnimRow(final LinearLayout animRow) {
@@ -1436,7 +1531,8 @@ public class ReaderActivity extends Activity {
             sw.setBackground(g);
             sw.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    settings.theme = ti; applySettingsChanged(); buildThemeRow(themeRow);
+                    selectPaperTheme(ti);
+                    buildThemeRow(themeRow);
                 }
             });
             LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);

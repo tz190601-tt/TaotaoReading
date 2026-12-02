@@ -19,6 +19,11 @@ public final class Paginator {
     public interface Measurer {
         /** 从 start 起最多能放入 maxWidthPx 的字符数（应 >=0）。 */
         int fitChars(String s, int start, float maxWidthPx);
+
+        /** [start,end) 在实际字形宽度下是否不超过 maxWidthPx；不支持时默认放行。 */
+        default boolean fits(String s, int start, int end, float maxWidthPx) {
+            return true;
+        }
     }
 
     /** 排版选项（px）；默认全 0 = 旧行为。 */
@@ -94,11 +99,12 @@ public final class Paginator {
                                 && Character.isLowSurrogate(text.charAt(end))) {
                             end++;
                         }
-                        // 行首禁则：下一行首若为收尾标点，并入本行；
-                        // 并入数量设上限，防「整段都是标点」时一行吞掉全段、行宽失控
+                        // 行首禁则：下一行首若为收尾标点，仅在实测宽度仍能容纳时并入。
+                        // 数量上限继续防「整段都是标点」时无限吞并。
                         int merged = 0;
                         while (end < paraEnd && merged < 16
-                                && FORBIDDEN_HEAD.indexOf(text.charAt(end)) >= 0) {
+                                && FORBIDDEN_HEAD.indexOf(text.charAt(end)) >= 0
+                                && m.fits(text, pos, end + 1, avail)) {
                             end++;
                             merged++;
                         }
@@ -121,6 +127,14 @@ public final class Paginator {
             }
         }
         if (all.isEmpty()) return pages;
+        // 原文已经用空行分段时，空行自身提供视觉间距，不再叠加段末 gap。
+        for (int i = 0; i + 1 < all.size(); i++) {
+            Line line = all.get(i);
+            Line next = all.get(i + 1);
+            if (line.paraLast && next.start == next.end) {
+                line.paraLast = false;
+            }
+        }
         // 按高度累加组页：每行占 lineHeightPx，段末行后再加 paraGap（尾随
         // 间距允许超出页高——它落在页底之下、绘制时不再画后续行，无溢出）。
         // paraGap=0 时累加结果与旧版「每 linesPerPage 行一组」完全等价。

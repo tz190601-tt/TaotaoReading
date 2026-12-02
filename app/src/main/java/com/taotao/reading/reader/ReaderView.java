@@ -13,6 +13,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 
 import java.util.ArrayList;
@@ -80,6 +81,17 @@ public class ReaderView extends View {
     private Bitmap curPageBmp, targetPageBmp;
     private int bmpForCurrent = -1, bmpForTarget = -1;
     private boolean pageBitmapsDirty = true;
+    private boolean curlBitmapsDisabled = false;
+    private boolean layoutStateKnown = false;
+    private float layoutFontSizeSp;
+    private float layoutLineSpacing;
+    private int layoutMarginDp;
+    private boolean layoutParagraphSpacing;
+    private int layoutFontFamily;
+
+    private static final int ACTION_PREVIOUS_PAGE = 0x7F000001;
+    private static final int ACTION_NEXT_PAGE = 0x7F000002;
+    private static final int ACTION_READER_MENU = 0x7F000003;
 
     private final Paginator.Measurer measurer = new Paginator.Measurer() {
         @Override public int fitChars(String s, int start, float maxWidthPx) {
@@ -87,6 +99,10 @@ public class ReaderView extends View {
             // Paint.breakText 返回可放入宽度的字符数
             int c = textPaint.breakText(s, start, s.length(), true, maxWidthPx, null);
             return Math.max(0, c);
+        }
+
+        @Override public boolean fits(String s, int start, int end, float maxWidthPx) {
+            return textPaint.measureText(s, start, end) <= maxWidthPx + 0.01f;
         }
     };
 
@@ -104,6 +120,24 @@ public class ReaderView extends View {
         bgColor = settings.bgColor(); fgColor = settings.fgColor();
         textPaint.setColor(fgColor);
         metaPaint.setColor(fgColor);
+    }
+
+    private void rememberLayoutState(ReaderSettings s) {
+        layoutFontSizeSp = s.fontSizeSp;
+        layoutLineSpacing = s.lineSpacing;
+        layoutMarginDp = s.marginDp;
+        layoutParagraphSpacing = s.paragraphSpacing;
+        layoutFontFamily = s.fontFamily;
+        layoutStateKnown = true;
+    }
+
+    private boolean layoutChanged(ReaderSettings s) {
+        return !layoutStateKnown
+                || Math.abs(layoutFontSizeSp - s.fontSizeSp) > 0.001f
+                || Math.abs(layoutLineSpacing - s.lineSpacing) > 0.001f
+                || layoutMarginDp != s.marginDp
+                || layoutParagraphSpacing != s.paragraphSpacing
+                || layoutFontFamily != s.fontFamily;
     }
     private void applyTypeface() {
         Typeface tf;
@@ -155,21 +189,32 @@ public class ReaderView extends View {
         cancelAnim();
         text = chapterText == null ? "" : chapterText;
         if (s != null) settings = s;
+        curlBitmapsDisabled = false;
         textPaint.setTextSize(sp(settings.fontSizeSp));
         applyTypeface();
         applyColors();
+        rememberLayoutState(settings);
         repaginate(startOffset);
+        updateAccessibilityDescription();
     }
 
-    /** 仅更新设置并重新分页，保持当前偏移。 */
+    /** 更新设置；只有影响排版的字段变化时才重新分页。 */
     public void applySettings(ReaderSettings s) {
         cancelAnim();
         int off = getCurrentPageStartOffset();
+        boolean needsRepaginate = s != null && layoutChanged(s);
         if (s != null) settings = s;
         textPaint.setTextSize(sp(settings.fontSizeSp));
         applyTypeface();
         applyColors();
-        repaginate(off);
+        pageBitmapsDirty = true;
+        if (needsRepaginate) {
+            rememberLayoutState(settings);
+            repaginate(off);
+        } else {
+            invalidate();
+        }
+        updateAccessibilityDescription();
     }
 
     private void repaginate(int keepOffset) {
@@ -195,12 +240,14 @@ public class ReaderView extends View {
             if (keepOffset >= pages.get(i).startOffset && keepOffset < Math.max(pages.get(i).endOffset, pages.get(i).startOffset + 1)) { currentPage = i; break; }
             if (keepOffset >= pages.get(i).startOffset) currentPage = i;
         }
+        updateAccessibilityDescription();
         invalidate();
     }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         pageBitmapsDirty = true;
+        if (w != ow || h != oh) curlBitmapsDisabled = false;
         if ((w != ow || h != oh) && text != null && !text.isEmpty()) {
             // 首次有尺寸且此前零尺寸时暂存过续读偏移：用它分页而不是章首
             repaginate(pendingOffset >= 0 ? pendingOffset : getCurrentPageStartOffset());
@@ -219,6 +266,20 @@ public class ReaderView extends View {
         if (targetPageBmp != null) { targetPageBmp.recycle(); targetPageBmp = null; }
         bmpForCurrent = -1; bmpForTarget = -1;
         pageBitmapsDirty = true;
+    }
+
+    /** 动画完成后只保留新当前页位图，降低静止阅读时的常驻内存。 */
+    private void retainTargetBitmapAsCurrent() {
+        if (targetPageBmp == null) {
+            pageBitmapsDirty = true;
+            return;
+        }
+        if (curPageBmp != null) curPageBmp.recycle();
+        curPageBmp = targetPageBmp;
+        targetPageBmp = null;
+        bmpForCurrent = currentPage;
+        bmpForTarget = -1;
+        pageBitmapsDirty = false;
     }
 
     public int getCurrentPageStartOffset() {
@@ -247,6 +308,7 @@ public class ReaderView extends View {
         cancelAnim();
         currentPage = target;
         pageBitmapsDirty = true;
+        updateAccessibilityDescription();
         invalidate();
         if (listener != null) listener.onPageChanged(currentPage, pages.size());
         return true;
@@ -295,6 +357,7 @@ public class ReaderView extends View {
                 if (!animCancelled) {
                     currentPage = target;
                     pageBitmapsDirty = true;
+                    updateAccessibilityDescription();
                     invalidate();
                     if (listener != null) listener.onPageChanged(currentPage, pages.size());
                 } else {
@@ -367,7 +430,8 @@ public class ReaderView extends View {
                 // 与滑动路径一致：被 cancel 时不切页（此前注释与实现不符，cancel 实际会切页）
                 if (complete && !animCancelled) {
                     currentPage = target;
-                    pageBitmapsDirty = true;
+                    retainTargetBitmapAsCurrent();
+                    updateAccessibilityDescription();
                     invalidate();
                     if (listener != null) listener.onPageChanged(currentPage, pages.size());
                 } else {
@@ -485,6 +549,47 @@ public class ReaderView extends View {
         return true;
     }
 
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        info.setClassName("android.widget.TextView");
+        info.setText(accessibilityPageText());
+        if (currentPage > 0) {
+            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                    ACTION_PREVIOUS_PAGE, "上一页"));
+        }
+        if (currentPage + 1 < pages.size()) {
+            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                    ACTION_NEXT_PAGE, "下一页"));
+        }
+        info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                ACTION_READER_MENU, "阅读菜单"));
+    }
+
+    @Override
+    public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+        if (action == ACTION_PREVIOUS_PAGE) return prevPage();
+        if (action == ACTION_NEXT_PAGE) return nextPage();
+        if (action == ACTION_READER_MENU) {
+            if (listener != null) listener.onTapZone(1);
+            return true;
+        }
+        return super.performAccessibilityAction(action, arguments);
+    }
+
+    private void updateAccessibilityDescription() {
+        setContentDescription(accessibilityPageText());
+    }
+
+    private String accessibilityPageText() {
+        if (pages.isEmpty()) return "正文暂无内容";
+        Paginator.Page page = pages.get(currentPage);
+        int end = Math.min(text.length(), Math.min(page.endOffset, page.startOffset + 240));
+        String body = text.substring(page.startOffset, Math.max(page.startOffset, end))
+                .replace('\n', ' ').trim();
+        return "第 " + (currentPage + 1) + " 页，共 " + pages.size() + " 页。" + body;
+    }
+
     private boolean tryAnimFromDrag(int dir) {
         int target = currentPage - dir;
         if (target < 0 || target >= pages.size()) return false;
@@ -560,7 +665,7 @@ public class ReaderView extends View {
                 float lx = x + ln.indentPx;
                 float avail = contentW() - ln.indentPx;
                 float spacingEm = 0f;
-                int n = ln.end - ln.start;
+                int n = Justify.glyphCount(text, ln.start, ln.end);
                 if (!ln.paraLast && n > 1) {
                     textPaint.setLetterSpacing(0f);
                     float w = textPaint.measureText(text, ln.start, ln.end);
@@ -592,12 +697,18 @@ public class ReaderView extends View {
     /** 确保当前页/目标页的离屏页图就绪（脏或页号变了才重绘）。失败（OOM）时回收并回落直绘。 */
     private void ensureCurlBitmaps(int targetIdx) {
         int w = getWidth(), h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0 || curlBitmapsDisabled) return;
         try {
             if (curPageBmp == null || curPageBmp.getWidth() != w || curPageBmp.getHeight() != h) {
-                recycleBitmaps();
+                if (curPageBmp != null) curPageBmp.recycle();
                 curPageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                bmpForCurrent = -1;
+            }
+            if (targetPageBmp == null
+                    || targetPageBmp.getWidth() != w || targetPageBmp.getHeight() != h) {
+                if (targetPageBmp != null) targetPageBmp.recycle();
                 targetPageBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                bmpForTarget = -1;
             }
             if (pageBitmapsDirty || bmpForCurrent != currentPage) {
                 Canvas c = new Canvas(curPageBmp);
@@ -610,8 +721,9 @@ public class ReaderView extends View {
                 bmpForTarget = targetIdx;
             }
             pageBitmapsDirty = false;
-        } catch (Throwable t) {
+        } catch (OutOfMemoryError error) {
             recycleBitmaps();
+            curlBitmapsDisabled = true;
         }
     }
 

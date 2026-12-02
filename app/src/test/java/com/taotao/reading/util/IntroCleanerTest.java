@@ -54,6 +54,9 @@ public final class IntroCleanerTest {
         // 无标签的普通简介：原样保留
         checkEquals("普通简介不动", "天才少年逆袭的故事。",
                 IntroCleaner.clean("天才少年逆袭的故事。"));
+        checkEquals("正文中的简介两个字不误判为标签",
+                "这是作者写下的简介：一段完整说明。",
+                IntroCleaner.clean("这是作者写下的简介：一段完整说明。"));
         // 无标签但带 emoji 前缀：剥掉前缀
         checkEquals("无标签剥 emoji 前缀", "一段简介。",
                 IntroCleaner.clean("📖 一段简介。"));

@@ -73,6 +73,11 @@ public final class JustifyTest {
         float typical = Justify.letterSpacingEm(700f, 764f, 18, ts);
         check("典型满行 em << 1（与旧 px 直传量级区隔）", typical > 0f && typical < 0.2f);
 
+        String emoji = "😀字";
+        check("代理对按一个可绘制字符计数", Justify.glyphCount(emoji, 0, emoji.length()) == 2);
+        check("非法范围 glyphCount 安全返回 0",
+                Justify.glyphCount(emoji, 2, 1) == 0);
+
         if (failures > 0) {
             System.out.println("JustifyTest FAILURES: " + failures);
             System.exit(1);
