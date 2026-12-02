@@ -29,12 +29,18 @@ public final class CurlGesture {
     }
 
     /**
-     * 卷起角 {cx, cy}：横向按方向取左/右边缘，纵向按起拖点所在半区
-     * 取下/上角（起拖点在下半 -&gt; 下角，上半 -&gt; 上角）。
+     * 卷轴锚点 {cx, cy}：横向取拖向对侧边缘，纵向跟随起拖位置，并随触点
+     * 偏离中线程度给出不超过页高 1.8% 的轻微收束。抓页角时折痕略有倾斜，
+     * 抓页中段时仍是竖直的；不会出现固定角偏置放大到整屏的大斜角。
      */
     public static float[] cornerFor(int dir, float downY, float w, float h) {
         float cx = dir < 0 ? w : 0f;
-        float cy = downY > h / 2f ? h : 0f;
+        float middle = h / 2f;
+        float away = Math.abs(downY - middle);
+        float twist = Math.min(h * 0.018f, away * 0.04f);
+        float cy = downY + (downY < middle ? -twist : downY > middle ? twist : 0f);
+        if (cy < 0f) cy = 0f;
+        if (cy > h) cy = h;
         return new float[]{cx, cy};
     }
 }

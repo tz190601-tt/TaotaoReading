@@ -57,18 +57,23 @@ public final class CurlGestureTest {
         check("左拖 = 下一页", CurlGesture.dirForDx(-3f) == -1);
         check("右拖 = 上一页", CurlGesture.dirForDx(3f) == 1);
 
-        // ---- 卷角选择：方向定左右、起拖半区定上下 ----
+        // ---- 卷轴锚点：方向定左右边，纵向跟随起拖点并轻微收束 ----
         float w = 720f, h = 1280f;
         float[] c1 = CurlGesture.cornerFor(-1, h * 0.75f, w, h);
-        check("左拖+下半起拖 -> 右下角", c1[0] == w && c1[1] == h);
+        check("左拖+下半起拖 -> 右边轻微收束",
+                c1[0] == w && c1[1] > h * 0.75f && c1[1] < h * 0.77f);
         float[] c2 = CurlGesture.cornerFor(-1, h * 0.25f, w, h);
-        check("左拖+上半起拖 -> 右上角", c2[0] == w && c2[1] == 0f);
+        check("左拖+上半起拖 -> 右边轻微收束",
+                c2[0] == w && c2[1] < h * 0.25f && c2[1] > h * 0.23f);
         float[] c3 = CurlGesture.cornerFor(1, h * 0.75f, w, h);
-        check("右拖+下半起拖 -> 左下角", c3[0] == 0f && c3[1] == h);
+        check("右拖+下半起拖 -> 左边轻微收束",
+                c3[0] == 0f && c3[1] > h * 0.75f && c3[1] < h * 0.77f);
         float[] c4 = CurlGesture.cornerFor(1, h * 0.1f, w, h);
-        check("右拖+上半起拖 -> 左上角", c4[0] == 0f && c4[1] == 0f);
+        check("右拖+上半起拖 -> 左边收束封顶",
+                c4[0] == 0f && c4[1] > 0f && c4[1] < h * 0.1f);
         float[] c5 = CurlGesture.cornerFor(-1, h / 2f, w, h);
-        check("中线起拖 -> 上角（不越界）", c5[0] == w && c5[1] == 0f);
+        check("中线起拖 -> 右侧同高",
+                c5[0] == w && Math.abs(c5[1] - h / 2f) < 1e-4f);
 
         // ---- 几何：四角出发、拖向对侧，进度单调合法 ----
         check("右下角拖向左：单调", sweepMono(w, h, w, h, -w * 0.3f));

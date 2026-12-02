@@ -70,7 +70,7 @@ public final class CurlRollTest {
         //    且步长 0.5px 时弦长/弧长 > 0.985（趋近相等）。
         //    选未进入垂落区的拖法（cornerS <= 2πr），避开垂落接缝的折点
         {
-            CurlRoll.Result r = compute(w, h, w, h, 500f, 1000f);
+            CurlRoll.Result r = compute(w, h, w, h, 600f, 1100f);
             check("弧长测试前提 valid 且未垂落",
                     r.valid && r.cornerS <= 2 * Math.PI * r.radius + 0.01f);
             float[] a = new float[2], b = new float[2];
@@ -111,7 +111,7 @@ public final class CurlRollTest {
             check("条带弧长无缝覆盖且投影首尾相接", seam);
         }
 
-        // 5) 正/背判定：条带正背与逐条复算一致（back ⟺ 条带中点卷角 >= π），
+        // 5) 正/背判定：条带正背与逐条复算一致（back ⟺ 条带中点卷角 >= π/2），
         //    正面恒为前缀、纸背恒为后缀（至多一次切换）；首条必为正面；
         //    垂落段（cornerS > 2πr）最后一条必为纸背且内容更透
         {
@@ -126,7 +126,7 @@ public final class CurlRollTest {
                 boolean seenBack = false;
                 for (int i = 0; i < r.stripCount; i++) {
                     float midTheta = ((r.s0[i] + r.s1[i]) / 2f) / r.radius;
-                    boolean expectBack = midTheta >= Math.PI;
+                    boolean expectBack = midTheta >= Math.PI / 2.0;
                     if (r.back[i] != expectBack) faceOk = false;
                     if (r.back[i]) seenBack = true;
                     else if (seenBack) faceOk = false; // 纸背后又出现正面 = 切换两次
@@ -160,7 +160,7 @@ public final class CurlRollTest {
                     CurlRoll.Result r = compute(w, h, c[0], c[1], p[0], p[1]);
                     if (!r.valid) continue; // P 与 C 太近的组合允许 invalid
                     if (!allFinite(r)) ok = false;
-                    if (!(r.radius > 0) || r.radius > w * 0.11f + 0.6f) ok = false;
+                    if (!(r.radius > 0) || r.radius > w * 0.055f + 0.6f) ok = false;
                     if (!(r.cornerTheta > 0)) ok = false;
                     if (r.progress < 0 || r.progress > 1) ok = false;
                     // 条带多边形顶点不出页面（容差 2px）
@@ -184,9 +184,9 @@ public final class CurlRollTest {
             // progress = 被卷材料区占比；垂落区切点固定 π·r 后平坦材料区
             // 仍有残余（会被垂落段覆盖显示），故满拖时约 0.85/0.72 而非 1
             CurlRoll.Result full = compute(w, h, w, h, 0f, h);
-            check("拖到对侧角进度 >0.8", full.valid && full.progress > 0.8f);
+            check("拖到对侧角进度 >0.65", full.valid && full.progress > 0.65f);
             CurlRoll.Result diag = compute(w, h, w, h, 0f, 0f);
-            check("拖到对角进度 >0.65", diag.valid && diag.progress > 0.65f);
+            check("拖到对角进度 >0.6", diag.valid && diag.progress > 0.6f);
         }
 
         // 8) 进度单调：P 从右下角沿对角线拖向左上，progress 单调不减；
@@ -203,16 +203,16 @@ public final class CurlRollTest {
                 prev = r.progress;
                 prevR = r.radius;
             }
-            check("对角拖动进度与半径单调不减", mono && prev > 0.5f);
+            check("对角拖动进度与半径单调不减", mono && prev > 0.35f);
         }
 
-        // 9) 半径调度：r = min(0.45·depth, 0.11·w)
+        // 9) 半径调度：r = min(0.42·depth, 0.055·w)
         {
             CurlRoll.Result r = compute(w, h, w, h, w - 200f, h);
-            float expect = Math.min(100f * 0.45f, w * 0.11f);
+            float expect = Math.min(100f * 0.42f, w * 0.055f);
             check("半径调度符合公式", r.valid && Math.abs(r.radius - expect) < 0.6f);
             CurlRoll.Result big = compute(w, h, w, h, -200f, 200f);
-            check("深拖半径封顶 0.11w", big.valid && Math.abs(big.radius - w * 0.11f) < 0.6f);
+            check("深拖半径封顶 0.055w", big.valid && Math.abs(big.radius - w * 0.055f) < 0.6f);
         }
 
         // 10) 平坦区/材料区多边形互补：面积之和约等于整页
@@ -239,4 +239,5 @@ public final class CurlRollTest {
         }
         return s / 2.0;
     }
+
 }

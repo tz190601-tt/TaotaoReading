@@ -1,7 +1,7 @@
 package com.taotao.reading.reader;
 
 /**
- * 圆柱卷曲模型（v1.1.0，QQ 阅读式卷页）：无 Android 依赖，可 JVM 自测。
+ * 圆柱卷曲模型（QQ 阅读式卷页）：无 Android 依赖，可 JVM 自测。
  *
  * <p>取代 v1.0.8 的平面折叠（{@link PageCurlGeometry}，保留作 OOM 回落）：
  * 平面折叠的 flap 是刚性平板、无卷曲弧度，折线附近正反两层文字叠印。
@@ -12,7 +12,7 @@ package com.taotao.reading.reader;
  *       n 为 C-&gt;P 单位法线，d 为折线方向。材料坐标 t(X)=(X-M)·n：
  *       C 在 t=-depth、折线在 0、P 在 +depth（depth=|P-C|/2）。</li>
  *   <li>卷轴：轴线平行于 d、半径 r 的圆柱，底面切于纸面，切点线在
- *       t=tangentT。r 随拖动深度连续变化（r=min(0.45·depth, 0.11·w)）：
+ *       t=tangentT。r 随拖动深度连续变化（r=min(0.42·depth, 0.055·w)）：
  *       刚起拖时卷紧贴页角，拖深后卷径变大、松弛自然。</li>
  *   <li>tangentT 由「页角材料卷完后其投影恰落回触点 P」约束确定：
  *       页角弧长 sMax=tangentT+depth，其投影 φ(sMax)=depth。
@@ -20,12 +20,12 @@ package com.taotao.reading.reader;
  *       单调不减）；更深时页角已垂落（见下），tangentT=π·r。</li>
  *   <li>弧长守恒映射：材料点距切点的弧长 s=tangentT-t。s&lt;=2π·r 时卷在
  *       圆柱上，卷角 θ=s/r，投影 φ(s)=tangentT-r·sin(θ)，高度
- *       z=r·(1-cos(θ))；θ&lt;π 为前半圈（正面），θ&gt;π 为后半圈（纸背）；
+ *       z=r·(1-cos(θ))；θ&lt;π/2 时纸页正面朝向读者，超过后看到纸背；
  *       s&gt;2π·r 的材料已绕满一圈、垂落在卷的远侧平面上（纸背朝上），
  *       φ(s)=tangentT+(s-2π·r)。</li>
  *   <li>渲染按条带合成：把弧长 [0, sMax] 切成 stripCount 条（自适应，
- *       每条卷角约 0.1 rad），逐条给出材料区间、投影区间、正/纸背、
- *       内容不透明度与明暗叠加量；条带按 s 升序绘制（后卷的在外层）。</li>
+ *       每条卷角约 0.18 rad），逐条给出材料区间、投影区间、正/纸背、
+ *       内容不透明度；条带按 s 升序绘制（后卷的在外层）。</li>
  * </ul>
  *
  * <p>不变量（自测覆盖）：φ(sMax)=depth（页角跟手）；表面点嵌入
@@ -73,14 +73,10 @@ public final class CurlRoll {
         public final float[] s1 = new float[MAX_STRIPS];
         public final float[] t0 = new float[MAX_STRIPS];
         public final float[] t1 = new float[MAX_STRIPS];
-        /** 逐条带：true = 纸背（卷角过 π 或垂落段）。 */
+        /** 逐条带：true = 纸背（卷角过 π/2 或垂落段）。 */
         public final boolean[] back = new boolean[MAX_STRIPS];
-        /** 逐条带：内容绘制不透明度 0..255（纸背透印感靠它压低）。 */
+        /** 逐条带：内容绘制不透明度 0..255（纸背只留极淡的透印）。 */
         public final int[] contentA = new int[MAX_STRIPS];
-        /** 逐条带：白色高光叠加 alpha 0..255。 */
-        public final int[] lightA = new int[MAX_STRIPS];
-        /** 逐条带：黑色压暗叠加 alpha 0..255。 */
-        public final int[] darkA = new int[MAX_STRIPS];
         /** 逐条带：材料条带 ∩ 页面 的多边形（材料坐标系，绘制层再映射到投影）。 */
         public final int[] stripPolyCount = new int[MAX_STRIPS];
         public final float[][] stripPolyX = new float[MAX_STRIPS][MAX_POLY];
@@ -119,8 +115,9 @@ public final class CurlRoll {
         float nx = vx / len, ny = vy / len;
         float dx = -ny, dy = nx;
 
-        // 卷径随深度连续变化：起拖紧、拖深松；上限约 1/9 屏宽（QQ 阅读量级）
-        float radius = Math.min(depth * 0.45f, w * 0.11f);
+        // 卷径随深度连续变化：起拖紧、拖深松；上限控制在约 1/18 屏宽，
+        // 避免中部拖动时卷成一条厚重圆筒。
+        float radius = Math.min(depth * 0.42f, w * 0.055f);
         if (!(radius > 0.25f)) radius = 0.25f;
 
         // 切点 tangentT：页角投影约束 φ(sMax)=depth
@@ -162,8 +159,9 @@ public final class CurlRoll {
         out.progress = (float) Math.max(0.0, Math.min(1.0,
                 Math.abs(polygonArea(out.regionX, out.regionY, out.regionCount)) / pageArea));
 
-        // 条带切分：每条卷角约 0.1 rad，弧长步长随之自适应
-        float step = Math.max(radius * 0.10f, 3f);
+        // 条带切分：每条卷角约 0.18 rad。条带只负责纹理采样与几何裁剪，
+        // 明暗由绘制层使用同一屏幕空间渐变连续覆盖。
+        float step = Math.max(radius * 0.18f, 4.5f);
         int count = (int) Math.ceil(cornerS / step);
         if (count < 1) count = 1;
         if (count > MAX_STRIPS) count = MAX_STRIPS;
@@ -178,9 +176,11 @@ public final class CurlRoll {
             out.t1[i] = screenT(out, b);
             float mid = (a + b) / 2f;
             float thetaMid = mid / radius;
-            boolean isBack = mid >= full || thetaMid >= Math.PI;
+            // 俯视时纸面在转离视线 90° 后翻到背面；若按半圈后的 π 才切
+            // 纸背，整段已背离视线的正面仍会被重复绘制，形成大面积假文字。
+            boolean isBack = mid >= full || thetaMid >= Math.PI / 2.0;
             out.back[i] = isBack;
-            shadeFor(out, mid, thetaMid, isBack, full, i);
+            out.contentA[i] = contentAlpha(mid, isBack, full);
             // 材料条带多边形：弧长 [a,b] 对应材料 t ∈ [tangentT-b, tangentT-a]
             out.stripPolyCount[i] = clipRectByT(out, w, h, tangentT - b, tangentT - a,
                     out.stripPolyX[i], out.stripPolyY[i]);
@@ -213,32 +213,12 @@ public final class CurlRoll {
         }
     }
 
-    /** 逐条带明暗：正面根部压暗+中段高光；纸背整体压暗；垂落段近卷处更暗。 */
-    private static void shadeFor(Result r, float mid, float thetaMid,
-                                 boolean isBack, float full, int i) {
+    /** 逐条带内容不透明度：正面完整显示，纸背仅保留极淡透印，垂落段不再透字。 */
+    private static int contentAlpha(float mid, boolean isBack, float full) {
         if (!isBack) {
-            double dark = 64.0 * Math.pow(1.0 - Math.sin(thetaMid / 2.0), 1.4);
-            double light = 50.0 * Math.pow(Math.sin(thetaMid), 1.2);
-            r.darkA[i] = clampAlpha(dark);
-            r.lightA[i] = clampAlpha(light);
-            r.contentA[i] = 255;
-        } else if (mid < full) {
-            double u = thetaMid - Math.PI;
-            r.darkA[i] = clampAlpha(54.0 + 24.0 * Math.sin(u));
-            r.lightA[i] = clampAlpha(12.0 * Math.sin(u));
-            r.contentA[i] = 165;
-        } else {
-            double over = mid - full;
-            r.darkA[i] = clampAlpha(44.0 + 26.0 * r.radius / (r.radius + over));
-            r.lightA[i] = 0;
-            r.contentA[i] = 150;
+            return 255;
         }
-    }
-
-    private static int clampAlpha(double v) {
-        if (v < 0) return 0;
-        if (v > 255) return 255;
-        return (int) (v + 0.5);
+        return mid < full ? 5 : 0;
     }
 
     /**

@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -24,11 +25,11 @@ import java.util.List;
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
  * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
- * <p>仿真卷页（v1.1.0 圆柱卷曲，QQ 阅读式）：几何由 {@link CurlRoll} 纯函数
+ * <p>仿真卷页（圆柱卷曲）：几何由 {@link CurlRoll} 纯函数
  * 计算——纸面按弧长守恒卷到一个圆柱卷轴上（卷径随拖动深度连续变化，
- * 前半圈正面、后半圈纸背、超一圈垂落），绘制层逐条带合成：底层页 →
+ * 转过 90° 后显示纸背、超一圈垂落），绘制层逐条带合成：底层页 →
  * 未卷平坦区（裁剪跟随卷的切线）→ 卷的投影 → 条带（正面原图 / 纸背
- * 镜像透印 + 按卷角算的明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
+ * 极淡镜像透印 + 整张卷面连续明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
  * （内容不变时缓存复用），每帧无文本重排。v1.0.8 的平面折叠
  * （{@link PageCurlGeometry}）保留为 OOM 熔断时的回落路径。</p>
  */
@@ -51,6 +52,9 @@ public class ReaderView extends View {
     private List<Paginator.Page> pages = new ArrayList<Paginator.Page>();
     private int currentPage = 0;
     private int bgColor = 0xFFFFFFFF, fgColor = 0xFF1F1F1F;
+    private int paperShadowTint = 0xFF8A7A60;
+    private int paperHighlightTint = 0xFFF8F1E1;
+    private int paperBackColor = 0xFFFFFDF8;
     private Listener listener;
     private int topInsetPx = 0; // 顶部安全区（状态栏高度）：页眉与正文一律画在其下方
 
@@ -76,7 +80,7 @@ public class ReaderView extends View {
     private final PointF curlP = new PointF(); // 触点（卷起角的镜像位置）
     private final PointF curlC = new PointF(); // 卷起角点
 
-    // 圆柱卷曲（v1.1.0）：几何结果与条带绘制缓冲全部预分配复用，onDraw 零分配
+    // 圆柱卷曲：几何结果与条带绘制缓冲全部预分配复用；Shader 按帧创建
     private final CurlRoll.Result roll = new CurlRoll.Result();
     private final Path stripPath = new Path();
     private final Path regionPath = new Path();
@@ -100,7 +104,6 @@ public class ReaderView extends View {
     private static final int ACTION_PREVIOUS_PAGE = 0x7F000001;
     private static final int ACTION_NEXT_PAGE = 0x7F000002;
     private static final int ACTION_READER_MENU = 0x7F000003;
-
     private final Paginator.Measurer measurer = new Paginator.Measurer() {
         @Override public int fitChars(String s, int start, float maxWidthPx) {
             if (start >= s.length()) return 0;
@@ -126,6 +129,9 @@ public class ReaderView extends View {
     }
     private void applyColors() {
         bgColor = settings.bgColor(); fgColor = settings.fgColor();
+        paperShadowTint = mixColor(bgColor, fgColor, 0.32f);
+        paperHighlightTint = mixColor(bgColor, 0xFFFFFFFF, 0.66f);
+        paperBackColor = mixColor(bgColor, 0xFFFFFFFF, settings.isDark() ? 0.08f : 0.28f);
         textPaint.setColor(fgColor);
         metaPaint.setColor(fgColor);
     }
@@ -742,7 +748,7 @@ public class ReaderView extends View {
     }
 
     /**
-     * 卷页绘制分发：优先 v1.1.0 圆柱卷曲；几何未成立（P≈C）时只画当前页；
+     * 卷页绘制分发：优先圆柱卷曲；几何未成立（P≈C）时只画当前页；
      * OOM 熔断（curlBitmapsDisabled）时回落 v1.0.8 平面折叠路径。
      */
     private void drawCurl(Canvas canvas) {
@@ -771,7 +777,7 @@ public class ReaderView extends View {
     }
 
     /**
-     * 圆柱卷曲合成（v1.1.0）：底层页 → 未卷平坦区/翻入页残影（裁剪跟随
+     * 圆柱卷曲合成：底层页 → 未卷平坦区/翻入页残影（裁剪跟随
      * 卷的切线，即 {@link CurlRoll} 的 tangentT，而不是旧的直线折痕）→
      * 卷在底层页上的柔和投影 → 逐条带绘制卷体（后卷的条带在外层）。
      */
@@ -803,8 +809,30 @@ public class ReaderView extends View {
                 canvas.restore();
             }
         }
+        drawRollPaperSurface(canvas, r);
         drawRollShadow(canvas, r, curlDir < 0);
         drawRollStrips(canvas, r, liftedIdx, liftedBmp);
+    }
+
+    /** 卷体先铺一整层纸背色，再让低 alpha 正文与连续光带附着在上面。 */
+    private void drawRollPaperSurface(Canvas canvas, CurlRoll.Result r) {
+        if (r.regionCount < 3) return;
+        regionPath.rewind();
+        for (int i = 0; i < r.regionCount; i++) {
+            float x = r.regionX[i], y = r.regionY[i];
+            float beta = (x - r.mx) * r.dx + (y - r.my) * r.dy;
+            float t = (x - r.mx) * r.nx + (y - r.my) * r.ny;
+            float s = Math.max(0f, r.tangentT - t);
+            float st = s <= 0f ? t : CurlRoll.screenT(r, s);
+            float sx = r.mx + st * r.nx + beta * r.dx;
+            float sy = r.my + st * r.ny + beta * r.dy;
+            if (i == 0) regionPath.moveTo(sx, sy);
+            else regionPath.lineTo(sx, sy);
+        }
+        regionPath.close();
+        overlayPaint.setShader(null);
+        overlayPaint.setColor(paperBackColor);
+        canvas.drawPath(regionPath, overlayPaint);
     }
 
     /**
@@ -820,7 +848,8 @@ public class ReaderView extends View {
         float bx = r.mx + silT * r.nx;
         float by = r.my + silT * r.ny;
         LinearGradient grad = new LinearGradient(ax, ay, bx, by,
-                0x00000000, 0x36000000, Shader.TileMode.CLAMP);
+                withAlpha(paperShadowTint, 0), withAlpha(paperShadowTint, 0x55),
+                Shader.TileMode.CLAMP);
         shadowPaint.setShader(grad);
         canvas.save();
         // 只落在轮廓线外侧（底层页可见区），避免压到卷体与平坦区
@@ -834,7 +863,8 @@ public class ReaderView extends View {
             float ex = r.mx + (r.tangentT + rad * 0.4f) * r.nx;
             float ey = r.my + (r.tangentT + rad * 0.4f) * r.ny;
             LinearGradient cg = new LinearGradient(cx, cy, ex, ey,
-                    0x26000000, 0x00000000, Shader.TileMode.CLAMP);
+                    withAlpha(paperShadowTint, 0x32), withAlpha(paperShadowTint, 0),
+                    Shader.TileMode.CLAMP);
             shadowPaint.setShader(cg);
             fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
             canvas.save();
@@ -881,10 +911,11 @@ public class ReaderView extends View {
 
     /**
      * 逐条带绘制卷体：每条带把材料多边形按投影插值映射成屏幕裁剪区，
-     * 再用仿射（正面同向 / 纸背在弧长向反向，即镜像）画页图切片，
-     * 最后叠该条带的明暗。条带按弧长升序绘制，后卷的外层盖住先卷的。
+     * 再用仿射（正面同向 / 纸背在弧长向反向，即镜像）画页图切片。
+     * 所有条带共用屏幕空间连续光带，避免逐带明暗形成横向色阶。
      */
     private void drawRollStrips(Canvas canvas, CurlRoll.Result r, int pageIdx, Bitmap bmp) {
+        LinearGradient surfaceShade = paperSurfaceGradient(r);
         for (int i = 0; i < r.stripCount; i++) {
             int cnt = r.stripPolyCount[i];
             if (cnt < 3) continue;
@@ -907,7 +938,7 @@ public class ReaderView extends View {
             canvas.clipPath(stripPath);
             if (r.back[i]) {
                 // 纸背先铺纸色底，内容以低不透明度压上 = 透印感
-                overlayPaint.setColor(bgColor);
+                overlayPaint.setColor(paperBackColor);
                 canvas.drawPath(stripPath, overlayPaint);
             }
             buildStripMatrix(r, i);
@@ -920,18 +951,28 @@ public class ReaderView extends View {
                 drawPageAt(canvas, pageIdx);
             }
             canvas.restore();
-            // 明暗叠加（屏幕空间，不随内容矩阵）
-            int dark = r.darkA[i];
-            if (dark > 0) {
-                overlayPaint.setColor(dark << 24);
-                canvas.drawPath(stripPath, overlayPaint);
-            }
-            int light = r.lightA[i];
-            if (light > 0) {
-                overlayPaint.setColor((light << 24) | 0x00FFFFFF);
-                canvas.drawPath(stripPath, overlayPaint);
-            }
+            overlayPaint.setShader(surfaceShade);
+            canvas.drawPath(stripPath, overlayPaint);
+            overlayPaint.setShader(null);
         }
+    }
+
+    /**
+     * 卷面光带：外缘略暗、靠近迎光面提亮、卷根再压暗。所有条带引用同一
+     * 屏幕空间渐变，条带只负责几何裁剪，不会再出现逐带颜色跳变。
+     */
+    private LinearGradient paperSurfaceGradient(CurlRoll.Result r) {
+        float outerT = r.tangentT - r.radius;
+        float ax = r.mx + outerT * r.nx;
+        float ay = r.my + outerT * r.ny;
+        float bx = r.mx + r.tangentT * r.nx;
+        float by = r.my + r.tangentT * r.ny;
+        return new LinearGradient(ax, ay, bx, by, new int[]{
+                withAlpha(paperShadowTint, 0x6E),
+                withAlpha(paperHighlightTint, 0x38),
+                withAlpha(bgColor, 0x08),
+                withAlpha(paperShadowTint, 0x4D)
+        }, new float[]{0f, 0.22f, 0.72f, 1f}, Shader.TileMode.CLAMP);
     }
 
     /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点向外扩 0.75px 防露缝。 */
@@ -1074,6 +1115,15 @@ public class ReaderView extends View {
 
     private static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private static int mixColor(int from, int to, float ratio) {
+        float f = Math.max(0f, Math.min(1f, ratio));
+        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * f);
+        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * f);
+        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * f);
+        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f);
+        return Color.argb(a, r, g, b);
     }
 
     private static Path pathOf(float[] xs, float[] ys) {
