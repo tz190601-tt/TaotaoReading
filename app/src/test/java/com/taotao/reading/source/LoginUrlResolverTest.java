@@ -68,6 +68,19 @@ public final class LoginUrlResolverTest {
         check("JSON真实url", r7.kind == LoginUrlResolver.Kind.WEBVIEW
                 && "http://x.com/signin".equals(r7.url));
 
+        // 9. requiresLogin（v1.1.3 搜索排序层级）：只有 WEBVIEW 形态算需登录
+        check("相对路径需登录", LoginUrlResolver.requiresLogin(
+                src("http://www.4ytw.com", "/passport", "")));
+        check("绝对链接需登录", LoginUrlResolver.requiresLogin(
+                src("http://x.com", "https://x.com/login.html", "")));
+        check("无loginUrl免登录", !LoginUrlResolver.requiresLogin(none));
+        // 番茄小说2 形态：loginUrl 是音色设置脚本，不是登录门槛 → 免登录
+        check("脚本型loginUrl免登录", !LoginUrlResolver.requiresLogin(src("https://fqapi.komr.cn",
+                "// 音色设置\nfunction login() {}\nfunction zs(zs) { java.startBrowserAwait(source.bookSourceUrl, \"x\"); }",
+                "")));
+        check("空JSON免登录层级", !LoginUrlResolver.requiresLogin(
+                src("http://x.com", "{\"url\": \"null\"}", "")));
+
         // 8. BookSource 解析 loginUrl/loginUi 字段
         BookSource parsed = BookSource.parse(
                 "{\"bookSourceUrl\":\"http://x.com\",\"bookSourceName\":\"t\","

@@ -29,7 +29,7 @@ import java.util.List;
  * 计算——纸面按弧长守恒卷到一个圆柱卷轴上（卷径随拖动深度连续变化，
  * 转过 90° 后显示纸背、超一圈垂落），绘制层逐条带合成：底层页 →
  * 未卷平坦区（裁剪跟随卷的切线）→ 卷的投影 → 条带（正面原图 / 纸背
- * 极淡镜像透印 + 整张卷面连续明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
+ * 淡镜像文字 + 整张卷面连续明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
  * （内容不变时缓存复用），每帧无文本重排。v1.0.8 的平面折叠
  * （{@link PageCurlGeometry}）保留为 OOM 熔断时的回落路径。</p>
  */
@@ -85,6 +85,7 @@ public class ReaderView extends View {
     private final Path stripPath = new Path();
     private final Path regionPath = new Path();
     private final Matrix stripMatrix = new Matrix();
+    private final Matrix foldReflect = new Matrix();
     private final float[] polySrc = new float[6];
     private final float[] polyDst = new float[6];
 
@@ -100,6 +101,9 @@ public class ReaderView extends View {
     private int layoutMarginDp;
     private boolean layoutParagraphSpacing;
     private int layoutFontFamily;
+
+    /** 回翻透印的纸色罩 alpha：罩后透印内容有效 alpha = 255-0xCD = 50（上限）。 */
+    private static final int GHOST_COVER_ALPHA = 0xCD;
 
     private static final int ACTION_PREVIOUS_PAGE = 0x7F000001;
     private static final int ACTION_NEXT_PAGE = 0x7F000002;
@@ -796,15 +800,22 @@ public class ReaderView extends View {
                 canvas.restore();
             }
         } else {
-            // 上一页：底层当前页 -> 被卷材料区是翻入页的残影（上一页内容 +
-            // 强纸色罩，与平面折叠版同语义）-> 投影 -> 卷体（上一页材料）
+            // 上一页：底层当前页（不透明）-> 被卷材料区是翻入页纸背的透印
+            // （v1.1.3：改为绕折线镜像 + 有效 alpha<=50 的极淡透印；旧实现
+            // 正向原图 + 0x99 罩，等于四成灰字正向透出，方向与强度都错）
+            // -> 投影 -> 卷体（上一页材料）
             drawPageContent(canvas, currentPage, curPageBmp);
             if (r.regionCount >= 3) {
                 fillPath(regionPath, r.regionX, r.regionY, r.regionCount);
                 canvas.save();
                 canvas.clipPath(regionPath);
+                buildFoldReflect(r);
+                canvas.concat(foldReflect);
                 drawPageContent(canvas, target, targetPageBmp);
-                overlayPaint.setColor(withAlpha(bgColor, 0x99));
+                canvas.restore();
+                canvas.save();
+                canvas.clipPath(regionPath);
+                overlayPaint.setColor(withAlpha(bgColor, GHOST_COVER_ALPHA));
                 canvas.drawPath(regionPath, overlayPaint);
                 canvas.restore();
             }
@@ -842,13 +853,15 @@ public class ReaderView extends View {
     private void drawRollShadow(Canvas canvas, CurlRoll.Result r, boolean flatContact) {
         float rad = r.radius;
         float silT = r.tangentT - rad; // 卷在被卷侧的轮廓线
-        float shadowLen = rad * 0.9f + dp(10);
+        // v1.1.3：投影加长加深——旧版长 0.9r、峰值 alpha 0x55，底层页上
+        // 几乎看不见卷的投影，卷带像贴在页面的灰布帘。
+        float shadowLen = rad * 1.5f + dp(16);
         float ax = r.mx + (silT - shadowLen) * r.nx;
         float ay = r.my + (silT - shadowLen) * r.ny;
         float bx = r.mx + silT * r.nx;
         float by = r.my + silT * r.ny;
         LinearGradient grad = new LinearGradient(ax, ay, bx, by,
-                withAlpha(paperShadowTint, 0), withAlpha(paperShadowTint, 0x55),
+                withAlpha(paperShadowTint, 0), withAlpha(paperShadowTint, 0x7A),
                 Shader.TileMode.CLAMP);
         shadowPaint.setShader(grad);
         canvas.save();
@@ -863,7 +876,7 @@ public class ReaderView extends View {
             float ex = r.mx + (r.tangentT + rad * 0.4f) * r.nx;
             float ey = r.my + (r.tangentT + rad * 0.4f) * r.ny;
             LinearGradient cg = new LinearGradient(cx, cy, ex, ey,
-                    withAlpha(paperShadowTint, 0x32), withAlpha(paperShadowTint, 0),
+                    withAlpha(paperShadowTint, 0x47), withAlpha(paperShadowTint, 0),
                     Shader.TileMode.CLAMP);
             shadowPaint.setShader(cg);
             fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
@@ -954,6 +967,11 @@ public class ReaderView extends View {
             overlayPaint.setShader(surfaceShade);
             canvas.drawPath(stripPath, overlayPaint);
             overlayPaint.setShader(null);
+            if (r.back[i]) {
+                // 纸背整体再压暗一档：背侧不受光，与正面拉开明暗差
+                overlayPaint.setColor(withAlpha(paperShadowTint, 0x30));
+                canvas.drawPath(stripPath, overlayPaint);
+            }
         }
     }
 
@@ -967,12 +985,28 @@ public class ReaderView extends View {
         float ay = r.my + outerT * r.ny;
         float bx = r.mx + r.tangentT * r.nx;
         float by = r.my + r.tangentT * r.ny;
+        // v1.1.3 拉开层次：外缘（卷顶侧）压暗更明显、高光提前到 0.18
+        // 靠近卷顶、卷根（切点侧）深压收尾，避免整条一个灰度。
         return new LinearGradient(ax, ay, bx, by, new int[]{
-                withAlpha(paperShadowTint, 0x6E),
-                withAlpha(paperHighlightTint, 0x38),
+                withAlpha(paperShadowTint, 0x8A),
+                withAlpha(paperHighlightTint, 0x4D),
                 withAlpha(bgColor, 0x08),
-                withAlpha(paperShadowTint, 0x4D)
-        }, new float[]{0f, 0.22f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+                withAlpha(paperShadowTint, 0x73)
+        }, new float[]{0f, 0.18f, 0.68f, 1f}, Shader.TileMode.CLAMP);
+    }
+
+    /**
+     * 绕折线（过 M、方向 d）的反射矩阵：X' = M + R(X-M)，R = 2ddᵀ - I。
+     * 回翻时翻入页在材料区的透印必须是镜像（从纸背看），与条带纸背的
+     * 镜像仿射同构。
+     */
+    private void buildFoldReflect(CurlRoll.Result r) {
+        float ra = 2f * r.dx * r.dx - 1f;
+        float rb = 2f * r.dx * r.dy;
+        float rd = 2f * r.dy * r.dy - 1f;
+        float tx = r.mx - (ra * r.mx + rb * r.my);
+        float ty = r.my - (rb * r.mx + rd * r.my);
+        foldReflect.setValues(new float[]{ra, rb, tx, rb, rd, ty, 0, 0, 1});
     }
 
     /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点向外扩 0.75px 防露缝。 */

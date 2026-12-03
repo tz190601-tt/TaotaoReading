@@ -20,15 +20,19 @@ import android.widget.TextView;
 
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SearchRanker;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.util.App;
+import com.taotao.reading.util.SourceCookies;
 import com.taotao.reading.util.Dimen;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -88,9 +92,12 @@ public class DiscoverPage extends PageView {
     private String searchKeyword = "";
     /** 搜索/浏览代次：主线程递增，搜索池后台任务也会读它做「过期免跑」判断，故 volatile。 */
     private volatile int searchToken;
+    /** 本轮搜索的登录层级查询（v1.1.3）：按 sourceUrl 给出免登录/需登录层级，
+     *  流式排序与收尾排序共用；新一轮搜索时重建。 */
+    private volatile SearchRanker.LoginTierLookup searchTierLookup;
 
     /** 搜索总预算（毫秒）：到点以已汇聚结果强制收尾，未返回的源记「超时未响应」。 */
-    private static final long SEARCH_TOTAL_TIMEOUT_MS = 45_000L;
+    private static final long SEARCH_TOTAL_TIMEOUT_MS = 25_000L;
 
     // 发现分类浏览状态（与搜索共用结果列表与详情跳转；searchToken 同时作废两类在途回调，
     // exploreLoading 只由主线程在发起/匹配回调里复位，过期回调不碰它，防竞态卡死）
@@ -567,11 +574,37 @@ public class DiscoverPage extends PageView {
         final AtomicInteger failed = new AtomicInteger(0);
         final AtomicBoolean searchDone = new AtomicBoolean(false);
         final long deadlineMs = System.currentTimeMillis() + SEARCH_TOTAL_TIMEOUT_MS;
-        // 1.0.1：扇出改走搜索专用池（24 线程），不再灌满交互池饿死详情/阅读/换源
+        // v1.1.3（B/C 组）：登录层级表——需登录（loginUrl 可解析为网页登录）
+        // 且本地无该源 Cookie 的源为 TIER_LOGIN，已登录视为免登录同级。
+        final Map<String, Integer> tierBySource = new HashMap<>();
         for (BookSource src : sources) {
+            boolean loginTier = LoginUrlResolver.requiresLogin(src)
+                    && !SourceCookies.hasAny(src.bookSourceUrl);
+            tierBySource.put(src.bookSourceUrl,
+                    loginTier ? SearchRanker.TIER_LOGIN : SearchRanker.TIER_FREE);
+        }
+        final SearchRanker.LoginTierLookup tierLookup =
+                url -> tierBySource.getOrDefault(url, SearchRanker.TIER_FREE);
+        searchTierLookup = tierLookup;
+        // v1.1.3（C 组）：扇出分波——先按登录层级稳定排序源列表再扇出，
+        // 免登录源先进 24 线程池执行、需登录源排后，快源/优先源先返回。
+        final List<BookSource> fanout = new ArrayList<>(sources);
+        fanout.sort((a, b) -> Integer.compare(
+                tierBySource.getOrDefault(a.bookSourceUrl, SearchRanker.TIER_FREE),
+                tierBySource.getOrDefault(b.bookSourceUrl, SearchRanker.TIER_FREE)));
+        int freeCount = 0;
+        for (Integer t : tierBySource.values()) {
+            if (t == SearchRanker.TIER_FREE) freeCount++;
+        }
+        final int freeTotal = freeCount;
+        final AtomicInteger freeDone = new AtomicInteger(0);
+        // 1.0.1：扇出改走搜索专用池（24 线程），不再灌满交互池饿死详情/阅读/换源
+        for (BookSource src : fanout) {
+            final boolean freeSource = tierBySource.getOrDefault(
+                    src.bookSourceUrl, SearchRanker.TIER_FREE) == SearchRanker.TIER_FREE;
             App.searchIo().execute(() -> {
                 // 过期免跑：已被新搜索顶替、或已过总预算的排队任务直接空转计完——
-                // 收尾后搜索池能在秒级排空，死站源不再逐个耗 15 秒连接超时
+                // 收尾后搜索池能在秒级排空，死站源不再逐个耗连接超时
                 boolean skip = token != searchToken
                         || System.currentTimeMillis() > deadlineMs;
                 List<SearchBook> found = null;
@@ -586,13 +619,27 @@ public class DiscoverPage extends PageView {
                 App.onMain(() -> {
                     if (token != searchToken || mode != Mode.SEARCH) return; // 已有新搜索 / 已切走
                     int finished = done.incrementAndGet();
+                    if (freeSource) freeDone.incrementAndGet();
                     if (!searchDone.get() && finalFound != null && !finalFound.isEmpty()
                             && addUniqueResults(finalFound) > 0) { // 同源重复、跨批重复都在此过滤
+                        // v1.1.3（C 组）：流式排序——每批并入立即按相关性+
+                        // 登录层级重排再刷新，精确匹配到达即置顶，不等收尾
+                        SearchRanker.sortForSearch(results, keyword, tierLookup);
                         adapter.notifyDataSetChanged();
                     }
                     if (finished >= sources.size()) {
                         if (searchDone.compareAndSet(false, true)) {
                             finishSearch(token, sources.size(), failed.get(), 0);
+                        }
+                    } else if (!searchDone.get()
+                            && freeTotal > 0 && freeDone.get() >= freeTotal
+                            && hasExactMatch(keyword)) {
+                        // v1.1.3（C 组）：提前收尾——免登录源已全部返回且
+                        // 已有精确匹配，不再等需登录慢源；未返回源按未响应
+                        // 计入收尾文案（与看门狗同一路径，CAS 防重复收尾）
+                        if (searchDone.compareAndSet(false, true)) {
+                            finishSearch(token, sources.size(), failed.get(),
+                                    Math.max(0, sources.size() - finished));
                         }
                     } else if (!searchDone.get()) {
                         statusText.setText("已找到 " + results.size() + " 本，继续搜索中…");
@@ -600,8 +647,8 @@ public class DiscoverPage extends PageView {
                 });
             });
         }
-        // 总超时看门狗：45 秒到点以已汇聚结果强制收尾（原实现等全部源回调，
-        // 个别源永不返回时进度圈永不消失——1.0.1 修复）
+        // 总超时看门狗：25 秒到点以已汇聚结果强制收尾（原实现等全部源回调，
+        // 个别源永不返回时进度圈永不消失——1.0.1 修复，v1.1.3 由 45 秒收紧）
         App.mainHandler().postDelayed(() -> {
             if (token != searchToken || mode != Mode.SEARCH) return;
             if (searchDone.compareAndSet(false, true)) {
@@ -609,6 +656,16 @@ public class DiscoverPage extends PageView {
                 finishSearch(token, sources.size(), failed.get(), pending);
             }
         }, SEARCH_TOTAL_TIMEOUT_MS);
+    }
+
+    /** 当前汇聚结果里是否已有书名精确匹配（提前收尾条件之一，主线程调用）。 */
+    private boolean hasExactMatch(String keyword) {
+        for (SearchBook b : results) {
+            if (SearchRanker.rankOf(b, keyword) == SearchRanker.RANK_NAME_EXACT) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 搜索收尾（主线程）：关进度圈并按结果/失败/超时未响应写最终文案。 */
@@ -619,7 +676,9 @@ public class DiscoverPage extends PageView {
             // v1.0.7：汇聚顺序是「哪个源先返回」，与相关性无关（搜《活着》
             // 时正版被不相干的书压到第 5 位）。收尾统一按相关性稳定重排：
             // 书名精确匹配 > 书名包含 > 作者匹配 > 其余（保持原顺序）。
-            SearchRanker.sortByRelevance(results, searchKeyword);
+            // v1.1.3：改走 sortForSearch 全量键（相关性 → 登录层级 →
+            // 精确档频次 / 包含档名长），与流式排序口径一致。
+            SearchRanker.sortForSearch(results, searchKeyword, searchTierLookup);
             adapter.notifyDataSetChanged();
         }
         if (results.isEmpty()) {

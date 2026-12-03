@@ -26,9 +26,14 @@ public final class SearchRankerTest {
     }
 
     private static SearchBook book(String name, String author) {
+        return book(name, author, "");
+    }
+
+    private static SearchBook book(String name, String author, String sourceUrl) {
         SearchBook b = new SearchBook();
         b.name = name;
         b.author = author;
+        b.sourceUrl = sourceUrl;
         return b;
     }
 
@@ -78,6 +83,51 @@ public final class SearchRankerTest {
                 book("乙", "a"), book("甲", "b")));
         SearchRanker.sortByRelevance(untouched, "");
         check("空关键词不重排", names(untouched).equals(Arrays.asList("乙", "甲")));
+
+        // ---- v1.1.3（B+C 组）：tao 截图场景复刻 ----
+        // 关键词「活着」，到达顺序故意把蹭词长标题放前面（流式阶段原样）：
+        // 精确档：余华版 ×3 源（其中 1 源需登录）、无路可桃版 ×1 源；
+        // 包含档：长标题蹭词若干。排序键：相关性 → 登录层级 →
+        // 精确档频次降序 / 包含档名长升序。
+        SearchRanker.LoginTierLookup tiers =
+                url -> "loginSrc".equals(url) ? SearchRanker.TIER_LOGIN : SearchRanker.TIER_FREE;
+        List<SearchBook> tao = new ArrayList<>(Arrays.asList(
+                book("得知战神还活着，全世界都炸了", "某甲", "srcA"),
+                book("活着", "无路可桃", "srcA"),
+                book("我怎么还活着？", "某乙", "srcB"),
+                book("活着", "余华", "loginSrc"),
+                book("活着", "余华", "srcB"),
+                book("荒野之活着就变强", "某丙", "srcC"),
+                book("活着", "余华", "srcC")));
+        SearchRanker.sortForSearch(tao, "活着", tiers);
+        List<String> seq = new ArrayList<>();
+        for (SearchBook b : tao) seq.add(b.name + "/" + b.author + "@" + b.sourceUrl);
+        check("截图场景：余华版（免登录、频次3）居首两条",
+                seq.get(0).equals("活着/余华@srcB") && seq.get(1).equals("活着/余华@srcC"));
+        check("截图场景：同名异作者孤本（免登录、频次1）第三",
+                seq.get(2).equals("活着/无路可桃@srcA"));
+        check("截图场景：余华版需登录源排精确档末位",
+                seq.get(3).equals("活着/余华@loginSrc"));
+        check("截图场景：包含档按名长升序、长标题蹭词沉底",
+                seq.get(4).startsWith("我怎么还活着？")
+                        && seq.get(5).startsWith("荒野之活着就变强")
+                        && seq.get(6).startsWith("得知战神还活着"));
+
+        // 频次只在精确档内比较：包含档不因频次受益（同名同作者出现多次也不越级）
+        List<SearchBook> freqScope = new ArrayList<>(Arrays.asList(
+                book("活着就要美", "同人", "srcA"),
+                book("活着就要美", "同人", "srcB"),
+                book("活着就要美", "同人", "srcC"),
+                book("活着", "路人", "srcA")));
+        SearchRanker.sortForSearch(freqScope, "活着", tiers);
+        check("精确档优先于高频包含档",
+                "活着".equals(freqScope.get(0).name) && "路人".equals(freqScope.get(0).author));
+
+        // tierLookup 为 null 时等价于全免登录，不抛异常
+        List<SearchBook> nullTier = new ArrayList<>(Arrays.asList(
+                book("活着的每一天", "某"), book("活着", "余华")));
+        SearchRanker.sortForSearch(nullTier, "活着", null);
+        check("null层级查询不崩溃且精确置顶", "活着".equals(nullTier.get(0).name));
 
         if (failures > 0) {
             System.out.println("SearchRankerTest FAIL: " + failures);

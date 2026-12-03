@@ -224,6 +224,57 @@ public final class CurlRollTest {
                     r.valid && Math.abs(ra + fa - (double) w * h) < w * h * 0.01);
         }
 
+        // 11) v1.1.3 纸背镜像 alpha：卷面纸背 = BACK_ALPHA(128，落在
+        //     110–150 区间)，垂落段 = HANGING_ALPHA(110)，不再是空白灰面
+        {
+            check("纸背 alpha 常量在 110–150 区间",
+                    CurlRoll.BACK_ALPHA >= 110 && CurlRoll.BACK_ALPHA <= 150
+                            && CurlRoll.HANGING_ALPHA >= 100 && CurlRoll.HANGING_ALPHA < CurlRoll.BACK_ALPHA);
+            CurlRoll.Result r = compute(w, h, w, h, 300f, 900f);
+            boolean backAlphaOk = r.valid;
+            boolean sawCylinderBack = false;
+            float full = (float) (2 * Math.PI * r.radius);
+            for (int i = 0; i < r.stripCount; i++) {
+                if (!r.back[i]) continue;
+                float mid = (r.s0[i] + r.s1[i]) / 2f;
+                if (mid < full) {
+                    sawCylinderBack = true;
+                    if (r.contentA[i] != CurlRoll.BACK_ALPHA) backAlphaOk = false;
+                }
+            }
+            check("卷面纸背条带 alpha=BACK_ALPHA", backAlphaOk && sawCylinderBack);
+            CurlRoll.Result drape = compute(w, h, w, h, -w * 0.3f, h * 0.92f);
+            int last = drape.stripCount - 1;
+            check("垂落段 alpha=HANGING_ALPHA",
+                    drape.valid && drape.back[last]
+                            && drape.contentA[last] == CurlRoll.HANGING_ALPHA);
+        }
+
+        // 12) v1.1.3 卷径下限与近水平折线：底部起拖浅拖时半径不低于
+        //     min(0.02w, 0.85·depth)；竖直上拖（折线近水平、切线横贯整页）
+        //     时卷带投影带宽 >= 0.9·r，前缘不退化为零宽直线
+        {
+            CurlRoll.Result shallow = compute(w, h, w, h, w - 60f, h);
+            float floor = Math.min(w * 0.02f, shallow.depth * 0.85f);
+            check("浅拖半径达下限", shallow.valid && shallow.radius >= floor - 0.6f
+                    && shallow.radius <= w * 0.055f + 0.6f);
+
+            CurlRoll.Result horiz = compute(w, h, w, h, w, h - 260f);
+            boolean horizOk = horiz.valid && Math.abs(horiz.dy) < 0.05f; // 折线方向近水平
+            float minT = Float.MAX_VALUE;
+            for (int i = 0; i < horiz.stripCount; i++) {
+                minT = Math.min(minT, Math.min(horiz.t0[i], horiz.t1[i]));
+            }
+            float bandWidth = horiz.tangentT - minT;
+            check("近水平折线卷带带宽>=0.9r", horizOk && bandWidth >= horiz.radius * 0.9f
+                    && horiz.radius >= Math.min(w * 0.02f, horiz.depth * 0.85f) - 0.6f);
+
+            // 底部起拖（下角上翻）：保底卷径同样生效且几何不退化
+            CurlRoll.Result bottom = compute(w, h, w, h, w - 90f, h - 40f);
+            check("下角上翻半径达下限且 finite", bottom.valid && allFinite(bottom)
+                    && bottom.radius >= Math.min(w * 0.02f, bottom.depth * 0.85f) - 0.6f);
+        }
+
         if (failures > 0) {
             System.out.println("CurlRollTest FAILURES: " + failures);
             System.exit(1);

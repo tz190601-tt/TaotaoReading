@@ -118,6 +118,11 @@ public final class CurlRoll {
         // 卷径随深度连续变化：起拖紧、拖深松；上限控制在约 1/18 屏宽，
         // 避免中部拖动时卷成一条厚重圆筒。
         float radius = Math.min(depth * 0.42f, w * 0.055f);
+        // v1.1.3 卷径下限：浅拖/底部起拖时公式半径只有几 px，卷带退化成
+        // 一条直线灰帘、前缘笔直。下限取 min(2% 屏宽, 0.85·depth)——
+        // 保证卷带始终有可辨的弧面宽度，又不破坏刚起拖的跟手约束。
+        float radiusFloor = Math.min(w * 0.02f, depth * 0.85f);
+        if (radius < radiusFloor) radius = radiusFloor;
         if (!(radius > 0.25f)) radius = 0.25f;
 
         // 切点 tangentT：页角投影约束 φ(sMax)=depth
@@ -213,12 +218,21 @@ public final class CurlRoll {
         }
     }
 
-    /** 逐条带内容不透明度：正面完整显示，纸背仅保留极淡透印，垂落段不再透字。 */
-    private static int contentAlpha(float mid, boolean isBack, float full) {
+    /** 纸背镜像文字不透明度（v1.1.3）：QQ 阅读式淡镜像，110–150 区间。 */
+    public static final int BACK_ALPHA = 128;
+    /** 垂落段（绕满一圈后垂下的纸背）镜像文字不透明度，略低于卷面纸背。 */
+    public static final int HANGING_ALPHA = 110;
+
+    /**
+     * 逐条带内容不透明度：正面完整显示；纸背画的是同材料镜像文字
+     * （绘制层对纸背条带做镜像仿射），v1.1.1 的 alpha=5 把镜像字基本
+     * 抹没、纸背成空白灰面，v1.1.3 恢复到适中淡镜像；垂落段同理。
+     */
+    static int contentAlpha(float mid, boolean isBack, float full) {
         if (!isBack) {
             return 255;
         }
-        return mid < full ? 5 : 0;
+        return mid < full ? BACK_ALPHA : HANGING_ALPHA;
     }
 
     /**

@@ -40,6 +40,16 @@ public final class LoginUrlResolver {
         return src != null && src.loginUrl != null && !src.loginUrl.trim().isEmpty();
     }
 
+    /**
+     * 搜索排序用的「需登录」判定（v1.1.3，B 组）：只有 loginUrl 能解析为
+     * 可打开的 WebView 登录页（Kind.WEBVIEW）才算需登录。JS 脚本型
+     * loginUrl（如番茄小说2 的音色设置脚本）不是登录门槛、按免登录计，
+     * 与书源包「免登录优先」的分类口径一致；loginUi 表单型同理不在此列。
+     */
+    public static boolean requiresLogin(BookSource src) {
+        return hasLogin(src) && resolve(src).kind == Kind.WEBVIEW;
+    }
+
     public static Result resolve(BookSource src) {
         Result r = new Result();
         if (!hasLogin(src)) {

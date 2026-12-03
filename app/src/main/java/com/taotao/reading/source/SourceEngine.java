@@ -104,6 +104,13 @@ public final class SourceEngine {
     }
 
     private static final int TIMEOUT_MS = 15000;
+    /** 搜索专用单源请求超时（v1.1.3，C 组）：详情/正文维持 15 秒，
+     *  搜索收紧到 8 秒——慢源不再独占搜索池线程拖长整体收尾。 */
+    private static final int SEARCH_TIMEOUT_MS = 8000;
+    /** 单源搜索结果上限（v1.1.3，C 组）：只取搜索第一页本就如此；
+     *  平台源一次模糊命中可回几百条，60 条足够覆盖单源真实候选，
+     *  超出部分多为蹭词噪声，截断可显著降低聚合/排序/渲染压力。 */
+    private static final int MAX_SEARCH_RESULTS_PER_SOURCE = 60;
     private static final int MAX_TOC_PAGES = 20;
     private static final int MAX_CONTENT_PAGES = 10;
 
@@ -126,13 +133,15 @@ public final class SourceEngine {
     public static List<SearchBook> search(BookSource src, String keyword) throws Exception {
         try {
             RuleContext ctx = new RuleContext(src);
-            // 1.0.1：给单源搜索设 25 秒 JS 累计预算——字段级 @js 规则逐条重置
-            // 单次 10 秒 deadline，几十条结果的源能连跑数分钟拖住搜索池
-            ctx.jsBudgetEndMs = System.currentTimeMillis() + 25_000L;
+            // 1.0.1：给单源搜索设 JS 累计预算——字段级 @js 规则逐条重置
+            // 单次 10 秒 deadline，几十条结果的源能连跑数分钟拖住搜索池。
+            // v1.1.3：预算由 25 秒收紧到 12 秒，与 8 秒请求超时合围单源总耗时。
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + 12_000L;
             ctx.key = keyword == null ? "" : keyword;
             ctx.page = 1;
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
             RequestSpec spec = buildSearchRequest(ctx, src, ctx.key);
+            spec.timeoutMs = SEARCH_TIMEOUT_MS;
             Http.Response resp = doRequest(spec);
             if (looksLikeLoginBlock(resp, spec.url)
                     || (resp.code == 403 && LoginUrlResolver.hasLogin(src))) {
@@ -169,6 +178,9 @@ public final class SourceEngine {
                     continue;
                 }
                 out.add(book);
+                if (out.size() >= MAX_SEARCH_RESULTS_PER_SOURCE) {
+                    break; // 单源上限：截断模糊命中的长尾噪声
+                }
             }
             return out;
         } catch (Exception e) {
@@ -1191,6 +1203,8 @@ public final class SourceEngine {
          *  旧默认 "utf-8" 会被 Http 当强制 charset，盖掉 GBK 站的真实编码。 */
         String charset;
         String cookieKey;
+        /** 本次请求超时（毫秒）；默认全局 15 秒，搜索路径收紧为 8 秒。 */
+        int timeoutMs = TIMEOUT_MS;
         Map<String, String> headers = new LinkedHashMap<>();
     }
 
@@ -1304,11 +1318,11 @@ public final class SourceEngine {
     private static Http.Response doRequest(RequestSpec spec) throws IOException {
         if ("POST".equalsIgnoreCase(spec.method)) {
             return Http.request(spec.url, "POST", spec.headers, spec.body,
-                    spec.charset, TIMEOUT_MS, spec.cookieKey);
+                    spec.charset, spec.timeoutMs, spec.cookieKey);
         }
         // v1.1.2：GET 同样传 charset 与 Cookie——旧实现 GET 直接丢弃
         // spec.charset，是带 charset 选项的 GBK 源搜索/发现乱码的主因。
-        return Http.get(spec.url, spec.headers, TIMEOUT_MS, spec.charset, spec.cookieKey);
+        return Http.get(spec.url, spec.headers, spec.timeoutMs, spec.charset, spec.cookieKey);
     }
 
     /** 解析书源 header（JSON 字符串）为请求头 map；非法时返回空 map。 */
