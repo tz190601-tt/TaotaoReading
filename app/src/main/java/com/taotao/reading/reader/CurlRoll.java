@@ -23,8 +23,11 @@ package com.taotao.reading.reader;
  *       z=r·(1-cos(θ))；θ&lt;π/2 时纸页正面朝向读者，超过后看到纸背；
  *       s&gt;2π·r 的材料已绕满一圈、垂落在卷的远侧平面上（纸背朝上），
  *       φ(s)=tangentT+(s-2π·r)。</li>
- *   <li>渲染按条带合成：把弧长 [0, sMax] 切成 stripCount 条（自适应，
- *       每条卷角约 0.18 rad），逐条给出材料区间、投影区间、正/纸背、
+ *   <li>渲染按条带合成：把弧长 [0, sMax] 切成 stripCount 条（v1.1.4：
+ *       每条卷角约 0.09 rad，且在投影 φ 的临界角 π/2、π、3π/2、2π 处
+ *       强制切分，保证每条条带内 φ 单调——旧版 0.18 rad 等分时跨越
+ *       临界角的条带会把整段材料压进近零宽的投影里，文字被横向压扁、
+ *       纵向糊成一团），逐条给出材料区间、投影区间、正/纸背、
  *       内容不透明度；条带按 s 升序绘制（后卷的在外层）。</li>
  * </ul>
  *
@@ -37,8 +40,12 @@ package com.taotao.reading.reader;
  */
 public final class CurlRoll {
 
-    /** 条带上限（缓冲预分配尺寸）。 */
-    public static final int MAX_STRIPS = 96;
+    /** 条带上限（缓冲预分配尺寸）。v1.1.4 步长减半后上限同步提高。 */
+    public static final int MAX_STRIPS = 256;
+    /** 条带目标步长（rad）：v1.1.4 由 0.18 加密到 0.09，减轻卷曲区采样挤压。 */
+    public static final float STRIP_STEP_RAD = 0.09f;
+    /** 条带步长下限（px，材料弧长）：小半径时避免条带数爆炸。 */
+    private static final float STRIP_MIN_STEP_PX = 3.0f;
     /** 多边形顶点上限（矩形经两次半平面裁剪至多 6 点，留余量）。 */
     private static final int MAX_POLY = 7;
 
@@ -68,6 +75,8 @@ public final class CurlRoll {
         public final float[] flatY = new float[MAX_POLY];
 
         public int stripCount;
+        /** 条带边界弧长（stripCount+1 个，含 0 与 cornerS 及全部临界角切分点）。 */
+        public final float[] stripBounds = new float[MAX_STRIPS + 1];
         /** 逐条带：材料弧长区间 [s0, s1] 与其投影区间 [t0, t1]（=φ(s0), φ(s1)）。 */
         public final float[] s0 = new float[MAX_STRIPS];
         public final float[] s1 = new float[MAX_STRIPS];
@@ -164,17 +173,16 @@ public final class CurlRoll {
         out.progress = (float) Math.max(0.0, Math.min(1.0,
                 Math.abs(polygonArea(out.regionX, out.regionY, out.regionCount)) / pageArea));
 
-        // 条带切分：每条卷角约 0.18 rad。条带只负责纹理采样与几何裁剪，
-        // 明暗由绘制层使用同一屏幕空间渐变连续覆盖。
-        float step = Math.max(radius * 0.18f, 4.5f);
-        int count = (int) Math.ceil(cornerS / step);
-        if (count < 1) count = 1;
-        if (count > MAX_STRIPS) count = MAX_STRIPS;
+        // 条带切分（v1.1.4）：每条卷角约 0.09 rad，并在 φ 的临界角
+        // （π/2、π、3π/2、2π 的弧长处）强制切分，使每条带内 φ 单调、
+        // 仿射采样不再跨越投影极值把材料压扁。条带只负责纹理采样与
+        // 几何裁剪，明暗由绘制层使用同一屏幕空间渐变连续覆盖。
+        int count = buildStripBounds(out, cornerS, radius);
         out.stripCount = count;
         float full = (float) (2.0 * Math.PI * radius);
         for (int i = 0; i < count; i++) {
-            float a = cornerS * i / count;
-            float b = cornerS * (i + 1) / count;
+            float a = out.stripBounds[i];
+            float b = out.stripBounds[i + 1];
             out.s0[i] = a;
             out.s1[i] = b;
             out.t0[i] = screenT(out, a);
@@ -191,6 +199,48 @@ public final class CurlRoll {
                     out.stripPolyX[i], out.stripPolyY[i]);
         }
         out.valid = true;
+    }
+
+    /**
+     * 生成条带边界（v1.1.4）：临界角弧长（π/2、π、3π/2、2π 对应的 s）
+     * 把 [0, cornerS] 分成若干段，每段再按目标步长等分，使每条带内
+     * φ 单调。写入 out.stripBounds（count+1 个），返回条带数；条数超
+     * MAX_STRIPS 时放大步长重试（至多 24 次），最终兜底单条带。
+     */
+    private static int buildStripBounds(Result out, float cornerS, float radius) {
+        float step = Math.max(radius * STRIP_STEP_RAD, STRIP_MIN_STEP_PX);
+        for (int attempt = 0; attempt < 24; attempt++) {
+            int n = fillStripBounds(out.stripBounds, cornerS, radius, step);
+            if (n >= 1) return n;
+            step *= 1.3f;
+        }
+        out.stripBounds[0] = 0f;
+        out.stripBounds[1] = cornerS;
+        return 1;
+    }
+
+    /** 按给定步长填充边界，成功返回条数，超上限返回 -1。 */
+    private static int fillStripBounds(float[] bounds, float cornerS, float radius, float step) {
+        float[] crit = new float[6];
+        int cn = 0;
+        crit[cn++] = 0f;
+        for (int k = 1; k <= 4; k++) {
+            float cs = (float) (k * Math.PI / 2.0 * radius);
+            if (cs > 0.001f && cs < cornerS - 0.001f) crit[cn++] = cs;
+        }
+        crit[cn++] = cornerS;
+        int n = 0;
+        bounds[0] = 0f;
+        for (int j = 0; j + 1 < cn; j++) {
+            float a = crit[j], b = crit[j + 1];
+            int sub = Math.max(1, (int) Math.ceil((b - a) / step));
+            for (int i = 1; i <= sub; i++) {
+                if (n + 1 > MAX_STRIPS) return -1;
+                n++;
+                bounds[n] = (i == sub) ? b : a + (b - a) * i / sub;
+            }
+        }
+        return n;
     }
 
     /** 材料弧长 s 处的投影坐标 φ(s)：卷上圆柱段与垂落段。 */

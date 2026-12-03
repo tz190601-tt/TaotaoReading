@@ -275,6 +275,84 @@ public final class CurlRollTest {
                     && bottom.radius >= Math.min(w * 0.02f, bottom.depth * 0.85f) - 0.6f);
         }
 
+        // 13) v1.1.4 条带加密与临界角切分：没有任何条带跨越 φ 的临界角
+        //     （π/2、π、3π/2、2π 的弧长处），条带内 φ 单调（中点投影落
+        //     在端点投影之间）；步长不超过 0.09 rad 口径；垂落段从整圈
+        //     临界点起有独立条带（走条带绘制路径，不是整片铺底）
+        {
+            boolean critOk = true, monoOk = true, stepOk = true;
+            float[][] drags = {
+                    {w, h, 660f, 1200f}, {w, h, 300f, 900f}, {w, h, 40f, 700f},
+                    {0, h, 500f, 1000f}, {w, 0, 200f, 300f}, {w, h, -100f, 400f},
+                    {w, h, w, h - 500f},
+            };
+            for (float[] dg : drags) {
+                CurlRoll.Result r = compute(w, h, dg[0], dg[1], dg[2], dg[3]);
+                if (!r.valid) { critOk = false; break; }
+                float stepMax = Math.max(r.radius * CurlRoll.STRIP_STEP_RAD, 3.0f);
+                for (int i = 0; i < r.stripCount; i++) {
+                    if (r.s1[i] - r.s0[i] > stepMax + 0.02f) stepOk = false;
+                    for (int k = 1; k <= 4; k++) {
+                        float crit = (float) (k * Math.PI / 2.0 * r.radius);
+                        if (crit > r.s0[i] + 0.01f && crit < r.s1[i] - 0.01f) critOk = false;
+                    }
+                    float midPhi = CurlRoll.screenT(r, (r.s0[i] + r.s1[i]) / 2f);
+                    float lo = Math.min(r.t0[i], r.t1[i]) - 0.02f;
+                    float hi = Math.max(r.t0[i], r.t1[i]) + 0.02f;
+                    if (midPhi < lo || midPhi > hi) monoOk = false;
+                }
+            }
+            check("条带不跨越临界角（φ 极值点必为条带边界）", critOk);
+            check("条带内 φ 单调（中点投影在端点之间）", monoOk);
+            check("条带步长 <= 0.09 rad 口径", stepOk);
+
+            CurlRoll.Result drape = compute(w, h, w, h, -w * 0.3f, h * 0.92f);
+            float full = (float) (2 * Math.PI * drape.radius);
+            boolean hangStart = false, hangDrawn = false;
+            for (int i = 0; i < drape.stripCount; i++) {
+                if (Math.abs(drape.s0[i] - full) < 0.02f) hangStart = true;
+                float mid = (drape.s0[i] + drape.s1[i]) / 2f;
+                if (mid > full && drape.back[i]
+                        && drape.contentA[i] == CurlRoll.HANGING_ALPHA
+                        && drape.stripPolyCount[i] >= 3) hangDrawn = true;
+            }
+            check("垂落段自整圈临界点起有独立条带", hangStart);
+            check("垂落段条带真实绘制（纸背+HANGING_ALPHA+多边形非空）", hangDrawn);
+        }
+
+        // 14) v1.1.4 全拖动深度扫掠：多方向、多深度下条带覆盖连续
+        //     （无缝、无零 alpha 条带、无退化多边形），卷带区域不存在
+        //     未绘制的角度区间
+        {
+            boolean sweepOk = true;
+            float[][] rays = {
+                    {w, h, 0f, h},          // 右下角沿底边左拖
+                    {w, h, w, 0f},          // 右下角竖直上拖
+                    {w, h, 0f, 0f},         // 右下角对角拖
+                    {0, h, w, h * 0.3f},    // 左下角斜拖
+                    {w, 0, 0f, h * 0.7f},   // 右上角斜拖
+            };
+            for (float[] ray : rays) {
+                for (int stepI = 1; stepI <= 16 && sweepOk; stepI++) {
+                    float t = stepI / 16f;
+                    float px = ray[0] + (ray[2] - ray[0]) * t;
+                    float py = ray[1] + (ray[3] - ray[1]) * t;
+                    CurlRoll.Result r = compute(w, h, ray[0], ray[1], px, py);
+                    if (!r.valid) { sweepOk = false; break; }
+                    if (Math.abs(r.s0[0]) > 1e-4f) sweepOk = false;
+                    if (Math.abs(r.s1[r.stripCount - 1] - r.cornerS) > 1e-3f) sweepOk = false;
+                    for (int i = 0; i < r.stripCount; i++) {
+                        if (r.contentA[i] <= 0) sweepOk = false;
+                        int cnt = r.stripPolyCount[i];
+                        if (cnt == 1 || cnt == 2) sweepOk = false;
+                        if (i + 1 < r.stripCount
+                                && Math.abs(r.s1[i] - r.s0[i + 1]) > 1e-4f) sweepOk = false;
+                    }
+                }
+            }
+            check("全深度扫掠条带覆盖连续无未绘制区间", sweepOk);
+        }
+
         if (failures > 0) {
             System.out.println("CurlRollTest FAILURES: " + failures);
             System.exit(1);

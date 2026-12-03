@@ -94,6 +94,53 @@ public final class CurlGestureTest {
         check("中部小拖动：小而正的进度", small.valid
                 && small.progress > 0f && small.progress < 0.2f);
 
+        // ---- v1.1.4 角部起拖斜向修正：角部带判定 + 触点旋转 ----
+        check("下边缘带内 = 角部起拖", CurlGesture.isCornerAnchorBand(h * 0.9f, h));
+        check("上边缘带内 = 角部起拖", CurlGesture.isCornerAnchorBand(h * 0.1f, h));
+        check("页中起拖 != 角部起拖", !CurlGesture.isCornerAnchorBand(h * 0.5f, h));
+        check("带边界 0.16h = 角部起拖", CurlGesture.isCornerAnchorBand(h * 0.16f, h));
+        check("带边界 0.84h = 角部起拖", CurlGesture.isCornerAnchorBand(h * 0.84f, h));
+
+        float[] out = new float[2];
+        // 右下角竖直上拖 500px：修正后保持距离、横向分量达下限、仍向上
+        CurlGesture.effectiveTouch(true, w, h, w, h - 500f, w, h, out);
+        double len = Math.hypot(out[0] - w, out[1] - h);
+        check("角部竖直拖：修正保持拖动距离", Math.abs(len - 500f) < 0.5f);
+        check("角部竖直拖：修正后横向分量达下限",
+                Math.abs(out[0] - w) / len >= CurlGesture.MIN_OBLIQUE_X - 1e-3);
+        check("角部竖直拖：修正后仍向上且向页内", out[1] < h && out[0] < w);
+        // 修正后的触点喂给 CurlRoll：折线方向明显斜向（|d.y| = |nx| >= 下限），
+        // 不再是整页宽水平折线
+        CurlRoll.Result rr = new CurlRoll.Result();
+        CurlRoll.compute(rr, w, h, w, h, out[0], out[1]);
+        check("角部竖直拖：折线斜向（|dy|>=0.44）", rr.valid && Math.abs(rr.dy) >= 0.44f);
+        // 垂落段投影宽度收束：折线斜向后材料区多边形沿折线方向的跨度
+        // 小于整页对角跨度（平板不再横贯整页）
+        if (rr.valid && rr.regionCount >= 3) {
+            float bMin = Float.MAX_VALUE, bMax = -Float.MAX_VALUE;
+            for (int i = 0; i < rr.regionCount; i++) {
+                float beta = (rr.regionX[i] - rr.mx) * rr.dx + (rr.regionY[i] - rr.my) * rr.dy;
+                bMin = Math.min(bMin, beta);
+                bMax = Math.max(bMax, beta);
+            }
+            double fullBeta = Math.abs(w * rr.dx) + Math.abs(h * rr.dy);
+            check("角部竖直拖：材料区沿折线跨度收束", (bMax - bMin) < fullBeta * 0.98);
+        } else {
+            check("角部竖直拖：材料区沿折线跨度收束", false);
+        }
+        // 非角部起拖：原样返回
+        CurlGesture.effectiveTouch(false, w, h, w, h - 500f, w, h, out);
+        check("非角部起拖：触点不修正", out[0] == w && out[1] == h - 500f);
+        // 角部起拖但方向已够斜（横向占优）：原样返回
+        CurlGesture.effectiveTouch(true, w, h, w - 500f, h - 100f, w, h, out);
+        check("角部斜拖已够斜：触点不修正", out[0] == w - 500f && out[1] == h - 100f);
+        // 左上角对称：竖直下拖同样修正且方向保持
+        CurlGesture.effectiveTouch(true, 0, 0, 0, 500f, w, h, out);
+        double len2 = Math.hypot(out[0], out[1]);
+        check("左上角竖直拖：修正保持距离且向页内",
+                Math.abs(len2 - 500f) < 0.5f && out[0] > 0 && out[1] > 0
+                        && out[0] / len2 >= CurlGesture.MIN_OBLIQUE_X - 1e-3);
+
         if (failures > 0) {
             System.out.println("CurlGestureTest FAILURES: " + failures);
             System.exit(1);

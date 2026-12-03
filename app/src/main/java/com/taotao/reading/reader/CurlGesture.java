@@ -28,6 +28,45 @@ public final class CurlGesture {
         return dx < 0 ? -1 : 1;
     }
 
+    /** 角部起拖判定带：起拖点距上/下边缘的距离（页高比例）。 */
+    public static final float CORNER_BAND_RATIO = 0.16f;
+    /**
+     * 角部斜向修正的最小横向分量：角部起拖时 C-&gt;P 方向的 |nx| 不低于
+     * 此值（约 63° 以内），保证折线斜向、卷轴锚在角部（v1.1.4）。
+     */
+    public static final float MIN_OBLIQUE_X = 0.45f;
+
+    /** 起拖点是否落在角部带（上/下边缘 CORNER_BAND_RATIO 以内）。 */
+    public static boolean isCornerAnchorBand(float downY, float h) {
+        if (!(h > 0)) return false;
+        float band = h * CORNER_BAND_RATIO;
+        return downY <= band || downY >= h - band;
+    }
+
+    /**
+     * 角部起拖的触点斜向修正（v1.1.4）：从底部/顶部角区起拖又近乎竖直
+     * 上/下拖时，C-&gt;P 方向近竖直、折线近水平，整片材料退化成一块
+     * 整页宽的平板（图3 实测）。修正把触点绕卷起角 C 旋转（保持 |P-C|
+     * 不变，即拖动深度与进度手感不变），使方向横向分量不低于
+     * MIN_OBLIQUE_X，折线恢复斜向、垂落段收束在角部一侧。非角部起拖
+     * 或方向本身已够斜时原样返回。结果写 out[0..1]（零分配）。
+     */
+    public static void effectiveTouch(boolean cornerAnchored, float cx, float cy,
+                                      float fx, float fy, float w, float h, float[] out) {
+        out[0] = fx;
+        out[1] = fy;
+        if (!cornerAnchored) return;
+        float vx = fx - cx, vy = fy - cy;
+        float len = (float) Math.hypot(vx, vy);
+        if (!(len > 1f)) return;
+        if (Math.abs(vx) / len >= MIN_OBLIQUE_X) return;
+        float sx = vx < 0 ? -1f : vx > 0 ? 1f : (cx > w / 2f ? -1f : 1f);
+        float sy = vy < 0 ? -1f : vy > 0 ? 1f : (cy > h / 2f ? -1f : 1f);
+        float ny = (float) Math.sqrt(1f - MIN_OBLIQUE_X * MIN_OBLIQUE_X);
+        out[0] = cx + sx * MIN_OBLIQUE_X * len;
+        out[1] = cy + sy * ny * len;
+    }
+
     /**
      * 卷轴锚点 {cx, cy}：横向取拖向对侧边缘，纵向跟随起拖位置，并随触点
      * 偏离中线程度给出不超过页高 1.8% 的轻微收束。抓页角时折痕略有倾斜，
