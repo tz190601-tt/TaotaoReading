@@ -8,12 +8,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
 import javax.net.ssl.HostnameVerifier;
@@ -52,12 +49,8 @@ public final class Http {
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     private static final int MAX_REDIRECTS = 5;
-    private static final int SNIFF_BYTES = 32768;
     /** 响应体上限（解压后计数）：书源页面/接口正常远小于此值。 */
     static final int MAX_BODY_BYTES = 16 * 1024 * 1024;
-
-    private static final Pattern META_CHARSET = Pattern.compile(
-            "<meta[^>]+charset\\s*=\\s*[\"']?\\s*([A-Za-z0-9_\\-]+)", Pattern.CASE_INSENSITIVE);
 
     private Http() {
     }
@@ -76,6 +69,19 @@ public final class Http {
     public static Response get(String url, Map<String, String> headers, int timeoutMs)
             throws IOException {
         return request(url, "GET", headers, null, null, timeoutMs);
+    }
+
+    /**
+     * GET（带解码 charset 与 Cookie 归属源）。v1.1.2 新增：旧 GET 签名把
+     * URL 选项的 charset 丢在门外，是 GBK 站搜索/发现乱码的直接原因。
+     *
+     * @param cookieKey 归属书源的 bookSourceUrl，非空时自动带该源 Cookie
+     *                  并吸收响应 Set-Cookie；null 表示不使用 Cookie
+     */
+    public static Response get(String url, Map<String, String> headers, int timeoutMs,
+                               String charset, String cookieKey)
+            throws IOException {
+        return request(url, "GET", headers, null, charset, timeoutMs, cookieKey);
     }
 
     // ------------------------------------------------------------------
@@ -157,16 +163,21 @@ public final class Http {
     public static Response request(String url, String method, Map<String, String> headers,
                                    String postBody, String charset, int timeoutMs)
             throws IOException {
+        return request(url, method, headers, postBody, charset, timeoutMs, null);
+    }
+
+    /** 通用请求（带 Cookie 归属源版本）；重试语义与无 Cookie 版一致。 */
+    public static Response request(String url, String method, Map<String, String> headers,
+                                   String postBody, String charset, int timeoutMs,
+                                   String cookieKey)
+            throws IOException {
         try {
-            return doRequest(url, method, headers, postBody, charset, timeoutMs);
+            return doRequest(url, method, headers, postBody, charset, timeoutMs, cookieKey);
         } catch (IOException e) {
             if (!isRetryable(e)) {
                 throw e;
             }
-            // 瞬时错误自动重试一次：杂站 TLS 握手/记录层错误（真机实测
-            // BoringSSL BAD_DECRYPT、连接被重置）多为偶发，重开一条连接常可恢复。
-            // 书源请求都是只读查询，重发无副作用。
-            return doRequest(url, method, headers, postBody, charset, timeoutMs);
+            return doRequest(url, method, headers, postBody, charset, timeoutMs, cookieKey);
         }
     }
 
@@ -181,7 +192,8 @@ public final class Http {
     }
 
     private static Response doRequest(String url, String method, Map<String, String> headers,
-                                      String postBody, String charset, int timeoutMs)
+                                      String postBody, String charset, int timeoutMs,
+                                      String cookieKey)
             throws IOException {
         if (timeoutMs <= 0) {
             timeoutMs = 15000;
@@ -210,8 +222,24 @@ public final class Http {
                         }
                     }
                 }
+                // v1.1.2：per-source Cookie——调用方未显式给 Cookie 头时，
+                // 自动带上该源已存的 Cookie（登录态靠它续上）。
+                if (cookieKey != null && !hasHeader(headers, "Cookie")) {
+                    String cookie = SourceCookies.headerFor(cookieKey);
+                    if (!cookie.isEmpty()) {
+                        conn.setRequestProperty("Cookie", cookie);
+                    }
+                }
                 if (curBody != null) {
-                    byte[] bytes = curBody.getBytes("UTF-8");
+                    // v1.1.2：POST body 按源声明的 charset 编码（GBK 站的搜索
+                    // 表单按 UTF-8 提交会搜不到/乱码，Legado 同此语义）。
+                    byte[] bytes;
+                    try {
+                        bytes = curBody.getBytes(charset != null && !charset.trim().isEmpty()
+                                ? charset.trim() : "UTF-8");
+                    } catch (Exception e) {
+                        bytes = curBody.getBytes("UTF-8");
+                    }
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Length", String.valueOf(bytes.length));
                     OutputStream os = conn.getOutputStream();
@@ -234,6 +262,26 @@ public final class Http {
                     }
                 } catch (Exception ignored) {
                     // 响应头读取失败不影响正文
+                }
+                // v1.1.2：吸收本跳的 Set-Cookie（含重定向中间跳，登录跳转链
+                // 常在中间跳种 Cookie）。getHeaderFields 里 Set-Cookie 可能
+                // 有多条，respHeaders 只留第一条，故单独取全量列表。
+                if (cookieKey != null) {
+                    try {
+                        java.util.List<String> setCookies = null;
+                        for (Map.Entry<String, java.util.List<String>> e
+                                : conn.getHeaderFields().entrySet()) {
+                            if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie")) {
+                                setCookies = e.getValue();
+                                break;
+                            }
+                        }
+                        if (setCookies != null && !setCookies.isEmpty()) {
+                            SourceCookies.absorbSetCookies(cookieKey, setCookies);
+                        }
+                    } catch (Exception ignored) {
+                        // Cookie 吸收失败不影响正文
+                    }
                 }
 
                 // 手动处理带 body 请求的重定向：301/302/303 转 GET；307/308 保持方法与 body
@@ -333,122 +381,26 @@ public final class Http {
     }
 
     /**
-     * 决定字符集并解码，永不抛异常（包内可见以便 JVM 自测直接覆盖）。
-     *
-     * <p>策略：显式 charset 参数（书源作者在 URL 选项中指定）无条件信任；
-     * 其余情况在「声明的字符集（Content-Type &gt; meta 嗅探）→ UTF-8 → GB18030」
-     * 候选里按声明优先顺序取宽容解码后替换符（U+FFFD）最少者（先命中零替换符
-     * 即胜出）。杂站谎报 / 漏报 charset 是常态（标 UTF-8 实为 GBK、无任何声明
-     * 的 GBK 页），只信声明会把 GBK 字节按 UTF-8 硬解成满屏乱码；UTF-8 与
-     * GB18030 互解对方字节几乎必然产生大量替换符，故按替换符计数择优可靠。
-     * 已知局限：Big5 等小众编码在无声明时可能被 GB18030「无替换符地」解错，
-     * 与 Legado 同类实现一致，靠声明 / 显式参数兜底。</p>
+     * 解码入口（包内可见以便 JVM 自测）。v1.1.2 起实现收敛到
+     * {@link com.taotao.reading.source.CharsetDecider}：优先级
+     * 强制 charset → Content-Type → meta → 字节嗅探，且任一候选解出
+     * 大量 U+FFFD 时自动换编码重试取最少替换符者。
      */
     static String decode(byte[] raw, String charsetParam, String contentType) {
-        if (raw == null || raw.length == 0) {
-            return "";
-        }
-        if (charsetParam != null && charsetParam.trim().length() > 0) {
-            return decodeLenient(raw, normalize(charsetParam));
-        }
-        String declared = charsetFromContentType(contentType);
-        if (declared == null) {
-            declared = sniffMetaCharset(raw);
-        }
-        List<String> candidates = new ArrayList<>();
-        if (declared != null) {
-            candidates.add(normalize(declared));
-        }
-        candidates.add("UTF-8");
-        candidates.add("GB18030");
-        String best = null;
-        int bestBad = Integer.MAX_VALUE;
-        for (String cs : candidates) {
-            String s;
-            try {
-                s = new String(raw, cs);
-            } catch (Exception e) {
-                continue; // 字符集不受支持：跳过该候选
-            }
-            int bad = countReplacement(s);
-            if (bad == 0) {
-                return s; // 声明优先：先命中的零替换符候选直接胜出
-            }
-            if (bad < bestBad) {
-                bestBad = bad;
-                best = s;
-            }
-        }
-        return best != null ? best : new String(raw);
+        return com.taotao.reading.source.CharsetDecider.decode(raw, charsetParam, contentType);
     }
 
-    /** 按指定字符集宽容解码；字符集不受支持时退回 UTF-8。 */
-    private static String decodeLenient(byte[] raw, String cs) {
-        try {
-            return new String(raw, cs);
-        } catch (Exception e) {
-            try {
-                return new String(raw, "UTF-8");
-            } catch (Exception e2) {
-                return new String(raw);
+    /** headers map 是否已含某头（大小写不敏感）。 */
+    private static boolean hasHeader(Map<String, String> headers, String name) {
+        if (headers == null) {
+            return false;
+        }
+        for (String k : headers.keySet()) {
+            if (k != null && k.equalsIgnoreCase(name)) {
+                return true;
             }
         }
-    }
-
-    /** 统计宽容解码产物中的替换符个数（解码错误程度的代理指标）。 */
-    private static int countReplacement(String s) {
-        int n = 0;
-        for (int i = 0; i < s.length(); i++) {
-            if (s.charAt(i) == '�') {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    /** GB2312 映射为 GBK（GBK 是其超集，解码更全）。 */
-    private static String normalize(String cs) {
-        String t = cs.trim();
-        if ("GB2312".equalsIgnoreCase(t) || "GB_2312-80".equalsIgnoreCase(t)
-                || "x-gbk".equalsIgnoreCase(t)) {
-            return "GBK";
-        }
-        return t;
-    }
-
-    private static String charsetFromContentType(String contentType) {
-        if (contentType == null) {
-            return null;
-        }
-        for (String part : contentType.split(";")) {
-            String p = part.trim();
-            if (p.toLowerCase(Locale.ROOT).startsWith("charset=")) {
-                String v = p.substring("charset=".length()).trim();
-                if (v.startsWith("\"") && v.endsWith("\"") && v.length() >= 2) {
-                    v = v.substring(1, v.length() - 1);
-                }
-                return v.length() == 0 ? null : v;
-            }
-        }
-        return null;
-    }
-
-    /** 在 body 前 32KB 内嗅探 HTML meta charset（先按 ISO-8859-1 读字节再匹配）。 */
-    private static String sniffMetaCharset(byte[] raw) {
-        if (raw == null || raw.length == 0) {
-            return null;
-        }
-        try {
-            int len = Math.min(raw.length, SNIFF_BYTES);
-            String head = new String(raw, 0, len, "ISO-8859-1");
-            Matcher m = META_CHARSET.matcher(head);
-            if (m.find()) {
-                return m.group(1);
-            }
-        } catch (Exception ignored) {
-            // 嗅探失败不影响主流程
-        }
-        return null;
+        return false;
     }
 
     /** 只允许 http/https，避免 file:/jar: 等协议让强转 HttpURLConnection 抛 ClassCastException。 */

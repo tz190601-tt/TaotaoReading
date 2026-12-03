@@ -18,6 +18,7 @@ import android.widget.TextView;
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
@@ -274,6 +275,42 @@ public class SourcesPage extends PageView {
                 });
     }
 
+    /** 解析行内 rawJson 为 BookSource（失败返回空源，登录入口随之隐藏）。 */
+    private BookSource parseRowSource(SourceDao.SourceRow r) {
+        try {
+            if (r.rawJson != null && !r.rawJson.isEmpty()) {
+                return BookSource.parse(r.rawJson);
+            }
+        } catch (Exception ignored) {
+            // rawJson 损坏时按无登录处理
+        }
+        BookSource empty = new BookSource();
+        empty.bookSourceUrl = r.url == null ? "" : r.url;
+        return empty;
+    }
+
+    /** 打开登录：WEBVIEW 形态进登录页；JS/表单形态给明确提示，不静默失败。 */
+    private void openLogin(BookSource src) {
+        Context ctx = getContext();
+        LoginUrlResolver.Result res = LoginUrlResolver.resolve(src);
+        switch (res.kind) {
+            case WEBVIEW: {
+                Intent intent = new Intent(ctx, SourceLoginActivity.class);
+                intent.putExtra(SourceLoginActivity.EXTRA_SOURCE_KEY, src.bookSourceUrl);
+                intent.putExtra(SourceLoginActivity.EXTRA_SOURCE_NAME, src.bookSourceName);
+                intent.putExtra(SourceLoginActivity.EXTRA_LOGIN_URL, res.url);
+                ctx.startActivity(intent);
+                break;
+            }
+            case UNSUPPORTED:
+                GlassDialog.info(ctx, "该书源的登录暂不支持", res.reason);
+                break;
+            default:
+                Widgets.toast(ctx, "该书源没有登录配置");
+                break;
+        }
+    }
+
     // ---------- 分组 ----------
 
     /** 组头行数据。 */
@@ -362,6 +399,7 @@ public class SourcesPage extends PageView {
         TextView name;
         TextView url;
         Switch toggle;
+        TextView loginBtn;
         android.widget.ImageView delIcon;
     }
 
@@ -459,6 +497,13 @@ public class SourcesPage extends PageView {
                 texts.addView(holder.url, ulp);
                 row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+                // v1.1.2：登录入口——仅对声明了 loginUrl 的源显示（绑定时定可见性）
+                holder.loginBtn = Widgets.ghostButton(ctx, "登录");
+                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                llp.rightMargin = Dimen.dp(ctx, Design.SPACE_SM);
+                row.addView(holder.loginBtn, llp);
+
                 holder.toggle = new Switch(ctx);
                 row.addView(holder.toggle);
 
@@ -482,6 +527,15 @@ public class SourcesPage extends PageView {
                 Widgets.toast(ctx, checked ? "已启用" : "已停用");
             });
             holder.delIcon.setOnClickListener(v -> confirmDelete(r));
+            // 登录入口：解析该源 rawJson 的 loginUrl 决定显示与行为
+            final BookSource parsed = parseRowSource(r);
+            if (LoginUrlResolver.hasLogin(parsed)) {
+                holder.loginBtn.setVisibility(VISIBLE);
+                holder.loginBtn.setOnClickListener(v -> openLogin(parsed));
+            } else {
+                holder.loginBtn.setVisibility(GONE);
+                holder.loginBtn.setOnClickListener(null);
+            }
             return row;
         }
     }

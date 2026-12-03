@@ -93,6 +93,8 @@ public class MainActivity extends Activity {
         myThemeStamp = Design.currentStamp(this);
         setTheme(Design.dark ? R.style.AppTheme_Dark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
+        // v1.1.2：注入 per-source Cookie 持久化（书源登录态，重启不丢）
+        com.taotao.reading.ui.SourceLoginActivity.initCookieStore(this);
         migrateReplaceRulesOnce();
         setupEdgeToEdge();
 

@@ -33,6 +33,14 @@ public class BookSource {
     public String exploreKinds = "";
     /** 请求头 JSON 字符串（原样保留，请求时再解析）。 */
     public String header = "";
+    /**
+     * 登录页地址（Legado loginUrl）。形态多样：http(s) 链接、相对路径、
+     * {@code {"url": ...}} JSON、或一段 JS 函数。v1.1.2 起解析保存，
+     * 由 LoginUrlResolver 判定可用形态。
+     */
+    public String loginUrl = "";
+    /** 登录表单定义（Legado loginUi，JSON 数组文本）；非空且 loginUrl 为 JS 时走表单登录，本版暂不支持。 */
+    public String loginUi = "";
     /** 书源共享 JS 库（jsLib）：该源每次规则求值前先执行一次，定义的函数可被规则 JS 调用。 */
     public String jsLib = "";
     /** 原始书源 JSON 文本（单对象解析时保留；数组导入的条目为空串）。 */
@@ -127,6 +135,13 @@ public class BookSource {
             src.exploreKinds = Json.stringify(ek);
         }
         src.header = Json.getString(map, "header", "");
+        src.loginUrl = Json.getString(map, "loginUrl", "");
+        Object lui = map.get("loginUi");
+        if (lui instanceof String) {
+            src.loginUi = (String) lui;
+        } else if (lui instanceof List || lui instanceof Map) {
+            src.loginUi = Json.stringify(lui);
+        }
         src.jsLib = Json.getString(map, "jsLib", "");
         src.rawJson = rawJson == null ? "" : rawJson;
         src.enabled = Json.getBool(map, "enabled", true);

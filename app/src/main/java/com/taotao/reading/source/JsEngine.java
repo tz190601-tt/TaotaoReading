@@ -497,6 +497,11 @@ public final class JsEngine {
             return SourceEngine.parseHeader(ctx.source.header);
         }
 
+        /** v1.1.2：JS 发起的请求同样归属当前书源（带 Cookie、吸收 Set-Cookie）。 */
+        private String cookieKey() {
+            return ctx != null && ctx.source != null ? ctx.source.bookSourceUrl : null;
+        }
+
         private Map<String, String> mergeHeaders(String headersJson) {
             Map<String, String> out = sourceHeaders();
             if (headersJson != null && !headersJson.trim().isEmpty()) {
@@ -524,7 +529,7 @@ public final class JsEngine {
                 return "";
             }
             try {
-                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout);
+                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout, null, cookieKey());
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
@@ -541,7 +546,7 @@ public final class JsEngine {
                 return new JsResponse(null);
             }
             try {
-                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout);
+                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout, null, cookieKey());
                 return new JsResponse(resp);
             } catch (Exception e) {
                 return new JsResponse(null);
@@ -562,7 +567,7 @@ public final class JsEngine {
                 return "";
             }
             try {
-                Http.Response resp = Http.get(absUrl(url), mergeHeaders(headersJson), timeout);
+                Http.Response resp = Http.get(absUrl(url), mergeHeaders(headersJson), timeout, null, cookieKey());
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
@@ -584,7 +589,7 @@ public final class JsEngine {
             }
             try {
                 Http.Response resp = Http.request(absUrl(url), "POST",
-                        mergeHeaders(headersJson), body, null, timeout);
+                        mergeHeaders(headersJson), body, null, timeout, cookieKey());
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";

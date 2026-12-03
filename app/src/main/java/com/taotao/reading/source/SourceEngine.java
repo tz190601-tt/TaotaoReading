@@ -49,6 +49,60 @@ public final class SourceEngine {
         System.out.println("[TaotaoSource] " + msg);
     }
 
+    /**
+     * 需要登录异常（v1.1.2）：抓取被站点以 401/403 或跳转登录页拦截时抛出，
+     * 消息是给用户看的干净中文，FriendlyError 会原样保留。UI 层据此提示
+     * 去书源页登录，而不是把空白/无数据糊给用户。
+     */
+    public static class LoginRequiredException extends Exception {
+        public LoginRequiredException(BookSource src, String what, int code) {
+            super("书源[" + srcName(src) + "]" + what + "被拦截（HTTP " + code
+                    + "）：该源需要登录，请到「书源」页对该源点『登录』，登录后再试");
+        }
+    }
+
+    /** 响应是否表现为「需要登录」：401，或最终地址被跳到登录页。 */
+    static boolean looksLikeLoginBlock(Http.Response resp, String requestUrl) {
+        if (resp == null) {
+            return false;
+        }
+        if (resp.code == 401) {
+            return true;
+        }
+        String f = resp.finalUrl == null ? "" : resp.finalUrl.toLowerCase(Locale.ROOT);
+        return !f.isEmpty() && !f.equals(requestUrl == null ? "" : requestUrl.toLowerCase(Locale.ROOT))
+                && (f.contains("/login") || f.contains("passport") || f.contains("signin")
+                || f.contains("user/login") || f.contains("account/login"));
+    }
+
+    /**
+     * 统一页面抓取（v1.1.2）：解析 URL 自带的 Legado 选项后缀（charset 等）、
+     * 带源 Cookie、按选项 charset 解码，并做登录拦截判定。详情/目录/正文
+     * 共用——旧实现三处都是裸 Http.get，选项 charset 永远到不了抓取层。
+     */
+    static Http.Response fetchPage(BookSource src, String rawUrl, String what)
+            throws Exception {
+        CharsetDecider.UrlOptions opt = CharsetDecider.parseUrlOptions(rawUrl);
+        Map<String, String> headers = parseHeader(src == null ? null : src.header);
+        headers.putAll(opt.headers);
+        Http.Response resp;
+        try {
+            resp = Http.get(opt.url, headers, TIMEOUT_MS, opt.charset,
+                    src == null ? null : src.bookSourceUrl);
+        } catch (IOException e) {
+            throw e;
+        }
+        if (looksLikeLoginBlock(resp, opt.url)) {
+            throw new LoginRequiredException(src, what, resp.code);
+        }
+        if (resp.code == 403 && src != null && LoginUrlResolver.hasLogin(src)) {
+            // 403 且该源声明了登录入口：大概率是未登录被拦，给明确提示；
+            // 未声明登录的源 403 多为站点风控，不误报登录。
+            throw new LoginRequiredException(src, what, resp.code);
+        }
+        return resp;
+    }
+
     private static final int TIMEOUT_MS = 15000;
     private static final int MAX_TOC_PAGES = 20;
     private static final int MAX_CONTENT_PAGES = 10;
@@ -80,6 +134,10 @@ public final class SourceEngine {
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
             RequestSpec spec = buildSearchRequest(ctx, src, ctx.key);
             Http.Response resp = doRequest(spec);
+            if (looksLikeLoginBlock(resp, spec.url)
+                    || (resp.code == 403 && LoginUrlResolver.hasLogin(src))) {
+                throw new LoginRequiredException(src, "搜索", resp.code);
+            }
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : spec.url;
@@ -660,6 +718,10 @@ public final class SourceEngine {
             String template = resolveKindUrl(ctx.baseUrl, kind.url);
             RequestSpec spec = buildListRequest(ctx, src, template, "", ctx.page);
             Http.Response resp = doRequest(spec);
+            if (looksLikeLoginBlock(resp, spec.url)
+                    || (resp.code == 403 && LoginUrlResolver.hasLogin(src))) {
+                throw new LoginRequiredException(src, "发现页", resp.code);
+            }
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : spec.url;
@@ -728,7 +790,7 @@ public final class SourceEngine {
             RuleContext ctx = bookContext(src, detail.name, detail.author, detail.bookUrl,
                     detail.tocUrl, detail.kind, detail.intro, detail.coverUrl,
                     detail.lastChapter);
-            Http.Response resp = Http.get(detail.bookUrl, parseHeader(src.header), TIMEOUT_MS);
+            Http.Response resp = fetchPage(src, detail.bookUrl, "详情页");
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : detail.bookUrl;
@@ -816,7 +878,7 @@ public final class SourceEngine {
                     break; // 已访问过，防死循环
                 }
                 pages++;
-                Http.Response resp = Http.get(current, parseHeader(src.header), TIMEOUT_MS);
+                Http.Response resp = fetchPage(src, current, "目录页");
                 String body = resp.body == null ? "" : resp.body;
                 String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                         ? resp.finalUrl : current;
@@ -905,7 +967,7 @@ public final class SourceEngine {
                     break;
                 }
                 pages++;
-                Http.Response resp = Http.get(current, parseHeader(src.header), TIMEOUT_MS);
+                Http.Response resp = fetchPage(src, current, "正文页");
                 String body = resp.body == null ? "" : resp.body;
                 String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                         ? resp.finalUrl : current;
@@ -1125,7 +1187,10 @@ public final class SourceEngine {
         String url;
         String method = "GET";
         String body;
-        String charset = "utf-8";
+        /** null = 源未在 URL 选项里声明 charset，解码走响应头/meta/嗅探判定；
+         *  旧默认 "utf-8" 会被 Http 当强制 charset，盖掉 GBK 站的真实编码。 */
+        String charset;
+        String cookieKey;
         Map<String, String> headers = new LinkedHashMap<>();
     }
 
@@ -1160,6 +1225,7 @@ public final class SourceEngine {
                                         String rawTemplate, String keyword, int page) {
         ctx.page = Math.max(1, page);
         RequestSpec spec = new RequestSpec();
+        spec.cookieKey = src == null ? null : src.bookSourceUrl;
         spec.headers.putAll(parseHeader(src.header));
         String raw = rawTemplate == null ? "" : rawTemplate.trim();
         String urlPart = raw;
@@ -1197,12 +1263,8 @@ public final class SourceEngine {
             }
         }
         urlPart = evalUrlJs(ctx, urlPart);
-        String encodedKey;
-        try {
-            encodedKey = URLEncoder.encode(keyword, spec.charset).replace("+", "%20");
-        } catch (Exception e) {
-            encodedKey = keyword;
-        }
+        // 关键词按源声明的 charset 编码提交（gbk 源必须 gbk 编码，Legado 语义）
+        String encodedKey = CharsetDecider.encodeFormValue(keyword, spec.charset);
         spec.url = AnalyzeRule.substituteTemplates(ctx, null,
                 replacePlaceholders(urlPart, encodedKey, page)).text;
         if (spec.body != null) {
@@ -1242,9 +1304,11 @@ public final class SourceEngine {
     private static Http.Response doRequest(RequestSpec spec) throws IOException {
         if ("POST".equalsIgnoreCase(spec.method)) {
             return Http.request(spec.url, "POST", spec.headers, spec.body,
-                    spec.charset, TIMEOUT_MS);
+                    spec.charset, TIMEOUT_MS, spec.cookieKey);
         }
-        return Http.get(spec.url, spec.headers, TIMEOUT_MS);
+        // v1.1.2：GET 同样传 charset 与 Cookie——旧实现 GET 直接丢弃
+        // spec.charset，是带 charset 选项的 GBK 源搜索/发现乱码的主因。
+        return Http.get(spec.url, spec.headers, TIMEOUT_MS, spec.charset, spec.cookieKey);
     }
 
     /** 解析书源 header（JSON 字符串）为请求头 map；非法时返回空 map。 */
