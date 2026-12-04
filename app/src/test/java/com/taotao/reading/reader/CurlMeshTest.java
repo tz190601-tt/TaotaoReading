@@ -1,10 +1,13 @@
 package com.taotao.reading.reader;
 
 /**
- * CurlMesh 的 JVM 自测（v1.2.0 新增）：网格曲面模型约束——
- * 弧长守恒、相邻顶点连续无撕裂、正反分界单调、回翻铺平区随
- * 进度增长、角部斜向折线无整页宽平板区、多手势扫掠不发散。
- * 全部断言通过以 0 退出；任一失败以 1 退出。
+ * CurlMesh 的 JVM 自测（v1.2.0 新增，v1.4.0 随无筒弯页改写相关断言）：
+ * 网格曲面模型约束——弧长守恒、相邻顶点连续无撕裂、正反分界单调、
+ * 回翻铺平区随进度增长、角部斜向折线无整页宽平板区、多手势扫掠
+ * 不发散。v1.4.0 曲面换成 BendFold 三段式后，原「垂落段」断言改为
+ * 「已翻平铺段」口径（s&gt;bendS、恒纸背、z&gt;0、弯曲角封顶 140°），
+ * 原「与 CurlRoll 切点一致」断言改为 BendFold 跟手约束——改写理由
+ * 见各断言处注释。全部断言通过以 0 退出；任一失败以 1 退出。
  */
 public final class CurlMeshTest {
 
@@ -45,7 +48,7 @@ public final class CurlMeshTest {
 
         // 2) 纸背参数口径（v1.1.5 A/B 定版在网格模型沿用）
         check("纸背 alpha 落在 170–200", CurlMesh.BACK_ALPHA >= 170 && CurlMesh.BACK_ALPHA <= 200);
-        check("垂落 alpha 落在 150–185", CurlMesh.HANGING_ALPHA >= 150 && CurlMesh.HANGING_ALPHA <= 185);
+        check("平铺段 alpha 落在 150–185", CurlMesh.FLAT_ALPHA >= 150 && CurlMesh.FLAT_ALPHA <= 185);
         check("纸背压暗罩极薄（<=0x18）", CurlMesh.BACK_TINT_ALPHA <= 0x18);
         check("纸背灰化比例适中", CurlMesh.BACK_GRAY_RATIO > 0f && CurlMesh.BACK_GRAY_RATIO <= 0.25f);
 
@@ -128,19 +131,25 @@ public final class CurlMeshTest {
             check("正反分界单调（仅一次正面->纸背）", transitions == 1);
         }
 
-        // 7) 侧拖深：垂落段存在（s>2πr、z=0、纸背），且垂落段 shade 恒定档
+        // 7) 侧拖深：已翻平铺段存在（s>bendS、恒纸背、z>0 且 shade 恒定档），
+        //    且全网格弯曲角封顶 Θ（无整圈卷绕、无垂落段）。
+        //    v1.4.0 改写：圆柱模型的垂落段（s>2πr、z=0）在无筒模型中
+        //    结构上不存在，对应物是切线连续的平铺段（z 随弧长继续升高）。
         CurlMesh.Result b = compute(w, h, w, 640f, -39f, 640f);
-        boolean hangOk = false, hangShadeOk = true;
-        float full = (float) (2 * Math.PI * b.radius);
+        boolean segFlatOk = false, segPropOk = true, thetaCapOk = b.valid;
         for (int id = 0; id < CurlMesh.VERTS; id++) {
-            if (b.arcS[id] > full) {
-                hangOk = true;
-                if (b.facing[id] != CurlMesh.FACE_BACK) hangShadeOk = false;
-                if (Math.abs(b.vertsZ[id]) > 0.01f) hangShadeOk = false;
+            if (BendFold.thetaAt(b.bend, Math.max(b.arcS[id], 0f))
+                    > (float) BendFold.THETA_MAX + 1e-4f) thetaCapOk = false;
+            if (b.arcS[id] > b.bendS) {
+                segFlatOk = true;
+                if (b.facing[id] != CurlMesh.FACE_BACK) segPropOk = false;
+                if (b.vertsZ[id] <= 0.01f) segPropOk = false;
+                if (Math.abs(b.shade[id] - 0.88f) > 0.001f) segPropOk = false;
             }
         }
-        check("侧拖深出现垂落段", b.valid && hangOk);
-        check("垂落段恒纸背且 z=0", hangShadeOk);
+        check("侧拖深出现已翻平铺段", b.valid && segFlatOk);
+        check("平铺段恒纸背、z>0、shade 恒定 0.88", segPropOk);
+        check("全网格弯曲角 <= 140°（无整圈卷绕）", thetaCapOk);
 
         // 8) 回翻铺平区：C 在左角、P 右移，轮廓线（底层让出区左界）
         //    随拖动单调右移——上一页平铺展开的面积随进度增长
@@ -167,8 +176,10 @@ public final class CurlMeshTest {
                     m.arcS[idx(0, j)] > 0f && m.arcS[idx(CurlMesh.COLS, j)] <= 0f);
         }
 
-        // 10) 角部上翻：折线斜向（|d.x|<0.95）、每行被卷顶点不占满整行
-        //     （无整页宽平板边界）、垂落区投影不横贯全页
+        // 10) 角部上翻：折线斜向（|d.x|<0.95）、每行被弯顶点不占满整行
+        //     （无整页宽平板边界）、平铺区投影不横贯全页。
+        //     v1.4.0 改写：原判据的「垂落段」换成同位置的「已翻平铺段」
+        //     （s>bendS），判据目的不变——防角部拖动退化成整页宽平板。
         {
             float[] corner = CurlGesture.cornerFor(-1, 1230f, w, h);
             float[] eff = new float[2];
@@ -176,29 +187,27 @@ public final class CurlMeshTest {
             CurlMesh.Result m = compute(w, h, corner[0], corner[1], eff[0], eff[1]);
             check("角部拖动 valid", m.valid);
             check("角部折线斜向", Math.abs(m.dx) < 0.95f);
-            // 「整块平板」的判据是垂落段成整页宽平铺：任何一行不得全是垂落顶点
+            // 「整块平板」的判据是平铺段成整页宽平铺：任何一行不得全是平铺顶点
             boolean rowOk = true;
-            float fullM = (float) (2 * Math.PI * m.radius);
             for (int j = 0; j <= CurlMesh.ROWS; j++) {
-                int hanging = 0;
+                int flat = 0;
                 for (int i = 0; i <= CurlMesh.COLS; i++) {
-                    if (m.arcS[idx(i, j)] > fullM) hanging++;
+                    if (m.arcS[idx(i, j)] > m.bendS) flat++;
                 }
-                if (hanging == CurlMesh.COLS + 1) rowOk = false;
+                if (flat == CurlMesh.COLS + 1) rowOk = false;
             }
-            check("角部无整行全垂落（无整页宽平板区）", rowOk);
+            check("角部无整行全平铺（无整页宽平板区）", rowOk);
             float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
-            float fullC = (float) (2 * Math.PI * m.radius);
-            boolean hasHang = false;
+            boolean hasFlat = false;
             for (int id = 0; id < CurlMesh.VERTS; id++) {
-                if (m.arcS[id] > fullC) {
-                    hasHang = true;
+                if (m.arcS[id] > m.bendS) {
+                    hasFlat = true;
                     minX = Math.min(minX, m.verts[id * 2]);
                     maxX = Math.max(maxX, m.verts[id * 2]);
                 }
             }
-            check("角部深拖出现垂落段", hasHang);
-            check("角部垂落段投影不横贯全页", hasHang && (maxX - minX) < w * 0.995f);
+            check("角部深拖出现平铺段", hasFlat);
+            check("角部平铺段投影不横贯全页", hasFlat && (maxX - minX) < w * 0.995f);
         }
 
         // 11) 多手势扫掠：四角/中部、两方向、浅到深，全程有限且 valid
@@ -223,14 +232,26 @@ public final class CurlMeshTest {
         }
         check("多手势扫掠无 NaN/Inf", sweepOk);
 
-        // 12) 与 CurlRoll 基准一致：半径/进度/切点透传无改写
+        // 12) 基准系透传与新切点口径：基准系/卷径仍与 CurlRoll 逐项一致；
+        //     切点与进度自 v1.4.0 起由 BendFold 按无筒曲面重新求解（不再
+        //     与圆柱切点一致），改为验 BendFold 跟手约束与进度定义域。
         {
             CurlRoll.Result r = new CurlRoll.Result();
             CurlRoll.compute(r, w, h, w, 640f, 380f, 640f);
-            check("半径/切点/进度与 CurlRoll 一致",
+            check("基准系/卷径与 CurlRoll 一致",
                     Math.abs(a.radius - r.radius) < 0.001f
-                            && Math.abs(a.tangentT - r.tangentT) < 0.001f
-                            && Math.abs(a.progress - r.progress) < 0.001f);
+                            && Math.abs(a.mx - r.mx) < 0.001f
+                            && Math.abs(a.nx - r.nx) < 0.001f
+                            && Math.abs(a.depth - r.depth) < 0.001f);
+            float[] sp = new float[2];
+            BendFold.surfacePoint(a.bend, a.cornerS, sp);
+            check("切点满足 BendFold 跟手约束 φ(cornerS)=depth",
+                    Math.abs(sp[0] - a.depth) < 0.5f);
+            check("进度 = BendFold 进度且在 (0,1)",
+                    Math.abs(a.progress - a.bend.progress) < 0.001f
+                            && a.progress > 0f && a.progress < 1f);
+            check("弯曲半径 = 2.5 × 卷径",
+                    Math.abs(a.bendRadius - BendFold.RADIUS_FACTOR * a.radius) < 0.01f);
         }
 
         if (failures > 0) {

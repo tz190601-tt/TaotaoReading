@@ -25,16 +25,17 @@ import java.util.List;
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
  * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
- * <p>仿真卷页（网格曲面，v1.2.0）：基准几何仍由 {@link CurlRoll}
- * 计算（弧长守恒、切点、卷径），曲面采样由 {@link CurlMesh} 把整页
- * 位图铺成网格逐顶点嵌入圆柱卷曲面，绘制层以 drawBitmapMesh 分
- * 正面/纸背两遍合成：底层目标页 → 当前页未卷平坦区 → 卷的投影 →
- * 纸背（纸色打底 + 镜像内容 + 极薄压暗）→ 正面卷面。被卷材料恒为
- * 当前页：下一页方向是把当前页从右角卷走露出下一页；上一页方向是
- * 把当前页从左角剥离，上一页在让出的区域平铺展开。当前页/目标页
- * 先各渲染到一张离屏 Bitmap（内容不变时缓存复用），每帧无文本
- * 重排。v1.0.8 的平面折叠（{@link PageCurlGeometry}）保留为 OOM
- * 熔断时的回落路径。</p>
+ * <p>仿真卷页（网格曲面，v1.2.0；无筒弯页，v1.4.0）：基准系仍由
+ * {@link CurlRoll} 计算，曲面由 {@link CurlMesh} 把整页位图铺成网格
+ * 逐顶点嵌入 {@link BendFold} 无筒弯页曲面（三段式：未翻平坦 →
+ * 单段圆弧弯曲 Θ&lt;=140° → 已翻平铺，无整圈卷绕、无垂落段），
+ * 绘制层以 drawBitmapMesh 分遍合成：底层目标页 → 当前页未翻平坦区
+ * → 弯页的投影 → 已翻平铺段 → 正面弯曲段 → 纸背弯曲段（纸色打底
+ * + 镜像内容 + 极薄压暗）。被卷材料恒为当前页：下一页方向是把
+ * 当前页从右角弯走露出下一页；上一页方向是把当前页从左角剥离，
+ * 上一页在让出的区域平铺展开。当前页/目标页先各渲染到一张离屏
+ * Bitmap（内容不变时缓存复用），每帧无文本重排。v1.0.8 的平面
+ * 折叠（{@link PageCurlGeometry}）保留为 OOM 熔断时的回落路径。</p>
  */
 public class ReaderView extends View {
 
@@ -799,46 +800,43 @@ public class ReaderView extends View {
     }
 
     /**
-     * 网格曲面合成（v1.2.0）：被卷材料恒为当前页，目标页永远是底层。
-     * 下一页方向：当前页从右角卷走、逐行露出下一页；上一页方向：
-     * 当前页从左角剥离、上一页在让出的区域平铺展开（条带模型把
-     * 上一页材料塞进窄卷带、无铺平区的缺陷由此消除）。
+     * 网格曲面合成（v1.2.0；v1.4.0 换无筒弯页曲面）：被卷材料恒为
+     * 当前页，目标页永远是底层。下一页方向：当前页从右角弯走、
+     * 逐行露出下一页；上一页方向：当前页从左角剥离、上一页在
+     * 让出的区域平铺展开。
      *
-     * <p>绘制顺序：底层目标页 → 当前页未卷平坦区（裁剪跟随切线
-     * tangentT）→ 卷的投影 → 垂落段 → 正面卷面 → 纸背卷面。纸背
-     * 两段各走「纸色打底 → 镜像内容 BACK_ALPHA → 极薄压暗」三遍。
-     * 顺序由遮挡（高度 z）决定，见 {@link CurlMesh} 类注释：垂落段
-     * 在页面平面上、会被卷体压住，先画；正面段（θ&lt;π/2）在投影
-     * 同带处被纸背段（θ∈[π/2, π]，卷顶）压住，后画；回落段
-     * （θ∈(3π/2, 2π]）恒被遮挡，不入任何一遍（旧版把它并入纸背
-     * 卷面遍、与上层纸背同遍按网格序光栅化，回落段材料会反盖
-     * 卷顶，在卷带里形成正/背字交错）。每遍用一份顶点数组：非
-     * 本遍顶点折叠到同行最近的本遍顶点，含异类顶点的单元退化成
-     * 边界细条，各遍在分界处严丝合缝；平坦区顶点在正面遍同样
-     * 折叠（已由裁剪直绘承担），避免正面遍把平坦区重画一遍盖住
-     * 垂落段。</p>
+     * <p>绘制顺序：底层目标页 → 当前页未翻平坦区（裁剪跟随切线
+     * tangentT，BendFold 口径）→ 弯页的投影 → 已翻平铺段 → 正面
+     * 弯曲段 → 纸背弯曲段。纸背两段各走「纸色打底 → 镜像内容 →
+     * 极薄压暗」三遍（平铺段 FLAT_ALPHA、弯曲段 BACK_ALPHA）。
+     * 顺序由遮挡关系决定，见 {@link CurlMesh} 类注释：无筒模型没有
+     * 垂落段与回落段，平铺段投影落在轮廓线角侧、与弯曲区仅在
+     * 轮廓线相接，先画不被盖错；纸背弯曲段最靠读者，最后画。
+     * 每遍用一份顶点数组：非本遍顶点折叠到同行最近的本遍顶点，
+     * 含异类顶点的单元退化成边界细条，各遍在分界处严丝合缝；
+     * 平坦区顶点在正面遍同样折叠（已由裁剪直绘承担），避免正面
+     * 遍把平坦区重画一遍盖住平铺段。</p>
      */
     private void drawCurlMesh(Canvas canvas, int target) {
-        CurlRoll.Result r = mesh.roll;
         drawPageContent(canvas, target, targetPageBmp);
-        if (r.flatCount >= 3) {
-            fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
+        if (mesh.flatCount >= 3) {
+            fillPath(regionPath, mesh.flatX, mesh.flatY, mesh.flatCount);
             canvas.save();
             canvas.clipPath(regionPath);
             drawPageContent(canvas, currentPage, curPageBmp);
             canvas.restore();
         }
-        drawRollShadow(canvas, r, true);
+        drawRollShadow(canvas, mesh, true);
         fillMeshColors();
         ensureSolidBmp();
-        // 垂落段（页面平面高度，最先画，随后被卷体压住交叠处）
-        drawBackPass(canvas, PASS_HANGING);
-        // 正面卷面（不含平坦区）
+        // 已翻平铺段（投影在轮廓线角侧，最先画）
+        drawBackPass(canvas, PASS_FLAT);
+        // 正面弯曲段（不含平坦区）
         buildPassVerts(frontVerts, PASS_FRONT);
         meshPaint.setAlpha(255);
         canvas.drawBitmapMesh(curPageBmp, CurlMesh.COLS, CurlMesh.ROWS,
                 frontVerts, 0, meshColors, 0, meshPaint);
-        // 纸背卷面（镜像文字由曲面折返的几何自然产生，高度最高，最后画）
+        // 纸背弯曲段（镜像文字由曲面折返的几何自然产生，最靠读者，最后画）
         drawBackPass(canvas, PASS_BACK_ROLL);
         meshPaint.setAlpha(255);
     }
@@ -852,8 +850,8 @@ public class ReaderView extends View {
             canvas.drawBitmapMesh(solidBmp, CurlMesh.COLS, CurlMesh.ROWS,
                     backVerts, 0, null, 0, meshPaint);
         }
-        meshPaint.setAlpha(pass == PASS_HANGING
-                ? CurlMesh.HANGING_ALPHA : CurlMesh.BACK_ALPHA);
+        meshPaint.setAlpha(pass == PASS_FLAT
+                ? CurlMesh.FLAT_ALPHA : CurlMesh.BACK_ALPHA);
         canvas.drawBitmapMesh(curPageBmp, CurlMesh.COLS, CurlMesh.ROWS,
                 backVerts, 0, meshColors, 0, meshPaint);
         if (solidBmp != null) {
@@ -866,7 +864,7 @@ public class ReaderView extends View {
 
     private static final int PASS_FRONT = 0;
     private static final int PASS_BACK_ROLL = 1;
-    private static final int PASS_HANGING = 2;
+    private static final int PASS_FLAT = 2;
 
     /** 逐顶点明暗颜色：CurlMesh.shade（0..1）→ 灰阶调制色（纸背/正面共用）。 */
     private void fillMeshColors() {
@@ -910,10 +908,9 @@ public class ReaderView extends View {
     }
 
     /**
-     * 顶点归属：正面遍只收已卷起的正面（平坦区不入遍）；纸背卷面遍
-     * 只收 θ&lt;=3π/2 的纸背——θ∈(3π/2, 2π] 的回落段恒被 θ∈[π, 3π/2]
-     * 段遮挡（见 {@link CurlMesh} 类注释），不入任何一遍，其顶点在
-     * 各遍里都被折叠；垂落段按整圈弧长单列一遍。
+     * 顶点归属：正面遍只收已弯起的正面（平坦区不入遍）；纸背弯曲
+     * 遍只收弯曲区内的纸背（s&lt;=bendS）；已翻平铺段（s&gt;bendS）
+     * 单列一遍。无筒模型无回落段，每个已弯顶点恰属一遍。
      */
     private boolean isPassVert(int idx, int pass) {
         float s = mesh.arcS[idx];
@@ -922,9 +919,9 @@ public class ReaderView extends View {
                 return mesh.facing[idx] == CurlMesh.FACE_FRONT && s > 0.001f;
             case PASS_BACK_ROLL:
                 return mesh.facing[idx] == CurlMesh.FACE_BACK
-                        && s <= mesh.fullTurnS * 0.75f;
-            case PASS_HANGING:
-                return s > mesh.fullTurnS;
+                        && s <= mesh.bendS;
+            case PASS_FLAT:
+                return s > mesh.bendS;
             default:
                 return false;
         }
@@ -943,39 +940,49 @@ public class ReaderView extends View {
     }
 
     /**
-     * 卷的投影：卷体在底层页上投下柔和的影——贴卷侧最暗、向外渐隐；
-     * 下一页时另在平坦区与卷的接触线处压一道根部影。
+     * 弯页的投影（v1.4.0 按无筒几何重新标定）：弯起的纸在底层页上
+     * 投下柔和的影——轮廓线（θ=π/2、投影最小处）内侧最暗、向平坦
+     * 区一侧渐隐；另在切线处压一道根部接触影，让弯曲段看起来从
+     * 页面上「长出来」，平铺段不显浮空。
+     *
+     * <p>标定依据（离线渲染台实验实测教训）：阴影长度保持现行卷径
+     * 的绝对量级，取 3.2·r（720 宽、r 达上限时 ≈127px），不随弯曲
+     * 半径 R 放大——实验首轮按 R 同比放大到约 317px，A/D 帧平坦区
+     * 被一条宽灰带罩住，那是标定问题而非几何问题。峰值 alpha
+     * 0x59，低于圆柱版的 0x7A：平铺段大面积贴近页面、影宜轻。
+     * 根部接触影宽 0.4·R（随弯曲尺度）、峰值 0x47（沿用旧口径）。</p>
      */
-    private void drawRollShadow(Canvas canvas, CurlRoll.Result r, boolean flatContact) {
+    private void drawRollShadow(Canvas canvas, CurlMesh.Result m, boolean flatContact) {
+        CurlRoll.Result r = m.roll;
         float rad = r.radius;
-        float silT = r.tangentT - rad; // 卷在被卷侧的轮廓线
-        // v1.1.3：投影加长加深——旧版长 0.9r、峰值 alpha 0x55，底层页上
-        // 几乎看不见卷的投影，卷带像贴在页面的灰布帘。
-        float shadowLen = rad * 1.5f + dp(16);
-        float ax = r.mx + (silT - shadowLen) * r.nx;
-        float ay = r.my + (silT - shadowLen) * r.ny;
-        float bx = r.mx + silT * r.nx;
-        float by = r.my + silT * r.ny;
+        float silT = m.silhouetteT; // 轮廓线：弯曲区投影最小处
+        float shadowLen = Math.max(rad * 3.2f, dp(12));
+        float inner = silT - rad * 0.8f;
+        float ax = r.mx + inner * r.nx;
+        float ay = r.my + inner * r.ny;
+        float bx = r.mx + (silT + shadowLen) * r.nx;
+        float by = r.my + (silT + shadowLen) * r.ny;
         LinearGradient grad = new LinearGradient(ax, ay, bx, by,
-                withAlpha(paperShadowTint, 0), withAlpha(paperShadowTint, 0x7A),
+                withAlpha(paperShadowTint, 0x59), withAlpha(paperShadowTint, 0),
                 Shader.TileMode.CLAMP);
         shadowPaint.setShader(grad);
         canvas.save();
-        // 只落在轮廓线外侧（底层页可见区），避免压到卷体与平坦区
-        clipHalfT(canvas, r, silT + 1f, false);
+        // 只落在轮廓线前后的影带内，避免渐变钳制把暗色拖满整页
+        clipHalfT(canvas, r, inner - 1f, true);
+        clipHalfT(canvas, r, silT + shadowLen, false);
         canvas.drawRect(0, 0, getWidth(), getHeight(), shadowPaint);
         canvas.restore();
         shadowPaint.setShader(null);
-        if (flatContact && r.flatCount >= 3) {
-            float cx = r.mx + r.tangentT * r.nx;
-            float cy = r.my + r.tangentT * r.ny;
-            float ex = r.mx + (r.tangentT + rad * 0.4f) * r.nx;
-            float ey = r.my + (r.tangentT + rad * 0.4f) * r.ny;
+        if (flatContact && m.flatCount >= 3) {
+            float cx = r.mx + m.tangentT * r.nx;
+            float cy = r.my + m.tangentT * r.ny;
+            float ex = r.mx + (m.tangentT + m.bendRadius * 0.4f) * r.nx;
+            float ey = r.my + (m.tangentT + m.bendRadius * 0.4f) * r.ny;
             LinearGradient cg = new LinearGradient(cx, cy, ex, ey,
                     withAlpha(paperShadowTint, 0x47), withAlpha(paperShadowTint, 0),
                     Shader.TileMode.CLAMP);
             shadowPaint.setShader(cg);
-            fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
+            fillPath(regionPath, m.flatX, m.flatY, m.flatCount);
             canvas.save();
             canvas.clipPath(regionPath);
             canvas.drawRect(0, 0, getWidth(), getHeight(), shadowPaint);

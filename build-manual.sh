@@ -1,10 +1,6 @@
 #!/usr/bin/env sh
-# 兼容入口：统一交给 build.ps1，避免 Windows 与 POSIX 构建逻辑漂移。
+# 统一入口（POSIX）：指向当前版本的手册构建脚本 build-manual-v140.sh。
+# Windows 侧仍走 build.ps1（语义等价、签名 keystore 不同，不可混装）。
 set -eu
 
-if ! command -v pwsh >/dev/null 2>&1; then
-    echo "需要 PowerShell 7（pwsh），或直接在 Windows 上运行 .\\build.ps1" >&2
-    exit 1
-fi
-
-exec pwsh -NoProfile -File "$(dirname "$0")/build.ps1" "$@"
+exec "$(dirname "$0")/build-manual-v140.sh" "$@"
