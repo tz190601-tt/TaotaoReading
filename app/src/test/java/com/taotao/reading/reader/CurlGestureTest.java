@@ -57,6 +57,25 @@ public final class CurlGestureTest {
         check("左拖 = 下一页", CurlGesture.dirForDx(-3f) == -1);
         check("右拖 = 上一页", CurlGesture.dirForDx(3f) == 1);
 
+        // ---- GL 翻页提交改写（v1.5.2）：拖满 1/4 屏宽改写 UP 的 x ----
+        float gw = 720f;
+        check("左拖 30% 屏宽 -> 改写到 0.40w",
+                Math.abs(CurlGesture.commitRewriteX(-0.30f * gw, gw) - 0.40f * gw) < 1e-3f);
+        check("右拖 30% 屏宽 -> 改写到 0.60w",
+                Math.abs(CurlGesture.commitRewriteX(0.30f * gw, gw) - 0.60f * gw) < 1e-3f);
+        check("左拖恰满 25% 屏宽 -> 改写（边界含等号）",
+                Math.abs(CurlGesture.commitRewriteX(-0.25f * gw, gw) - 0.40f * gw) < 1e-3f);
+        check("左拖 20% 屏宽 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.20f * gw, gw)));
+        check("右拖 20% 屏宽 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(0.20f * gw, gw)));
+        check("无位移 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(0f, gw)));
+        check("宽度为 0 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, 0f)));
+        check("宽度为负 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, -gw)));
+
         // ---- 卷轴锚点：方向定左右边，纵向跟随起拖点并轻微收束 ----
         float w = 720f, h = 1280f;
         float[] c1 = CurlGesture.cornerFor(-1, h * 0.75f, w, h);

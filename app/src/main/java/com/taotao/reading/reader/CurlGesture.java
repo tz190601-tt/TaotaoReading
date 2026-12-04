@@ -28,6 +28,24 @@ public final class CurlGesture {
         return dx < 0 ? -1 : 1;
     }
 
+    /** GL 翻页提交阈值：拖满屏宽的比例即视为已决定翻页（v1.5.2）。 */
+    public static final float COMMIT_RATIO = 0.25f;
+
+    /**
+     * GL 卷页 UP 事件的 x 改写目标（v1.5.2）：上游 CurlView 在 ACTION_UP
+     * 时以「指针越过屏幕中线」判定完成翻页，用户必须拖过半屏才翻页、
+     * 否则回弹，手势路径太长（tao 真机反馈）。宿主网关的解法：拖动
+     * 位移 |dx| 达到屏宽 {@link #COMMIT_RATIO} 时，把转发给上游的 UP
+     * 事件 x 改写到中线另一侧（向左拖→0.40w，向右拖→0.60w），由上游
+     * 自己的判定完成翻页；未达阈值返回 NaN，UP 原样转发（保持原版
+     * 回弹/越线判定）。width 非正同样返回 NaN。
+     */
+    public static float commitRewriteX(float dx, float width) {
+        if (!(width > 0)) return Float.NaN;
+        if (Math.abs(dx) < width * COMMIT_RATIO) return Float.NaN;
+        return dx < 0 ? width * 0.40f : width * 0.60f;
+    }
+
     /** 角部起拖判定带：起拖点距上/下边缘的距离（页高比例）。 */
     public static final float CORNER_BAND_RATIO = 0.16f;
     /**

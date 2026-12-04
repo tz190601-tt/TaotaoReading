@@ -85,6 +85,18 @@ public class GlCurlView extends CurlView {
             case MotionEvent.ACTION_UP: {
                 if (forwarding) {
                     forwarding = false;
+                    // v1.5.2：拖满 1/4 屏宽即改写 UP 的 x 到中线另一侧，
+                    // 让上游按自己的中线判定完成翻页（见 CurlGesture.commitRewriteX）；
+                    // CurlView.onTouch 对每个事件先 mPointerPos.set(x, y)，
+                    // 故只改 UP 的 x 即可改变其完成判定。未达阈值原样转发。
+                    float rx = CurlGesture.commitRewriteX(e.getX() - downX, getWidth());
+                    if (!Float.isNaN(rx)) {
+                        MotionEvent copy = MotionEvent.obtain(e);
+                        copy.setLocation(rx, e.getY());
+                        boolean handled = super.onTouch(v, copy);
+                        copy.recycle();
+                        return handled;
+                    }
                     return super.onTouch(v, e);
                 }
                 float dx = e.getX() - downX;

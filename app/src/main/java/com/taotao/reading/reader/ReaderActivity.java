@@ -297,8 +297,10 @@ public class ReaderActivity extends Activity {
                     bmp.eraseColor(settings.bgColor());
                 }
                 page.setTexture(bmp, CurlPage.SIDE_BOTH);
-                // 纸背压灰：沿用原型 CurlSpike 的定版口径（tao 真机认可）
-                page.setColor(android.graphics.Color.argb(110, 185, 185, 185), CurlPage.SIDE_BACK);
+                // 纸背压灰：v1.5.2 按 tao 真机反馈调浅——顶点色与纹理相乘，
+                // 185/255≈0.73 倍压得太深，改 230/255≈0.90 倍只轻压；
+                // alpha 110 不动，保住原版明暗渐变性格
+                page.setColor(android.graphics.Color.argb(110, 230, 230, 230), CurlPage.SIDE_BACK);
             }
         };
         glView.setPageProvider(glProvider);
