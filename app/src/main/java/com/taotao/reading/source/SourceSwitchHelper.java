@@ -39,6 +39,16 @@ public final class SourceSwitchHelper {
     private static final long CANDIDATE_WAIT_SECONDS = 30L;
 
     /**
+     * 落库结果断言：组合事务返回 false（已回滚）时抛异常，让调用方走
+     * 失败提示路径。独立成方法以便 JVM 自测钉住「失败必须上抛」的契约。
+     */
+    static void ensurePersisted(boolean ok) throws Exception {
+        if (!ok) {
+            throw new Exception("换源落库失败，书籍数据未变更");
+        }
+    }
+
+    /**
      * 并发搜索全部 enabled 书源（排除 excludeSourceUrl）找同名书，
      * 单源失败忽略，结果经 SourceChanger.rank 过滤排序（score&gt;=50）。
      *
@@ -159,10 +169,13 @@ public final class SourceSwitchHelper {
             book.lastChapterTitle = newTitles.get(newTitles.size() - 1);
         }
         book.totalChapters = newChapters.size();
+        book.lastChapterIndex = mapped;
+        book.lastReadOffset = 0;
+        // v1.5.1：三步落库合并为 BookDao 的单事务组合方法，失败整笔回滚，
+        // 并在此抛异常——两个调用方（ReaderActivity / BookDetailActivity）
+        // 都有现成的 catch →「换源失败」提示路径，界面不会再按成功继续。
         BookDao dao = new BookDao(ctx);
-        dao.update(book);
-        dao.saveChapters(book.id, newChapters);
-        dao.updateProgress(book.id, mapped, 0);
+        ensurePersisted(dao.applySourceSwitch(book, newChapters, mapped, 0));
 
         Result r = new Result();
         r.book = book;

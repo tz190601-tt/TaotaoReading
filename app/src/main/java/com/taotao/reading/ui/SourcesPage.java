@@ -243,21 +243,18 @@ public class SourcesPage extends PageView {
         } catch (Exception e) {
             return 0;
         }
-        int ok = 0;
+        // v1.5.1：整批一次事务提交（原逐条 upsert 各自 autocommit）
+        List<SourceDao.SourceRow> rows = new ArrayList<SourceDao.SourceRow>();
         for (BookSource s : sources) {
-            try {
-                SourceDao.SourceRow row = new SourceDao.SourceRow();
-                row.url = s.bookSourceUrl;
-                row.name = s.bookSourceName;
-                row.group = s.bookSourceGroup;
-                row.enabled = s.enabled;
-                row.rawJson = s.rawJson;
-                sourceDao.upsert(row);
-                ok++;
-            } catch (Exception ignored) {
-            }
+            SourceDao.SourceRow row = new SourceDao.SourceRow();
+            row.url = s.bookSourceUrl;
+            row.name = s.bookSourceName;
+            row.group = s.bookSourceGroup;
+            row.enabled = s.enabled;
+            row.rawJson = s.rawJson;
+            rows.add(row);
         }
-        return ok;
+        return sourceDao.upsertAll(rows);
     }
 
     private void confirmDelete(SourceDao.SourceRow row) {
@@ -522,9 +519,22 @@ public class SourcesPage extends PageView {
             holder.toggle.setOnCheckedChangeListener(null);
             holder.toggle.setChecked(r.enabled);
             holder.toggle.setOnCheckedChangeListener((btn, checked) -> {
+                // v1.5.1：照净化规则开关的回滚模板（ReplaceRulesActivity
+                // .toggleEnabled）——先翻本地态，落库失败再回滚并提示；
+                // 重绑时 getView 先置空监听再 setChecked，不会误触发本回调
                 r.enabled = checked;
-                App.io().execute(() -> sourceDao.setEnabled(r.url, checked));
-                Widgets.toast(ctx, checked ? "已启用" : "已停用");
+                App.io().execute(() -> {
+                    boolean ok = sourceDao.setEnabled(r.url, checked);
+                    App.onMain(() -> {
+                        if (ok) {
+                            Widgets.toast(ctx, checked ? "已启用" : "已停用");
+                        } else {
+                            r.enabled = !checked;
+                            adapter.notifyDataSetChanged();
+                            Widgets.toast(ctx, "保存失败，已还原");
+                        }
+                    });
+                });
             });
             holder.delIcon.setOnClickListener(v -> confirmDelete(r));
             // 登录入口：解析该源 rawJson 的 loginUrl 决定显示与行为

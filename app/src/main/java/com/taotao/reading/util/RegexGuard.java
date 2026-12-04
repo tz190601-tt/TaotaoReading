@@ -30,6 +30,11 @@ public final class RegexGuard {
     private RegexGuard() {
     }
 
+    /** 把文本包上超时防护（包内可见，供自测与本包复用）。 */
+    static CharSequence wrap(CharSequence text, long timeoutMs) {
+        return new TimeoutCharSequence(text, timeoutMs);
+    }
+
     private static final class TimeoutCharSequence implements CharSequence {
         private final CharSequence inner;
         private final long deadlineNanos;
@@ -38,6 +43,12 @@ public final class RegexGuard {
         TimeoutCharSequence(CharSequence inner, long timeoutMs) {
             this.inner = inner;
             this.deadlineNanos = System.nanoTime() + Math.max(1L, timeoutMs) * 1_000_000L;
+        }
+
+        /** 子序列用：沿用父序列的同一截止时钟，不重新起算。 */
+        private TimeoutCharSequence(CharSequence inner, long deadlineNanos, boolean shared) {
+            this.inner = inner;
+            this.deadlineNanos = deadlineNanos;
         }
 
         private void check() {
@@ -59,8 +70,12 @@ public final class RegexGuard {
 
         @Override
         public CharSequence subSequence(int start, int end) {
-            // 匹配主循环走 charAt；subSequence 只用于拷贝命中片段，原样透传即可
-            return inner.subSequence(start, end);
+            // v1.5.1 修复：切片也包一层并沿用同一 deadline。原实现原样透传
+            // inner 的子串，切出来的片段（如 Matcher.group() 的结果被再拿去
+            // 做匹配/替换，或引擎内部对子序列继续读取）脱离截止时钟保护，
+            // 回溯可绕过超时。包装后片段的 charAt 仍受同一截止时间约束。
+            return new TimeoutCharSequence(inner.subSequence(start, end),
+                    deadlineNanos, true);
         }
 
         @Override

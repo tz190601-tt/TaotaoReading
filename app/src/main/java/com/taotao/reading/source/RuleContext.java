@@ -45,9 +45,10 @@ public final class RuleContext {
     /**
      * 本次操作的 JS 累计预算截止时刻（epoch 毫秒，0 = 不设累计上限）。
      * 1.0.1 新增：单次求值每次都重置 10 秒 deadline，一个源的结果列表里
-     * 几十条字段级 @js 规则可以合法地连跑数分钟。搜索场景由 SourceEngine
-     * 设为「开始 + 25 秒」，JsEngine 每次求值的 deadline 取
-     * min(单次超时, 累计预算剩余)，到点后该源后续 JS 直接超时收尾。
+     * 几十条字段级 @js 规则可以合法地连跑数分钟。列表型链路由
+     * SourceEngine 设为「开始 + 12 秒」（搜索 v1.1.3 落地；发现 explore /
+     * exploreKinds 于 v1.5.1 补齐同口径），JsEngine 每次求值的 deadline
+     * 取 min(单次超时, 累计预算剩余)，到点后该源后续 JS 直接超时收尾。
      */
     public long jsBudgetEndMs = 0L;
 

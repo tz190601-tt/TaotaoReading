@@ -91,7 +91,10 @@ public final class CoverLoader {
             if (conn.getResponseCode() / 100 != 2) return null;
             // 两遍解码：第一遍只量尺寸，第二遍按采样率解码（网络流不可复读，
             // 故整流先读入内存再两次 decodeByteArray；封面字节数有 8MB 上限）
-            byte[] data = readAll(conn.getInputStream(), 8 * 1024 * 1024);
+            // v1.5.1：响应流赋给 in 由 finally 显式关闭（原实现 in 从未赋值、
+            // 流从不关闭，只靠 disconnect 兜底，死变量一并消除）
+            in = conn.getInputStream();
+            byte[] data = readAll(in, 8 * 1024 * 1024);
             if (data == null) return null;
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;

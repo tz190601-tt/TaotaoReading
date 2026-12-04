@@ -347,10 +347,16 @@ public class BookDetailActivity extends Activity {
                     refreshDownloadStatus();
                     if (pendingDownload) {
                         pendingDownload = false;
-                        Book shelf = bookDao.get(id);
-                        if (shelf != null) {
-                            DownloadUi.show(this, shelf, this::refreshDownloadStatus, null);
-                        }
+                        // v1.5.1：取书记录挪 IO 线程（原在主线程回调里同步读库）
+                        App.io().execute(() -> {
+                            final Book shelf = bookDao.get(id);
+                            App.onMain(() -> {
+                                if (!isFinishing() && shelf != null) {
+                                    DownloadUi.show(this, shelf,
+                                            this::refreshDownloadStatus, null);
+                                }
+                            });
+                        });
                     }
                     if (thenRead) openReader(id);
                 });
@@ -504,12 +510,19 @@ public class BookDetailActivity extends Activity {
             addToShelf(false);
             return;
         }
-        Book shelf = bookDao.get(shelfBookId);
-        if (shelf == null) {
-            Widgets.toast(this, "书籍不存在");
-            return;
-        }
-        DownloadUi.show(this, shelf, this::refreshDownloadStatus, null);
+        // v1.5.1：取书记录挪 IO 线程（原在点击主线程同步读库），回主线程再弹下载窗
+        final long id = shelfBookId;
+        App.io().execute(() -> {
+            final Book shelf = bookDao.get(id);
+            App.onMain(() -> {
+                if (isFinishing()) return;
+                if (shelf == null) {
+                    Widgets.toast(this, "书籍不存在");
+                    return;
+                }
+                DownloadUi.show(this, shelf, this::refreshDownloadStatus, null);
+            });
+        });
     }
 
     /** 刷新头部「下载：…」状态行（无下载记录时隐藏）。 */

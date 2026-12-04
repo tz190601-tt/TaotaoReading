@@ -199,7 +199,12 @@ return v;
 // 归一化
 // ------------------------------------------------------------------
 
-/** 去全部空白与常见书名号（《》〈〉「」『』""''等）、转小写。null 按空串处理。 */
+/**
+ * 去全部空白与常见书名号（《》〈〉「」『』""''等）、转小写。null 按空串处理。
+ * v1.5.1 补剥半角/全角括号与连字符家族：不同源对同一章常有
+ * 「第10章（上）」/「第10章(上)」/「第10章-上」之类写法差异，
+ * 不剥会对不齐、精确匹配落空（两侧同经本归一化，剥除不改变相对关系）。
+ */
 static String normalize(String s) {
 if (s == null) {
 return "";
@@ -214,6 +219,9 @@ switch (c) {
                 case '\u300A': case '\u300B': case '\u3008': case '\u3009':
                 case '\u300C': case '\u300D': case '\u300E': case '\u300F':
                 case '\u3010': case '\u3011': case '"': case '\'':
+                // v1.5.1：半角/全角括号与连字符家族（- － ‐ – —）
+                case '(': case ')': case '\uFF08': case '\uFF09':
+                case '-': case '\uFF0D': case '\u2010': case '\u2013': case '\u2014':
 continue;
 default:
 sb.append(Character.toLowerCase(c));

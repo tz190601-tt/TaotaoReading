@@ -503,15 +503,10 @@ public class ReplaceRulesActivity extends Activity {
                 .show();
     }
 
-    /** 解析并逐条入库（在后台线程调用），完成后 toast 汇总并刷新列表。 */
+    /** 解析并整批入库（在后台线程调用；v1.5.1 改单事务批量插入），完成后 toast 汇总并刷新列表。 */
     private void importText(String text) {
         ReplaceRuleImport.Result res = ReplaceRuleImport.parse(text);
-        int ok = 0;
-        for (ReplaceRule r : res.rules) {
-            if (dao.insert(r) > 0) {
-                ok++;
-            }
-        }
+        int ok = dao.insertAll(res.rules);
         final int okCount = ok;
         final int skipped = res.skippedInvalid + res.skippedScoped;
         final int invalid = res.skippedInvalid;

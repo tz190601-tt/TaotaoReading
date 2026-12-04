@@ -60,6 +60,18 @@ public class SourceChangerTest {
                 Arrays.asList("第一章开始", "第二章继续"));
         check("精确命中忽略空白差异", r1b.index == 0 && r1b.exact);
 
+        // v1.5.1 归一化补全：半角/全角括号与连字符差异不挡精确命中
+        SourceChanger.MapResult r1c = SourceChanger.mapChapter(
+                Arrays.asList("第10章（上）", "第11章（下）"), 1,
+                Arrays.asList("第9章", "第10章(上)", "第11章-下"));
+        check("括号/连字符差异仍精确命中(期望2, 实际" + r1c.index + ")",
+                r1c.index == 2 && r1c.exact);
+        SourceChanger.MapResult r1d = SourceChanger.mapChapter(
+                Arrays.asList("第3章 — 决战"), 0,
+                Arrays.asList("第3章-决战", "第4章"));
+        check("破折号差异仍精确命中(期望0, 实际" + r1d.index + ")",
+                r1d.index == 0 && r1d.exact);
+
         // 邻近命中：当前章改名，但前一章标题可命中 -> 按偏移推算
         List<String> newT2 = Arrays.asList("第一章 开始", "第二章 继续", "第三章 改名了", "第四章 高潮", "第五章 结局");
         SourceChanger.MapResult r2 = SourceChanger.mapChapter(oldT, 2, newT2);

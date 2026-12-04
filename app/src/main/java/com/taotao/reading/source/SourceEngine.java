@@ -107,6 +107,11 @@ public final class SourceEngine {
     /** 搜索专用单源请求超时（v1.1.3，C 组）：详情/正文维持 15 秒，
      *  搜索收紧到 8 秒——慢源不再独占搜索池线程拖长整体收尾。 */
     private static final int SEARCH_TIMEOUT_MS = 8000;
+    /** 列表型链路（搜索 / 发现）的单源 JS 累计预算（毫秒）：字段级 @js
+     *  逐条重置单次超时，靠累计预算封顶整源 JS 总时长。v1.1.3 搜索先行
+     *  落地 12 秒；v1.5.1 补齐发现两处（explore 与 exploreKinds 的
+     *  exploreUrl JS 求值），与搜索同口径共用本常量。 */
+    private static final long LIST_JS_BUDGET_MS = 12_000L;
     /** 单源搜索结果上限（v1.1.3，C 组）：只取搜索第一页本就如此；
      *  平台源一次模糊命中可回几百条，60 条足够覆盖单源真实候选，
      *  超出部分多为蹭词噪声，截断可显著降低聚合/排序/渲染压力。 */
@@ -136,7 +141,7 @@ public final class SourceEngine {
             // 1.0.1：给单源搜索设 JS 累计预算——字段级 @js 规则逐条重置
             // 单次 10 秒 deadline，几十条结果的源能连跑数分钟拖住搜索池。
             // v1.1.3：预算由 25 秒收紧到 12 秒，与 8 秒请求超时合围单源总耗时。
-            ctx.jsBudgetEndMs = System.currentTimeMillis() + 12_000L;
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
             ctx.key = keyword == null ? "" : keyword;
             ctx.page = 1;
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
@@ -272,6 +277,8 @@ public final class SourceEngine {
         String lower = raw.toLowerCase(Locale.ROOT);
         if (lower.startsWith("@js:") || lower.contains("<js>")) {
             RuleContext ctx = new RuleContext(src);
+            // v1.5.1：与搜索同口径设 JS 累计预算（此前发现链路未设）
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
             String evaluated = evalUrlJsStrict(ctx, raw);
             if (evaluated == null || evaluated.trim().isEmpty()) {
@@ -725,6 +732,9 @@ public final class SourceEngine {
                 return out;
             }
             RuleContext ctx = new RuleContext(src);
+            // v1.5.1：与搜索同口径设 JS 累计预算（此前发现链路未设，
+            // 几十条结果的字段级 @js 可逐条重置单次超时连跑数分钟）
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
             ctx.page = Math.max(1, page);
             ctx.baseUrl = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
             String template = resolveKindUrl(ctx.baseUrl, kind.url);

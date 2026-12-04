@@ -108,17 +108,82 @@ public class SourceDao {
         }
     }
 
-    /** 启用/禁用书源。 */
-    public void setEnabled(String url, boolean enabled) {
+    /**
+     * 启用/禁用书源。
+     *
+     * @return true 表示已落库（影响行数 &gt; 0）；false 表示失败或源不存在。
+     *         v1.5.1 由 void 改 boolean：调用方（书源开关）据此在失败时
+     *         回滚界面态，避免界面与数据库不一致（规则开关已有同款回滚）。
+     */
+    public boolean setEnabled(String url, boolean enabled) {
         synchronized (BookDao.lock()) {
             try {
                 ContentValues v = new ContentValues();
                 v.put("enabled", enabled ? 1 : 0);
-                BookDao.db().update("sources", v, "source_url=?", new String[]{url});
+                return BookDao.db().update("sources", v, "source_url=?",
+                        new String[]{url}) > 0;
             } catch (Exception ignored) {
                 // 兜底不崩溃
+                return false;
             }
         }
+    }
+
+    /**
+     * 批量 upsert（单事务版，供批量导入）：语义与逐条 {@link #upsert} 一致
+     * （已存在 url 保留原 add_time、坏行跳过不影响其余行），但整批只提交
+     * 一次，避免逐条 autocommit 的 IO 往返（v1.5.1）。
+     *
+     * @return 成功写入的行数
+     */
+    public int upsertAll(List<SourceRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return 0;
+        }
+        int ok = 0;
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase d = BookDao.db();
+            d.beginTransaction();
+            try {
+                for (SourceRow row : rows) {
+                    if (row == null || row.url == null) {
+                        continue;
+                    }
+                    try {
+                        long addTime = System.currentTimeMillis();
+                        Cursor c = null;
+                        try {
+                            c = d.query("sources", new String[]{"add_time"},
+                                    "source_url=?", new String[]{row.url},
+                                    null, null, null);
+                            if (c.moveToFirst() && !c.isNull(0)) {
+                                addTime = c.getLong(0);
+                            }
+                        } finally {
+                            BookDao.closeQuietly(c);
+                        }
+                        ContentValues v = new ContentValues();
+                        v.put("source_url", row.url);
+                        v.put("name", row.name);
+                        v.put("group_name", row.group);
+                        v.put("enabled", row.enabled ? 1 : 0);
+                        v.put("raw_json", row.rawJson);
+                        v.put("add_time", addTime);
+                        d.insertWithOnConflict("sources", null, v,
+                                SQLiteDatabase.CONFLICT_REPLACE);
+                        ok++;
+                    } catch (Exception ignored) {
+                        // 单行失败跳过，与逐条 upsert 的兜底语义一致
+                    }
+                }
+                d.setTransactionSuccessful();
+            } catch (Exception ignored) {
+                // 兜底不崩溃
+            } finally {
+                d.endTransaction();
+            }
+        }
+        return ok;
     }
 
     /** 删除书源。 */

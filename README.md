@@ -3,7 +3,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.5.0`（versionCode 33），主线分支 `main`
+- 当前版本：`1.5.1`（versionCode 34），主线分支 `main`
+- v1.5.1：按外部审查清单逐项核实后的正确性/健壮性修复版（清单 11 项：属实 8、部分属实 2、专项审查 1 项未发现确凿缺陷，均有代码证据）。P1：①`RegexGuard.subSequence` 切片改包 TimeoutCharSequence 沿用同一 deadline（原透传子串脱离超时保护；新增 RegexGuardTest 钉住切片/二级切片回溯超时，模式选用未被 JDK 21 引擎优化掉的多段 a* 组合回溯）；②换源落库合并为 `BookDao.applySourceSwitch` 单事务（更新 Book 行+换章+写进度，任一步失败整笔回滚返回 boolean），switchBook 失败抛异常走调用方既有失败提示（原三步各自提交且 void 静默，界面会按成功继续；新增 SourceSwitchPersistTest 钉契约与签名）。P2：③GL 翻页专项审查（四类上游 + GlCurlView/GlPageSync/宿主生命周期/位图所有权/轮询停启）未发现确凿缺陷、零改动；④发现链路补 JS 累计预算 12 秒（explore 与 exploreKinds 的 exploreUrl 求值，原仅搜索有；抽 `LIST_JS_BUDGET_MS` 常量三处共用）；⑤详情页三处主线程单行 DB 读挪 IO（下载按钮取书、加书架回调取书、DownloadUi.show 的 meta 查询改为 IO 查回主线程续行）；⑥书源开关落库失败回滚（`SourceDao.setEnabled` 改 boolean，SourcesPage 照规则开关模板回滚界面态）；⑦CoverLoader 响应流赋给 in 由 finally 显式关闭（原 in 从未赋值、流从不关闭）。P3：⑧净化 Pattern 缓存查实已存在（不属实）；顺带让 AnalyzeRule 的 `##` 正则与 DOTALL 提取正则走同一共享缓存（flags 分开键），@js 引擎作用域复用经评估不做（逐匹配隔离是既定语义，复用会串全局状态）；⑨批量导入单事务（SourceDao.upsertAll / ReplaceDao.insertAll，坏行跳过语义不变）；⑩SourceChanger 归一化补剥半角/全角括号与连字符家族（SourceChangerTest 增两断言组）；⑪注释漂移修正（ReaderView 类头与 CurlMesh 类注释的旧画家序口径——「平铺段先画、仅在轮廓线相接」——改回 v1.4.1 定版结论）。JVM 自测 39 → 41 类。harism 四类仍零改动。
 - v1.5.0：仿真翻页正式换装成熟开源实现——并入 harism/android-pagecurl（Apache 2.0）的 OpenGL 卷页：四个核心类（`fi.harism.curl.CurlView/CurlMesh/CurlRenderer/CurlPage`）以原包名逐字节原样并入（零改动，LICENSE/NOTICE 存 `docs/third-party/android-pagecurl/`），只替换「仿真」一种翻页模式的实现，滑动等其他模式与自研 BendFold/CurlMesh 等类全部保留不动（仿真不再走自研路径）。接法：`GlCurlView`（宿主子类）盖在 ReaderView 之上，页图由既有分页体系按页渲染喂纹理（正反共用 + 背面压灰 argb(110,185,185,185)，沿用 CurlSpike 原型定版口径，tao 已真机认可原型效果）；点击冲突以手势网关解决（拖动补发 DOWN 后全程转发原版；点按按三分区：中区呼出菜单、侧区合成快速划页让原版动画翻页、边界页回调切章，与 Canvas 语义一致）。状态同步：ReaderView 仍是分页/进度唯一状态源，GL 索引与阅读器索引经纯逻辑类 `GlPageSync` 决策 + 120ms 轮询/关键点显式同步双向对齐（GL 翻页回写走正常落盘链路；自动阅读/TTS 程序化翻页因原版无动画 API，GL 侧以 setCurrentIndex 跳切跟随，ReaderView 侧改为即时切页）。JVM 自测 38 → 39 类（新增 `GlPageSyncTest`）。注意：本机模拟器 gfxstream 不产帧，GL 卷页视觉无法在模拟器验证，以原型同套渲染的真机验收为准。
 - v1.4.1：只修 v1.4.0 真机翻页三层叠印的根因——画家序错误：v1.4.0 把已翻平铺段画在最前、正面弯曲段（白底不透明）后画盖住它，同一竖带内正向字＋镜像字＋目标页三层叠印（真机录屏实测；审计探针证实平坦区裁剪与网格分界偏差 0px、目标页未透印）。本版只调换画家序为正面弯曲段 → 纸背弯曲段 → 已翻平铺段最后（与离线渲染台顺序一致），并改写 `ReaderView` 类注释里已被证伪的前提（平铺段与弯曲区「仅在轮廓线相接」——实际平铺投影起点 φB=tangentT−R·sin140° 落在正面投影内部，重叠宽 0.643R、平铺段 z 最高，必须最后画）。几何、Θ_MAX 140°、动画、切页时机、阴影参数全部不动。JVM 自测 37 → 38 类（新增 `CurlPainterOrderTest` 钉死重叠区几何事实与画家序要求）。离线渲染台新增生产旧画家序对照帧（复现录屏竖带叠印）与新顺序深拖/角拖/1224×2912 帧复核。
 - v1.4.0：仿真翻页换无筒弯页模型——圆柱整圈卷绕在侧拖中段会立起一根半透明卷筒、卷带文字被压碎并与纸背镜像多层叠印成乱码（真机反馈），本版去掉卷筒：新纯类 `BendFold` 三段式曲面（未翻平坦 → 单段圆弧弯曲，弯曲角上限 Θ=140° 恒不成圈、无垂落段 → 已翻平铺，与圆弧切线连续、投影压缩率约 0.77 镜像字可读）；弯曲半径 R=2.5×现行卷径（随深度连续变化），弧长守恒，tangentT 仍由页角投影跟手约束二分求解，基准系/卷径/手势/完成判定/位图治理与 OOM 回落平面折叠全部不变；`CurlMesh` 网格嵌入改用 BendFold（192×224 不变），绘制分遍改为平铺段 → 正面弯曲段 → 纸背弯曲段。阴影按新几何重新标定：影带长取现行卷径绝对量级 3.2·r（≈127px @720 宽，不随 R 放大——实验按 R 放大到 317px 时平坦区出现宽灰带）、峰值 alpha 0x59，切线根部接触影宽 0.4·R、峰值 0x47，防平铺段浮空感。纸背参数定版不动（弯曲段 alpha 185、平铺段 165、压暗罩 0x10、纸背底灰化 0.16）。几何沿革：条带合成（v1.1.x）→ 圆柱网格曲面（v1.2.0–v1.3.0）→ 无筒弯页网格曲面（v1.4.0）。JVM 自测 36 → 37 类（新增 BendFoldTest；CurlMeshTest 的垂落段/切点断言按新口径改写并注明理由）。离线渲染台以生产几何复跑四帧复核通过（无竖筒、无多层叠印、无新空白带）。
@@ -92,14 +93,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 39 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 41 个零框架 JVM 自测类，由 build.ps1 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 39 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 41 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```

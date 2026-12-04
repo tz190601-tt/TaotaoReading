@@ -2,6 +2,7 @@ package com.taotao.reading.source;
 
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.RegexGuard;
+import com.taotao.reading.util.ReplaceRules;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -274,10 +275,15 @@ public final class AnalyzeRule {
         if (spec.pattern != null && !result.isEmpty()) {
             try {
                 // 书源自带正则走超时防护：灾难性回溯超时即保留原文，不挂死线程
-                result = RegexGuard.replaceAll(Pattern.compile(spec.pattern),
-                        result, spec.replacement);
+                // v1.5.1：编译走 ReplaceRules 的共享 LRU 缓存（本方法在结果
+                // 列表上逐条目调用，同一 pattern 原先每条目重复编译）；
+                // 非法正则缓存返回 null，与原 catch 兜底同义保留原文
+                Pattern compiled = ReplaceRules.compileCached(spec.pattern, 0);
+                if (compiled != null) {
+                    result = RegexGuard.replaceAll(compiled, result, spec.replacement);
+                }
             } catch (Exception ignored) {
-                // 正则非法/超时时保留原文
+                // 正则超时时保留原文
             }
         }
         return result;
@@ -676,7 +682,12 @@ public final class AnalyzeRule {
             return "";
         }
         try {
-            Matcher m = RegexGuard.matcher(Pattern.compile(regex, Pattern.DOTALL), text);
+            // v1.5.1：编译走共享缓存（flags 含 DOTALL，与无 flags 版本分开缓存）
+            Pattern compiled = ReplaceRules.compileCached(regex, Pattern.DOTALL);
+            if (compiled == null) {
+                return "";
+            }
+            Matcher m = RegexGuard.matcher(compiled, text);
             if (!m.find()) {
                 return "";
             }

@@ -52,20 +52,35 @@ public final class ReplaceRules {
 
     /** 取缓存的编译结果；非法正则返回 null。 */
     private static Pattern compileCached(String pattern) {
+        return compileCached(pattern, 0);
+    }
+
+    /**
+     * 带 flags 的编译缓存（v1.5.1 公开给规则引擎复用）：书源规则里的
+     * {@code ##正则} 在结果列表上逐条目重复求值，原先每次 Pattern.compile；
+     * 与净化共用同一 LRU 缓存后，同一 pattern 只编译一次。缓存键含 flags，
+     * 不同 flags 互不串扰。非法正则返回 null（不入缓存，调用方按原有
+     * 兜底语义处理）。
+     */
+    public static Pattern compileCached(String pattern, int flags) {
+        if (pattern == null) {
+            return null;
+        }
+        String key = flags == 0 ? pattern : pattern + "\u0000" + flags;
         synchronized (PATTERN_CACHE) {
-            Pattern p = PATTERN_CACHE.get(pattern);
+            Pattern p = PATTERN_CACHE.get(key);
             if (p != null) {
                 return p;
             }
         }
         Pattern p;
         try {
-            p = Pattern.compile(pattern);
+            p = Pattern.compile(pattern, flags);
         } catch (Throwable e) {
             return null;
         }
         synchronized (PATTERN_CACHE) {
-            PATTERN_CACHE.put(pattern, p);
+            PATTERN_CACHE.put(key, p);
         }
         return p;
     }

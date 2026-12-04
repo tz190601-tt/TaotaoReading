@@ -154,6 +154,64 @@ public class BookDao {
         }
     }
 
+    /**
+     * 换源落库（三步合一，单事务）：更新 Book 行 + 替换整本章 + 写进度，
+     * 全部成功才提交，任一步失败整笔回滚并返回 false。
+     *
+     * <p>v1.5.1 修复：原先 SourceSwitchHelper.switchBook 依次调用
+     * update / saveChapters / updateProgress，三者各自提交且都是 void
+     * 静默兜底——中途失败时界面仍按换源成功继续，书源、章节、进度
+     * 三者可不一致。本方法照 delete() 的事务 + boolean 模板合并：
+     * Book 行不存在（update 影响 0 行）也算失败回滚。进度列与
+     * last_read_time 的写入口径与 updateProgress 一致（映射章、offset、
+     * 当前时间），覆盖 toValues 里 Book 对象自带的旧进度值，与原三步
+     * 顺序执行的最终落盘结果等价。</p>
+     *
+     * @return true 表示三步已原子提交；false 表示已回滚、数据未变更
+     */
+    public boolean applySourceSwitch(Book book, List<Chapter> chapters,
+                                     int chapterIndex, int offset) {
+        if (book == null) {
+            return false;
+        }
+        synchronized (LOCK) {
+            SQLiteDatabase d = db();
+            d.beginTransaction();
+            try {
+                ContentValues bv = toValues(book);
+                bv.put("last_chapter_index", chapterIndex);
+                bv.put("last_read_offset", offset);
+                bv.put("last_read_time", System.currentTimeMillis());
+                if (d.update("books", bv, "id=?",
+                        new String[]{String.valueOf(book.id)}) <= 0) {
+                    return false; // 书行不存在：回滚（finally 中未成功即回滚）
+                }
+                d.delete("chapters", "book_id=?",
+                        new String[]{String.valueOf(book.id)});
+                if (chapters != null) {
+                    for (Chapter ch : chapters) {
+                        ContentValues v = new ContentValues();
+                        v.put("book_id", book.id);
+                        v.put("idx", ch.index);
+                        v.put("title", ch.title);
+                        v.put("url", ch.url);
+                        v.put("start_offset", ch.startOffset);
+                        v.put("end_offset", ch.endOffset);
+                        if (d.insert("chapters", null, v) < 0) {
+                            return false; // 章节插入失败：整笔回滚
+                        }
+                    }
+                }
+                d.setTransactionSuccessful();
+                return true;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                d.endTransaction();
+            }
+        }
+    }
+
     /** 更新阅读进度，并刷新 last_read_time 为当前时间。 */
     public void updateProgress(long bookId, int chapterIndex, int offset) {
         synchronized (LOCK) {

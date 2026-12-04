@@ -77,6 +77,45 @@ public class ReplaceDao {
         }
     }
 
+    /**
+     * 批量插入（单事务版，供批量导入）：语义与逐条 {@link #insert} 一致
+     * （成功回填 rule.id、单行失败跳过计数），整批只提交一次（v1.5.1）。
+     *
+     * @return 成功插入的行数
+     */
+    public int insertAll(List<ReplaceRule> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return 0;
+        }
+        int ok = 0;
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
+            try {
+                for (ReplaceRule rule : rules) {
+                    if (rule == null) {
+                        continue;
+                    }
+                    try {
+                        long id = db.insert("replace_rules", null, toValues(rule));
+                        if (id > 0) {
+                            rule.id = id;
+                            ok++;
+                        }
+                    } catch (Exception ignored) {
+                        // 单行失败跳过，与逐条 insert 返回 -1 的语义一致
+                    }
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+                // 兜底不崩溃
+            } finally {
+                db.endTransaction();
+            }
+        }
+        return ok;
+    }
+
     /** 按 rule.id 更新整行。 */
     public void update(ReplaceRule rule) {
         if (rule == null) {

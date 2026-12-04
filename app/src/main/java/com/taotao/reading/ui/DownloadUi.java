@@ -37,7 +37,20 @@ public final class DownloadUi {
             return;
         }
         final DownloadedStore store = new DownloadedStore(act);
-        final DownloadedStore.Meta meta = store.meta(book.id);
+        // v1.5.1：meta 是单行 DB 读，原实现在调用方线程（多为主线程点击）
+        // 同步执行；挪 IO 线程查询，回主线程续走原有分支逻辑。
+        App.io().execute(() -> {
+            final DownloadedStore.Meta meta = store.meta(book.id);
+            App.onMain(() -> showWithMeta(act, book, store, meta, onChanged, colorsOrNull));
+        });
+    }
+
+    /** 已取到下载元数据后的原 show 主体（主线程执行）。 */
+    private static void showWithMeta(final Activity act, final Book book,
+                                     final DownloadedStore store,
+                                     final DownloadedStore.Meta meta,
+                                     final Runnable onChanged, final int[] colorsOrNull) {
+        if (act.isFinishing()) return;
         if (BookDownloader.get().isDownloading(book.id)) {
             int done = meta == null ? 0 : meta.done;
             int total = meta == null ? 0 : meta.total;
