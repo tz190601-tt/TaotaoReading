@@ -268,15 +268,23 @@ public final class CurlRoll {
         }
     }
 
-    /** 纸背镜像文字不透明度（v1.1.3）：QQ 阅读式淡镜像，110–150 区间。 */
-    public static final int BACK_ALPHA = 128;
+    /**
+     * 纸背镜像文字不透明度（v1.1.5）：185。v1.1.3 的 128 让笔画整体
+     * 灰化、字发虚（tao 真机反馈 + 渲染台目检）；v1.1.5 改为笔画墨色
+     * 保持实、「虚」只来自透印关系——alpha 提高到 185，纸背感改由
+     * 镜像 + 纸背底色压灰暖（ReaderView.paperBackColor）+ 压暗罩降到
+     * 0x10 来维持。渲染台 A/B 三组（170/185/200）目检选定 185：
+     * 墨色深度较 128 提升约三成，且与正面仍有明确区分。
+     */
+    public static final int BACK_ALPHA = 185;
     /** 垂落段（绕满一圈后垂下的纸背）镜像文字不透明度，略低于卷面纸背。 */
-    public static final int HANGING_ALPHA = 110;
+    public static final int HANGING_ALPHA = 165;
 
     /**
      * 逐条带内容不透明度：正面完整显示；纸背画的是同材料镜像文字
      * （绘制层对纸背条带做镜像仿射），v1.1.1 的 alpha=5 把镜像字基本
-     * 抹没、纸背成空白灰面，v1.1.3 恢复到适中淡镜像；垂落段同理。
+     * 抹没、纸背成空白灰面，v1.1.3 恢复到 128，v1.1.5 提高到 185/165
+     * 让笔画变实（见 BACK_ALPHA 注释）；垂落段同理。
      */
     static int contentAlpha(float mid, boolean isBack, float full) {
         if (!isBack) {

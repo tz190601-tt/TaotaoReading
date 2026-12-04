@@ -85,6 +85,7 @@ public class ReaderView extends View {
     // 圆柱卷曲：几何结果与条带绘制缓冲全部预分配复用；Shader 按帧创建
     private final CurlRoll.Result roll = new CurlRoll.Result();
     private final Path stripPath = new Path();
+    private final Path stripExactPath = new Path();
     private final Path regionPath = new Path();
     private final Matrix stripMatrix = new Matrix();
     private final float[] polySrc = new float[6];
@@ -133,7 +134,12 @@ public class ReaderView extends View {
         bgColor = settings.bgColor(); fgColor = settings.fgColor();
         paperShadowTint = mixColor(bgColor, fgColor, 0.32f);
         paperHighlightTint = mixColor(bgColor, 0xFFFFFFFF, 0.66f);
-        paperBackColor = mixColor(bgColor, 0xFFFFFFFF, settings.isDark() ? 0.08f : 0.28f);
+        // v1.1.5：纸背底在原口径上再向纸影色（暖灰）压 0.16——纸背内容
+        // alpha 已大幅提高（墨色变实），靠底色灰暖 + 镜像维持「这是纸背」
+        // 的观感，而不是靠把字整体压灰。
+        paperBackColor = mixColor(
+                mixColor(bgColor, 0xFFFFFFFF, settings.isDark() ? 0.08f : 0.28f),
+                paperShadowTint, 0.16f);
         textPaint.setColor(fgColor);
         metaPaint.setColor(fgColor);
     }
@@ -901,40 +907,40 @@ public class ReaderView extends View {
         canvas.clipPath(stripPath);
     }
 
+    /** 纸背压暗罩 alpha（v1.1.5：0x30 → 0x10，只留一丝背侧不受光的暗示）。 */
+    private static final int BACK_SHADE_ALPHA = 0x10;
+
     /**
      * 逐条带绘制卷体：每条带把材料多边形按投影插值映射成屏幕裁剪区，
      * 再用仿射（正面同向 / 纸背在弧长向反向，即镜像）画页图切片。
      * 所有条带共用屏幕空间连续光带，避免逐带明暗形成横向色阶。
+     *
+     * <p>v1.1.5 改为四遍分层绘制（全部条带先铺底、再内容、再光带、
+     * 最后纸背压暗）。旧版逐条带交错绘制时，条带多边形端点外扩
+     * 0.75px 的重叠区里 alpha 内容被二次合成，在每条带边界压出周期
+     * 深线（渲染台 B 帧实测约 3.5px 一条）；且下一条带的不透明底会
+     * 盖掉上一条带边界处已画好的压暗/光带。分层后：不透明底仍用
+     * 外扩路径防露缝，内容/光带/压暗一律用精确路径——相邻条带共享
+     * 边界（CurlRoll 保证 t1[i]==t0[i+1]）严格拼接，alpha 既不重叠
+     * 二次合成、也不被后画的底覆盖。</p>
      */
     private void drawRollStrips(Canvas canvas, CurlRoll.Result r, int pageIdx, Bitmap bmp) {
         LinearGradient surfaceShade = paperSurfaceGradient(r);
+        // 第一遍：不透明底（外扩路径防露缝；正面=页底色、纸背=纸背色）。
+        // 底与内容覆盖同界，底层页文字不会从翻起部分透出形成压叠。
         for (int i = 0; i < r.stripCount; i++) {
-            int cnt = r.stripPolyCount[i];
-            if (cnt < 3) continue;
-            // 裁剪区：材料多边形各顶点按自身弧长在条带内插值投影，
-            // 边界顶点沿投影向外扩 0.75px 防条带间露缝
-            stripPath.rewind();
-            for (int k = 0; k < cnt; k++) {
-                float vx = r.stripPolyX[i][k], vy = r.stripPolyY[i][k];
-                float tm = (vx - r.mx) * r.nx + (vy - r.my) * r.ny;
-                float beta = (vx - r.mx) * r.dx + (vy - r.my) * r.dy;
-                float s = r.tangentT - tm;
-                float tt = stripScreenT(r, i, s);
-                float sx = r.mx + tt * r.nx + beta * r.dx;
-                float sy = r.my + tt * r.ny + beta * r.dy;
-                if (k == 0) stripPath.moveTo(sx, sy);
-                else stripPath.lineTo(sx, sy);
-            }
-            stripPath.close();
-            canvas.save();
-            canvas.clipPath(stripPath);
-            // v1.1.4：每条带先在自身裁剪区铺不透明底（正面=页底色、
-            // 纸背=纸背色），内容再压上。底的覆盖范围与条带内容严格
-            // 一致——替代旧整层铺底后不再有无字空白带，底层页文字也
-            // 不会从翻起部分透出形成压叠。纸背内容以低 alpha 压在
-            // 纸色底上 = 透印感。
+            if (r.stripPolyCount[i] < 3) continue;
+            buildStripPath(stripPath, r, i, 0.75f);
             overlayPaint.setColor(r.back[i] ? paperBackColor : bgColor);
             canvas.drawPath(stripPath, overlayPaint);
+        }
+        // 第二遍：内容（精确路径裁剪）。纸背内容以较高 alpha 压在纸背
+        // 底上，笔画墨色保持实，透印感来自镜像 + 底色灰暖而非整体灰化。
+        for (int i = 0; i < r.stripCount; i++) {
+            if (r.stripPolyCount[i] < 3) continue;
+            buildStripPath(stripExactPath, r, i, 0f);
+            canvas.save();
+            canvas.clipPath(stripExactPath);
             buildStripMatrix(r, i);
             canvas.concat(stripMatrix);
             if (bmp != null) {
@@ -945,15 +951,40 @@ public class ReaderView extends View {
                 drawPageAt(canvas, pageIdx);
             }
             canvas.restore();
-            overlayPaint.setShader(surfaceShade);
-            canvas.drawPath(stripPath, overlayPaint);
-            overlayPaint.setShader(null);
-            if (r.back[i]) {
-                // 纸背整体再压暗一档：背侧不受光，与正面拉开明暗差
-                overlayPaint.setColor(withAlpha(paperShadowTint, 0x30));
-                canvas.drawPath(stripPath, overlayPaint);
-            }
         }
+        // 第三遍：屏幕空间连续光带（精确路径）。
+        overlayPaint.setShader(surfaceShade);
+        for (int i = 0; i < r.stripCount; i++) {
+            if (r.stripPolyCount[i] < 3) continue;
+            buildStripPath(stripExactPath, r, i, 0f);
+            canvas.drawPath(stripExactPath, overlayPaint);
+        }
+        overlayPaint.setShader(null);
+        // 第四遍：纸背压暗（精确路径，仅纸背条带）。
+        overlayPaint.setColor(withAlpha(paperShadowTint, BACK_SHADE_ALPHA));
+        for (int i = 0; i < r.stripCount; i++) {
+            if (r.stripPolyCount[i] < 3 || !r.back[i]) continue;
+            buildStripPath(stripExactPath, r, i, 0f);
+            canvas.drawPath(stripExactPath, overlayPaint);
+        }
+    }
+
+    /** 条带屏幕多边形：材料多边形各顶点按自身弧长在条带内插值投影；expand 为端点外扩量。 */
+    private void buildStripPath(Path path, CurlRoll.Result r, int i, float expand) {
+        int cnt = r.stripPolyCount[i];
+        path.rewind();
+        for (int k = 0; k < cnt; k++) {
+            float vx = r.stripPolyX[i][k], vy = r.stripPolyY[i][k];
+            float tm = (vx - r.mx) * r.nx + (vy - r.my) * r.ny;
+            float beta = (vx - r.mx) * r.dx + (vy - r.my) * r.dy;
+            float s = r.tangentT - tm;
+            float tt = stripScreenT(r, i, s, expand);
+            float sx = r.mx + tt * r.nx + beta * r.dx;
+            float sy = r.my + tt * r.ny + beta * r.dy;
+            if (k == 0) path.moveTo(sx, sy);
+            else path.lineTo(sx, sy);
+        }
+        path.close();
     }
 
     /**
@@ -1000,8 +1031,8 @@ public class ReaderView extends View {
         }, new float[]{0f, pHi, pMid, pRoot, pFade, 1f}, Shader.TileMode.CLAMP);
     }
 
-    /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点向外扩 0.75px 防露缝。 */
-    private float stripScreenT(CurlRoll.Result r, int i, float s) {
+    /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点按 expand 外扩（底 0.75px 防露缝，内容/光带/压暗传 0）。 */
+    private float stripScreenT(CurlRoll.Result r, int i, float s, float expand) {
         float s0 = r.s0[i], s1 = r.s1[i];
         float t0 = r.t0[i], t1 = r.t1[i];
         float span = s1 - s0;
@@ -1009,8 +1040,8 @@ public class ReaderView extends View {
         if (f < 0f) f = 0f;
         if (f > 1f) f = 1f;
         float t = t0 + (t1 - t0) * f;
-        if (s <= s0 + 0.01f) t += (t0 <= t1 ? -0.75f : 0.75f);
-        else if (s >= s1 - 0.01f) t += (t1 >= t0 ? 0.75f : -0.75f);
+        if (s <= s0 + 0.01f) t += (t0 <= t1 ? -expand : expand);
+        else if (s >= s1 - 0.01f) t += (t1 >= t0 ? expand : -expand);
         return t;
     }
 
