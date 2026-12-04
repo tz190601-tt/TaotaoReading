@@ -2,6 +2,7 @@ package com.taotao.reading.reader;
 
 import android.content.Context;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 
 import fi.harism.curl.CurlView;
@@ -29,6 +30,13 @@ import fi.harism.curl.CurlView;
  *       的语义一致。</li>
  *   <li>所有事件一律消费（返回 true），保证手势目标锁定在本层，
  *       不会穿透到下层 ReaderView 触发 Canvas 路径。</li>
+ *   <li>v1.5.3 速度提交：网关以 VelocityTracker 采样真实事件（DOWN
+ *       被扣住未转发也喂入；合成事件不喂，防污染速度）。转发态抬手
+ *       的提交判定为「距离（v1.5.2 的 1/4 屏宽）或速度」：快速轻划
+ *       位移短但速度达 {@link CurlGesture#FLING_COMMIT_PX_PER_SEC}
+ *       且与位移同向时同样改写 UP 完成翻页；未进入转发态就抬手的
+ *       极快划动（横移没攒够拖动判定）若速度达标且横向主导，按方向
+ *       走与点按侧区相同的合成划页，不再被静默吞掉。</li>
  * </ul>
  */
 public class GlCurlView extends CurlView {
@@ -44,6 +52,7 @@ public class GlCurlView extends CurlView {
     private float downX, downY;
     private long downTime;
     private boolean forwarding = false;
+    private VelocityTracker velocityTracker;
 
     public GlCurlView(Context ctx) {
         super(ctx);
@@ -61,7 +70,16 @@ public class GlCurlView extends CurlView {
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
     private boolean onTouchGateway(View v, MotionEvent e) {
-        switch (e.getActionMasked()) {
+        int action = e.getActionMasked();
+        // 速度采样只喂真实事件：DOWN 时新建 tracker（DOWN 本身被网关
+        // 扣住未转发，也要喂入）；UP/CANCEL 处理完回收。转发给上游的
+        // 合成事件不经过这里，不会污染速度。
+        if (action == MotionEvent.ACTION_DOWN) {
+            recycleVelocityTracker();
+            velocityTracker = VelocityTracker.obtain();
+        }
+        if (velocityTracker != null) velocityTracker.addMovement(e);
+        switch (action) {
             case MotionEvent.ACTION_DOWN:
                 downX = e.getX(); downY = e.getY();
                 downTime = e.getEventTime();
@@ -83,33 +101,19 @@ public class GlCurlView extends CurlView {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
-                if (forwarding) {
-                    forwarding = false;
-                    // v1.5.2：拖满 1/4 屏宽即改写 UP 的 x 到中线另一侧，
-                    // 让上游按自己的中线判定完成翻页（见 CurlGesture.commitRewriteX）；
-                    // CurlView.onTouch 对每个事件先 mPointerPos.set(x, y)，
-                    // 故只改 UP 的 x 即可改变其完成判定。未达阈值原样转发。
-                    float rx = CurlGesture.commitRewriteX(e.getX() - downX, getWidth());
-                    if (!Float.isNaN(rx)) {
-                        MotionEvent copy = MotionEvent.obtain(e);
-                        copy.setLocation(rx, e.getY());
-                        boolean handled = super.onTouch(v, copy);
-                        copy.recycle();
-                        return handled;
-                    }
-                    return super.onTouch(v, e);
-                }
-                float dx = e.getX() - downX;
-                float dy = e.getY() - downY;
-                if (CurlGesture.isTap(dx, dy, dp(10))) handleTap(e.getX(), e.getY());
-                return true;
+                float vx = currentVelocityX();
+                boolean handled = handleUp(v, e, vx);
+                recycleVelocityTracker();
+                return handled;
             }
             case MotionEvent.ACTION_CANCEL: {
+                boolean handled = true;
                 if (forwarding) {
                     forwarding = false;
-                    return super.onTouch(v, e);
+                    handled = super.onTouch(v, e);
                 }
-                return true;
+                recycleVelocityTracker();
+                return handled;
             }
             default:
                 // 多指等其余事件：已进入转发态才交给原版，否则吞掉
@@ -117,20 +121,79 @@ public class GlCurlView extends CurlView {
         }
     }
 
+    /** 当前横向速度（px/s）；无 tracker 时为 0。 */
+    private float currentVelocityX() {
+        if (velocityTracker == null) return 0f;
+        velocityTracker.computeCurrentVelocity(1000);
+        return velocityTracker.getXVelocity();
+    }
+
+    private void recycleVelocityTracker() {
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
+    }
+
+    private boolean handleUp(View v, MotionEvent e, float vx) {
+        float dx = e.getX() - downX;
+        float dy = e.getY() - downY;
+        if (forwarding) {
+            forwarding = false;
+            // 提交判定「距离 OR 速度」（CurlGesture.commitRewriteX）：
+            // 拖满 1/4 屏宽（v1.5.2），或快速轻划速度达标且同向
+            // （v1.5.3），即改写 UP 的 x 到中线另一侧让上游按自己的
+            // 中线判定完成翻页（CurlView.onTouch 对每个事件先
+            // mPointerPos.set(x, y)，故只改 UP 的 x 即可改变判定）；
+            // 都不满足则原样转发，保持原版回弹/越线判定。
+            float rx = CurlGesture.commitRewriteX(dx, vx, getWidth(),
+                    CurlGesture.FLING_COMMIT_PX_PER_SEC, dp(24));
+            if (!Float.isNaN(rx)) {
+                MotionEvent copy = MotionEvent.obtain(e);
+                copy.setLocation(rx, e.getY());
+                boolean handled = super.onTouch(v, copy);
+                copy.recycle();
+                return handled;
+            }
+            return super.onTouch(v, e);
+        }
+        if (CurlGesture.isTap(dx, dy, dp(10))) {
+            handleTap(e.getX(), e.getY());
+        } else if (CurlGesture.isFlingTurn(dx, dy, vx, dp(24))) {
+            // 极快划动没攒够拖动判定就抬手：按方向合成划页翻页，
+            // 守卫与点按侧区同口径（见 sideTurn）。
+            sideTurn(dx < 0, e.getY());
+        }
+        return true;
+    }
+
     /** 点按三分区：与 ReaderView.handleTap 同口径（按 View 宽度三等分）。 */
     private void handleTap(float x, float y) {
         if (host == null) return;
         float w = getWidth();
         if (w <= 0) return;
-        int count = host.pageCount();
         if (x < w / 3f) {
-            if (count > 0 && getCurrentIndex() > 0) simulateTapTurn(false, y);
-            else host.onTapZone(0);
+            sideTurn(false, y);
         } else if (x > w * 2f / 3f) {
+            sideTurn(true, y);
+        } else {
+            host.onTapZone(1);
+        }
+    }
+
+    /**
+     * 侧向翻页（点按侧区与未转发态快划共用）：有相邻页则合成划页事件
+     * 让原版动画翻页；已在首页/末页则回调 zone 0/2 交宿主切章。
+     */
+    private void sideTurn(boolean next, float y) {
+        if (host == null) return;
+        int count = host.pageCount();
+        if (next) {
             if (count > 0 && getCurrentIndex() < count - 1) simulateTapTurn(true, y);
             else host.onTapZone(2);
         } else {
-            host.onTapZone(1);
+            if (count > 0 && getCurrentIndex() > 0) simulateTapTurn(false, y);
+            else host.onTapZone(0);
         }
     }
 

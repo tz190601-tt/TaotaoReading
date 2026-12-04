@@ -58,23 +58,54 @@ public final class CurlGestureTest {
         check("右拖 = 上一页", CurlGesture.dirForDx(3f) == 1);
 
         // ---- GL 翻页提交改写（v1.5.2）：拖满 1/4 屏宽改写 UP 的 x ----
+        // vx=0 时速度判据不触发，以下仍是纯距离判据口径（v1.5.3 签名）。
         float gw = 720f;
+        float flingV = CurlGesture.FLING_COMMIT_PX_PER_SEC; // 800 px/s
+        float minFling = 48f; // 24dp @ density 2
         check("左拖 30% 屏宽 -> 改写到 0.40w",
-                Math.abs(CurlGesture.commitRewriteX(-0.30f * gw, gw) - 0.40f * gw) < 1e-3f);
+                Math.abs(CurlGesture.commitRewriteX(-0.30f * gw, 0f, gw, flingV, minFling) - 0.40f * gw) < 1e-3f);
         check("右拖 30% 屏宽 -> 改写到 0.60w",
-                Math.abs(CurlGesture.commitRewriteX(0.30f * gw, gw) - 0.60f * gw) < 1e-3f);
+                Math.abs(CurlGesture.commitRewriteX(0.30f * gw, 0f, gw, flingV, minFling) - 0.60f * gw) < 1e-3f);
         check("左拖恰满 25% 屏宽 -> 改写（边界含等号）",
-                Math.abs(CurlGesture.commitRewriteX(-0.25f * gw, gw) - 0.40f * gw) < 1e-3f);
+                Math.abs(CurlGesture.commitRewriteX(-0.25f * gw, 0f, gw, flingV, minFling) - 0.40f * gw) < 1e-3f);
         check("左拖 20% 屏宽 -> 不改写（NaN）",
-                Float.isNaN(CurlGesture.commitRewriteX(-0.20f * gw, gw)));
+                Float.isNaN(CurlGesture.commitRewriteX(-0.20f * gw, 0f, gw, flingV, minFling)));
         check("右拖 20% 屏宽 -> 不改写（NaN）",
-                Float.isNaN(CurlGesture.commitRewriteX(0.20f * gw, gw)));
+                Float.isNaN(CurlGesture.commitRewriteX(0.20f * gw, 0f, gw, flingV, minFling)));
         check("无位移 -> 不改写（NaN）",
-                Float.isNaN(CurlGesture.commitRewriteX(0f, gw)));
+                Float.isNaN(CurlGesture.commitRewriteX(0f, 0f, gw, flingV, minFling)));
         check("宽度为 0 -> 不改写（NaN）",
-                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, 0f)));
+                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, 0f, 0f, flingV, minFling)));
         check("宽度为负 -> 不改写（NaN）",
-                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, -gw)));
+                Float.isNaN(CurlGesture.commitRewriteX(-0.30f * gw, 0f, -gw, flingV, minFling)));
+
+        // ---- GL 翻页速度判据（v1.5.3）：快划短距同样改写 ----
+        check("快划短距（左划 8% 屏宽、-1500px/s）-> 改写到 0.40w",
+                Math.abs(CurlGesture.commitRewriteX(-0.08f * gw, -1500f, gw, flingV, minFling) - 0.40f * gw) < 1e-3f);
+        check("快划短距（右划 8% 屏宽、+1500px/s）-> 改写到 0.60w",
+                Math.abs(CurlGesture.commitRewriteX(0.08f * gw, 1500f, gw, flingV, minFling) - 0.60f * gw) < 1e-3f);
+        check("慢速短距（左划 8% 屏宽、-300px/s）-> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.08f * gw, -300f, gw, flingV, minFling)));
+        check("速度与位移反向（左划位移、+1500px/s）-> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.08f * gw, 1500f, gw, flingV, minFling)));
+        check("位移过小（-10px、-2000px/s）-> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-10f, -2000f, gw, flingV, minFling)));
+        check("速度恰达阈值（-800px/s、短距）-> 改写（边界含等号）",
+                Math.abs(CurlGesture.commitRewriteX(-0.08f * gw, -800f, gw, flingV, minFling) - 0.40f * gw) < 1e-3f);
+        check("高速但宽度非正 -> 不改写（NaN）",
+                Float.isNaN(CurlGesture.commitRewriteX(-0.08f * gw, -1500f, 0f, flingV, minFling)));
+
+        // ---- 未转发态快划判定（v1.5.3）：isFlingTurn ----
+        check("快划（左划短距、横向主导、高速度）-> fling 翻页",
+                CurlGesture.isFlingTurn(-0.08f * gw, 10f, -1500f, minFling));
+        check("快划（右划短距、横向主导、高速度）-> fling 翻页",
+                CurlGesture.isFlingTurn(0.08f * gw, -10f, 1500f, minFling));
+        check("快划但竖向占优 -> 不是 fling 翻页",
+                !CurlGesture.isFlingTurn(-0.08f * gw, 90f, -1500f, minFling));
+        check("快划但位移不足最小距离 -> 不是 fling 翻页",
+                !CurlGesture.isFlingTurn(-30f, 5f, -1500f, minFling));
+        check("慢速短划 -> 不是 fling 翻页",
+                !CurlGesture.isFlingTurn(-0.08f * gw, 10f, -300f, minFling));
 
         // ---- 卷轴锚点：方向定左右边，纵向跟随起拖点并轻微收束 ----
         float w = 720f, h = 1280f;

@@ -31,19 +31,51 @@ public final class CurlGesture {
     /** GL 翻页提交阈值：拖满屏宽的比例即视为已决定翻页（v1.5.2）。 */
     public static final float COMMIT_RATIO = 0.25f;
 
+    /** GL 翻页速度提交阈值（px/s）：快划达此速度按已决定翻页处理（v1.5.3）。 */
+    public static final float FLING_COMMIT_PX_PER_SEC = 800f;
+
     /**
-     * GL 卷页 UP 事件的 x 改写目标（v1.5.2）：上游 CurlView 在 ACTION_UP
-     * 时以「指针越过屏幕中线」判定完成翻页，用户必须拖过半屏才翻页、
-     * 否则回弹，手势路径太长（tao 真机反馈）。宿主网关的解法：拖动
-     * 位移 |dx| 达到屏宽 {@link #COMMIT_RATIO} 时，把转发给上游的 UP
-     * 事件 x 改写到中线另一侧（向左拖→0.40w，向右拖→0.60w），由上游
-     * 自己的判定完成翻页；未达阈值返回 NaN，UP 原样转发（保持原版
-     * 回弹/越线判定）。width 非正同样返回 NaN。
+     * GL 卷页 UP 事件的 x 改写目标（v1.5.2 距离判据 + v1.5.3 速度判据）：
+     * 上游 CurlView 在 ACTION_UP 时以「指针越过屏幕中线」判定完成翻页，
+     * 用户必须拖过半屏才翻页、否则回弹。宿主网关的解法：满足任一判据
+     * 时，把转发给上游的 UP 事件 x 改写到中线另一侧（向左拖→0.40w，
+     * 向右拖→0.60w），由上游自己的判定完成翻页；都不满足返回 NaN，
+     * UP 原样转发（保持原版回弹/越线判定）。width 非正同样返回 NaN。
+     * <ul>
+     *   <li>距离判据（v1.5.2）：|dx| 达到屏宽 {@link #COMMIT_RATIO}。</li>
+     *   <li>速度判据（v1.5.3）：快速轻划速度高但位移短，纯距离判据会
+     *       漏判回弹（tao 真机反馈「有概率翻不过去」）。|vx| 达到
+     *       flingThresholdPxPerSec、|dx| 不小于 minFlingDistPx（防抖动
+     *       误触）、且速度与位移同向（sign(vx)==sign(dx)、dx≠0）时，
+     *       同样视为已决定翻页。</li>
+     * </ul>
      */
-    public static float commitRewriteX(float dx, float width) {
+    public static float commitRewriteX(float dx, float vx, float width,
+                                       float flingThresholdPxPerSec,
+                                       float minFlingDistPx) {
         if (!(width > 0)) return Float.NaN;
-        if (Math.abs(dx) < width * COMMIT_RATIO) return Float.NaN;
-        return dx < 0 ? width * 0.40f : width * 0.60f;
+        if (Math.abs(dx) >= width * COMMIT_RATIO) {
+            return dx < 0 ? width * 0.40f : width * 0.60f;
+        }
+        if (dx != 0f
+                && Math.abs(vx) >= flingThresholdPxPerSec
+                && Math.abs(dx) >= minFlingDistPx
+                && Math.signum(vx) == Math.signum(dx)) {
+            return dx < 0 ? width * 0.40f : width * 0.60f;
+        }
+        return Float.NaN;
+    }
+
+    /**
+     * 未进入拖动态的快速轻划判定（v1.5.3）：极快划动可能在横移攒够拖动
+     * 判定阈值前就抬手，网关既没转发给上游、又不算点按，原先直接吞掉，
+     * 是「快划翻不过去」的第二条路径。满足速度阈值、最小横向位移且
+     * 横向主导（|dx|&gt;|dy|）时，网关按划动方向合成一次划页翻页。
+     */
+    public static boolean isFlingTurn(float dx, float dy, float vx, float minFlingDistPx) {
+        return Math.abs(vx) >= FLING_COMMIT_PX_PER_SEC
+                && Math.abs(dx) >= minFlingDistPx
+                && Math.abs(dx) > Math.abs(dy);
     }
 
     /** 角部起拖判定带：起拖点距上/下边缘的距离（页高比例）。 */
