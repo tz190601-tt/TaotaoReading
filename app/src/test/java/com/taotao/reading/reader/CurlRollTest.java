@@ -224,14 +224,12 @@ public final class CurlRollTest {
                     r.valid && Math.abs(ra + fa - (double) w * h) < w * h * 0.01);
         }
 
-        // 11) 纸背镜像 alpha：卷面纸背 = BACK_ALPHA，垂落段 = HANGING_ALPHA。
-        //     v1.1.3 口径 128/110（区间断言 110–150）；v1.1.5 因真机反馈
-        //     「纸背字发虚」改为 185/165（渲染台 A/B 选定），区间断言
-        //     同步改为 170–200 / 150 起且仍保持垂落 < 卷面纸背。
+        // 11) v1.1.3 纸背镜像 alpha：卷面纸背 = BACK_ALPHA(128，落在
+        //     110–150 区间)，垂落段 = HANGING_ALPHA(110)，不再是空白灰面
         {
-            check("纸背 alpha 常量在 170–200 区间",
-                    CurlRoll.BACK_ALPHA >= 170 && CurlRoll.BACK_ALPHA <= 200
-                            && CurlRoll.HANGING_ALPHA >= 150 && CurlRoll.HANGING_ALPHA < CurlRoll.BACK_ALPHA);
+            check("纸背 alpha 常量在 110–150 区间",
+                    CurlRoll.BACK_ALPHA >= 110 && CurlRoll.BACK_ALPHA <= 150
+                            && CurlRoll.HANGING_ALPHA >= 100 && CurlRoll.HANGING_ALPHA < CurlRoll.BACK_ALPHA);
             CurlRoll.Result r = compute(w, h, w, h, 300f, 900f);
             boolean backAlphaOk = r.valid;
             boolean sawCylinderBack = false;

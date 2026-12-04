@@ -11,9 +11,10 @@ import com.taotao.reading.util.Prefs;
  * 全局设计规范：颜色 / 字号阶梯 / 间距 / 圆角统一在此定义，程序化创建的 View 一律取这里的值，
  * 保证全 App 视觉一致。
  *
- * <p>主题架构（v0.8）：{@link #apply(Context)} 先按 {@link #KEY_THEME} 取当前主题
- * （{@link AppThemes}），再决定明暗——主题自带日夜两套色板，明暗由夜间模式设置解析；
- * 「夜间」主题 forceDark 恒深色。解析出的色板写入下方语义色静态字段，全 App 旧代码
+ * <p>主题架构：{@link #apply(Context)} 先按 {@link #KEY_THEME} 取当前主题
+ * （{@link AppThemes}），再决定明暗——主题自带日夜两套色板，明暗一律由
+ * 夜间模式设置解析（v1.2.0 起不再有恒深色的「夜间」主题，存量用户在
+ * apply 时迁移）。解析出的色板写入下方语义色静态字段，全 App 旧代码
  * 无感；同时把玻璃 tint / 底栏选色写入 {@link GlassHelper} 静态覆盖，让底栏、玻璃条、
  * 弹窗模糊跟随主题。Activity 在 onCreate 调用 apply 后再建 UI；切换主题/日夜后
  * 各 Activity 在 onResume 用自己实例保存的指纹与 {@link #currentStamp} 比对、
@@ -26,9 +27,6 @@ public final class Design {
     public static final int NIGHT_LIGHT = 1;
     public static final int NIGHT_DARK = 2;
     public static final String KEY_NIGHT_MODE = "night_mode";
-    public static final String KEY_MATERIAL = "glass_material"; // 0=背景模糊 1=半透明
-    public static final int MATERIAL_BLUR = 0;
-    public static final int MATERIAL_TRANSLUCENT = 1;
 
     // 主题
     public static final String KEY_THEME = "app_theme";
@@ -112,7 +110,21 @@ public final class Design {
         return t.id + "|" + d;
     }
 
+    /**
+     * 存量迁移（v1.2.0）：旧版选中已下架「夜间」主题的用户，改存为
+     * 默认主题 + 夜间模式深色——视觉结果（恒深色）不变，但此后明暗
+     * 只由夜间模式一处控制。apply 是所有 Activity 建 UI 前的必经
+     * 入口，在这里迁移保证任何入口冷启都先完成迁移再解析色板。
+     */
+    private static void migrateLegacyNightTheme(Context ctx) {
+        if (AppThemes.isLegacyNightTheme(Prefs.getString(ctx, KEY_THEME, AppThemes.ID_SKY))) {
+            Prefs.putString(ctx, KEY_THEME, AppThemes.ID_SKY);
+            Prefs.putInt(ctx, KEY_NIGHT_MODE, NIGHT_DARK);
+        }
+    }
+
     public static void apply(Context ctx) {
+        migrateLegacyNightTheme(ctx);
         AppThemes.ThemeDef theme = currentTheme(ctx);
         themeId = theme.id;
         themeName = theme.name;
@@ -138,10 +150,6 @@ public final class Design {
         GlassHelper.tabSelectedColor = p.tabSelected;
         GlassHelper.tabUnselectedColor = p.tabUnselected;
         GlassHelper.tabIndicatorTint = p.tabIndicator;
-    }
-
-    public static boolean materialBlur(Context ctx) {
-        return Prefs.getInt(ctx, KEY_MATERIAL, MATERIAL_BLUR) == MATERIAL_BLUR;
     }
 
     /** 给定种子字符串生成稳定的封面渐变色对（占位封面用）。 */

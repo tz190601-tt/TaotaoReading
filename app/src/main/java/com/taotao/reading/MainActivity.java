@@ -132,7 +132,10 @@ public class MainActivity extends Activity {
         tabLp.bottomMargin = Dimen.dp(this, Design.SPACE_ITEM);
         tabLp.gravity = android.view.Gravity.BOTTOM;
         root.addView(tabBar, tabLp);
-        tabBar.setup(contentTarget, Design.dark, Design.materialBlur(this));
+        // 底栏液态玻璃常开（v1.2.0 定版）：不再提供半透明档开关，
+        // setup 的 materialBlur 参数恒传 true；组件内的半透明兜底
+        // 代码保留，仅作模糊配置失败时的代码级回落，不向用户暴露。
+        tabBar.setup(contentTarget, Design.dark, true);
         Drawable[] icons = new Drawable[]{
                 Icons.of(this, Icons.TAB_SHELF, Design.textPrimary, 24),
                 Icons.of(this, Icons.TAB_DISCOVER, Design.textPrimary, 24),

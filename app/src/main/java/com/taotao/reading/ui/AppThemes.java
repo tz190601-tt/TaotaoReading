@@ -5,13 +5,11 @@ import android.graphics.Color;
 /**
  * 内置主题注册表：一套主题 = 浅色 + 深色两套完整色板。
  *
- * <p>主题与日夜模式的关系（定版方案）：</p>
- * <ul>
- *   <li>「晴空」自带日夜两套色板，用哪套由现有夜间模式设置
- *       （跟随系统 / 浅色 / 深色）决定，与旧行为一致；</li>
- *   <li>「夜间」主题 forceDark=true：忽略夜间模式设置，恒用其深色板，
- *       适合想长期深色的用户，语义简单自洽。</li>
- * </ul>
+ * <p>主题与日夜模式的关系（v1.2.0 定版）：主题只管配色风格，明暗
+ * 一律由夜间模式设置（跟随系统 / 浅色 / 深色）决定。旧版另有一套
+ * 「夜间」主题（forceDark 恒深色）与夜间模式功能重叠，已下架；
+ * 存量选中它的用户由 {@link Design#apply} 迁移为默认主题 + 夜间
+ * 模式深色（见 {@link #isLegacyNightTheme}）。</p>
  *
  * <p>色板里的 glassTint / tab* 三色：0 表示「用玻璃组件内置定版值」（晴空即现状，
  * 保证默认主题像素级不变）；非 0 时由 {@link Design#apply} 写入
@@ -21,6 +19,7 @@ import android.graphics.Color;
 public final class AppThemes {
 
     public static final String ID_SKY = "sky";
+    /** 已下架的旧「夜间」主题 id：仅用于存量迁移判定，注册表里不再有此主题。 */
     public static final String ID_NIGHT = "night";
 
     /** 一套明暗色板（字段与 Design 的语义色一一对应）。 */
@@ -115,26 +114,19 @@ public final class AppThemes {
             Color.rgb(0xFF, 0x7A, 0x72), Color.rgb(0x24, 0x33, 0x4D),
             0, 0, 0, 0, 0);
 
-    // ---------------------------------------------------------------- 夜间（恒深色，午夜蓝黑）
-
-    private static final Palette NIGHT_PALETTE = new Palette(
-            Color.rgb(0x0A, 0x0D, 0x12), Color.rgb(0x13, 0x19, 0x22), Color.rgb(0x1C, 0x24, 0x2F),
-            Color.rgb(0xE8, 0xED, 0xF3), Color.rgb(0x9A, 0xA7, 0xB8), Color.rgb(0x67, 0x75, 0x8A),
-            Color.argb(0x1F, 0xFF, 0xFF, 0xFF),
-            Color.rgb(0x6F, 0xB7, 0xE8), Color.argb(0x2E, 0x6F, 0xB7, 0xE8),
-            Color.rgb(0xFF, 0x7A, 0x72), Color.rgb(0x1C, 0x25, 0x31),
-            0x730D1420, 0, 0, 0, 0);
-
     // ---------------------------------------------------------------- 注册表
 
     public static final ThemeDef SKY = new ThemeDef(ID_SKY, "晴空",
             "清爽的蓝色液态玻璃，默认之选", false, SKY_LIGHT, SKY_DARK);
-    public static final ThemeDef NIGHT = new ThemeDef(ID_NIGHT, "夜间",
-            "恒深色的午夜蓝黑，护眼省电", true, NIGHT_PALETTE, NIGHT_PALETTE);
 
-    public static final ThemeDef[] ALL = {SKY, NIGHT};
+    public static final ThemeDef[] ALL = {SKY};
 
     private AppThemes() {}
+
+    /** 存量迁移判定：存着的主题 id 是已下架的「夜间」主题时返回 true。 */
+    public static boolean isLegacyNightTheme(String id) {
+        return ID_NIGHT.equals(id);
+    }
 
     /**
      * 按 id 查主题：null / 未知 id（包括已被移除的旧主题标识）一律回落默认

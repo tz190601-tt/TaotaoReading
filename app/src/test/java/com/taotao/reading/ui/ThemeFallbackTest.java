@@ -35,10 +35,20 @@ public final class ThemeFallbackTest {
         check("空 id 回落默认晴空",
                 AppThemes.byId("") == AppThemes.SKY);
 
-        // --- 现存主题仍可精确命中，注册表只剩两套 ---
+        // --- 现存主题仍可精确命中，注册表只剩晴空一套（v1.2.0） ---
         check("'sky' 命中晴空", AppThemes.byId("sky") == AppThemes.SKY);
-        check("'night' 命中夜间", AppThemes.byId("night") == AppThemes.NIGHT);
-        check("注册表只剩晴空+夜间两套主题", AppThemes.ALL.length == 2);
+        check("注册表只剩晴空一套主题", AppThemes.ALL.length == 1);
+
+        // --- v1.2.0 下架「夜间」主题：回落默认 + 迁移判定命中 ---
+        // 旧用户存着 'night' 时：byId 先回落晴空保证不崩/不白屏，
+        // Design.apply 再据 isLegacyNightTheme 把存量改存为晴空 +
+        // 夜间模式深色（迁移写存走 Prefs，此处只测纯判定逻辑）。
+        check("'night'（已下架）回落默认晴空",
+                AppThemes.byId("night") == AppThemes.SKY);
+        check("迁移判定命中 'night'", AppThemes.isLegacyNightTheme("night"));
+        check("迁移判定不误伤 'sky'", !AppThemes.isLegacyNightTheme("sky"));
+        check("迁移判定不误伤 null", !AppThemes.isLegacyNightTheme(null));
+        check("迁移判定不误伤未知 id", !AppThemes.isLegacyNightTheme("kitty"));
 
         // --- 阅读纸色兜底：旧版下标 5（已移除的粉白纸色）不得越界崩溃 ---
         ReaderSettings s = new ReaderSettings();

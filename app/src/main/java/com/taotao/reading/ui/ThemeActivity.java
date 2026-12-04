@@ -90,13 +90,6 @@ public class ThemeActivity extends Activity {
         topLp.gravity = Gravity.TOP;
         root.addView(topBar, topLp);
 
-        TextView desc = Widgets.text(this, "选择全局配色与装饰，立即生效",
-                Design.TEXT_SUB, Design.textSecondary, false);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = Dimen.dp(this, 2);
-        content.addView(desc, dlp);
-
         // 主题卡列表：抵到页面边距外侧，卡片自带 SPACE_PAGE 左右边距
         LinearLayout cardsBox = new LinearLayout(this);
         cardsBox.setOrientation(LinearLayout.VERTICAL);

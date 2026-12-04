@@ -25,13 +25,16 @@ import java.util.List;
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
  * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
- * <p>仿真卷页（圆柱卷曲）：几何由 {@link CurlRoll} 纯函数
- * 计算——纸面按弧长守恒卷到一个圆柱卷轴上（卷径随拖动深度连续变化，
- * 转过 90° 后显示纸背、超一圈垂落），绘制层逐条带合成：底层页 →
- * 未卷平坦区（裁剪跟随卷的切线）→ 卷的投影 → 条带（正面原图 / 纸背
- * 淡镜像文字 + 整张卷面连续明暗）。当前页/目标页先各渲染到一张离屏 Bitmap
- * （内容不变时缓存复用），每帧无文本重排。v1.0.8 的平面折叠
- * （{@link PageCurlGeometry}）保留为 OOM 熔断时的回落路径。</p>
+ * <p>仿真卷页（网格曲面，v1.2.0）：基准几何仍由 {@link CurlRoll}
+ * 计算（弧长守恒、切点、卷径），曲面采样由 {@link CurlMesh} 把整页
+ * 位图铺成网格逐顶点嵌入圆柱卷曲面，绘制层以 drawBitmapMesh 分
+ * 正面/纸背两遍合成：底层目标页 → 当前页未卷平坦区 → 卷的投影 →
+ * 纸背（纸色打底 + 镜像内容 + 极薄压暗）→ 正面卷面。被卷材料恒为
+ * 当前页：下一页方向是把当前页从右角卷走露出下一页；上一页方向是
+ * 把当前页从左角剥离，上一页在让出的区域平铺展开。当前页/目标页
+ * 先各渲染到一张离屏 Bitmap（内容不变时缓存复用），每帧无文本
+ * 重排。v1.0.8 的平面折叠（{@link PageCurlGeometry}）保留为 OOM
+ * 熔断时的回落路径。</p>
  */
 public class ReaderView extends View {
 
@@ -55,6 +58,8 @@ public class ReaderView extends View {
     private int paperShadowTint = 0xFF8A7A60;
     private int paperHighlightTint = 0xFFF8F1E1;
     private int paperBackColor = 0xFFFFFDF8;
+    /** 纸背实际打底色：paperBackColor 向纸影色灰化（v1.1.5 A/B 定版比例）。 */
+    private int paperBackEffColor = 0xFFFFFDF8;
     private Listener listener;
     private int topInsetPx = 0; // 顶部安全区（状态栏高度）：页眉与正文一律画在其下方
 
@@ -82,14 +87,18 @@ public class ReaderView extends View {
     private final PointF curlP = new PointF(); // 触点（卷起角的镜像位置）
     private final PointF curlC = new PointF(); // 卷起角点
 
-    // 圆柱卷曲：几何结果与条带绘制缓冲全部预分配复用；Shader 按帧创建
-    private final CurlRoll.Result roll = new CurlRoll.Result();
+    // 网格曲面卷页：几何结果与网格绘制缓冲全部预分配复用；Shader 按帧创建
+    private final CurlMesh.Result mesh = new CurlMesh.Result();
     private final Path stripPath = new Path();
-    private final Path stripExactPath = new Path();
     private final Path regionPath = new Path();
-    private final Matrix stripMatrix = new Matrix();
-    private final float[] polySrc = new float[6];
-    private final float[] polyDst = new float[6];
+    private final Paint meshPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    /** 正面遍/纸背遍的顶点数组：非本遍顶点折叠到同行最近的本遍顶点处（退化三角形不光栅化）。 */
+    private final float[] frontVerts = new float[CurlMesh.VERTS * 2];
+    private final float[] backVerts = new float[CurlMesh.VERTS * 2];
+    /** 逐顶点明暗颜色（drawBitmapMesh 的 colors 调制），按帧由 CurlMesh.shade 填充。 */
+    private final int[] meshColors = new int[CurlMesh.VERTS];
+    /** 纸背打底/压暗用的 1x1 纯色位图（颜色按帧 eraseColor）。 */
+    private Bitmap solidBmp;
 
     // 卷页离屏页图：当前页/目标页各一张，与 View 同尺寸；内容（分页结果、
     // 标题、配色、尺寸）变化时置脏重绘，否则跨帧跨手势复用
@@ -134,12 +143,8 @@ public class ReaderView extends View {
         bgColor = settings.bgColor(); fgColor = settings.fgColor();
         paperShadowTint = mixColor(bgColor, fgColor, 0.32f);
         paperHighlightTint = mixColor(bgColor, 0xFFFFFFFF, 0.66f);
-        // v1.1.5：纸背底在原口径上再向纸影色（暖灰）压 0.16——纸背内容
-        // alpha 已大幅提高（墨色变实），靠底色灰暖 + 镜像维持「这是纸背」
-        // 的观感，而不是靠把字整体压灰。
-        paperBackColor = mixColor(
-                mixColor(bgColor, 0xFFFFFFFF, settings.isDark() ? 0.08f : 0.28f),
-                paperShadowTint, 0.16f);
+        paperBackColor = mixColor(bgColor, 0xFFFFFFFF, settings.isDark() ? 0.08f : 0.28f);
+        paperBackEffColor = mixColor(paperBackColor, paperShadowTint, CurlMesh.BACK_GRAY_RATIO);
         textPaint.setColor(fgColor);
         metaPaint.setColor(fgColor);
     }
@@ -765,7 +770,7 @@ public class ReaderView extends View {
     }
 
     /**
-     * 卷页绘制分发：优先圆柱卷曲；几何未成立（P≈C）时只画当前页；
+     * 卷页绘制分发：优先网格曲面；几何未成立（P≈C）时只画当前页；
      * OOM 熔断（curlBitmapsDisabled）时回落 v1.0.8 平面折叠路径。
      */
     private void drawCurl(Canvas canvas) {
@@ -775,11 +780,11 @@ public class ReaderView extends View {
             return;
         }
         if (!curlBitmapsDisabled) {
-            CurlRoll.compute(roll, getWidth(), getHeight(), curlC.x, curlC.y, curlP.x, curlP.y);
-            if (roll.valid) {
+            CurlMesh.compute(mesh, getWidth(), getHeight(), curlC.x, curlC.y, curlP.x, curlP.y);
+            if (mesh.valid) {
                 ensureCurlBitmaps(target);
-                if (!curlBitmapsDisabled) {
-                    drawCurlRoll(canvas, target);
+                if (!curlBitmapsDisabled && curPageBmp != null) {
+                    drawCurlMesh(canvas, target);
                     return;
                 }
                 // ensure 过程中刚触发 OOM 熔断：落到平面折叠（位图已回收，
@@ -794,41 +799,147 @@ public class ReaderView extends View {
     }
 
     /**
-     * 圆柱卷曲合成：底层页 → 未卷平坦区（裁剪跟随卷的切线，即
-     * {@link CurlRoll} 的 tangentT，而不是旧的直线折痕）→ 卷在底层页
-     * 上的柔和投影 → 逐条带绘制卷体（后卷的条带在外层，纸色底由
-     * 条带自身先铺，v1.1.4 起不再有整层铺底与残影层）。
+     * 网格曲面合成（v1.2.0）：被卷材料恒为当前页，目标页永远是底层。
+     * 下一页方向：当前页从右角卷走、逐行露出下一页；上一页方向：
+     * 当前页从左角剥离、上一页在让出的区域平铺展开（条带模型把
+     * 上一页材料塞进窄卷带、无铺平区的缺陷由此消除）。
+     *
+     * <p>绘制顺序：底层目标页 → 当前页未卷平坦区（裁剪跟随切线
+     * tangentT）→ 卷的投影 → 垂落段 → 正面卷面 → 纸背卷面。纸背
+     * 两段各走「纸色打底 → 镜像内容 BACK_ALPHA → 极薄压暗」三遍。
+     * 顺序由遮挡（高度 z）决定，见 {@link CurlMesh} 类注释：垂落段
+     * 在页面平面上、会被卷体压住，先画；正面段（θ&lt;π/2）在投影
+     * 同带处被纸背段（θ∈[π/2, π]，卷顶）压住，后画；回落段
+     * （θ∈(3π/2, 2π]）恒被遮挡，不入任何一遍（旧版把它并入纸背
+     * 卷面遍、与上层纸背同遍按网格序光栅化，回落段材料会反盖
+     * 卷顶，在卷带里形成正/背字交错）。每遍用一份顶点数组：非
+     * 本遍顶点折叠到同行最近的本遍顶点，含异类顶点的单元退化成
+     * 边界细条，各遍在分界处严丝合缝；平坦区顶点在正面遍同样
+     * 折叠（已由裁剪直绘承担），避免正面遍把平坦区重画一遍盖住
+     * 垂落段。</p>
      */
-    private void drawCurlRoll(Canvas canvas, int target) {
-        CurlRoll.Result r = roll;
-        int liftedIdx = curlDir < 0 ? currentPage : target;
-        Bitmap liftedBmp = curlDir < 0 ? curPageBmp : targetPageBmp;
-        if (curlDir < 0) {
-            // 下一页：底层整页目标页 -> 当前页未卷平坦区 -> 投影 -> 卷体
-            drawPageContent(canvas, target, targetPageBmp);
-            if (r.flatCount >= 3) {
-                fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
-                canvas.save();
-                canvas.clipPath(regionPath);
-                drawPageContent(canvas, currentPage, curPageBmp);
-                canvas.restore();
-            }
-        } else {
-            // 上一页：底层当前页（不透明）-> 投影 -> 卷体（上一页材料）。
-            // v1.1.4 删除 v1.1.3 的「残影层」：它按平面折叠的折线反射把
-            // 翻入页内容铺满整个材料区原位，与卷曲条带的实际投影位置
-            // 不重合，条带未覆盖处就剩一层半透明镜像字压在当前页正文
-            // 上（下角上翻截图里整块平灰板 + 文字压叠的主因之一）。
-            // 纸背观感由条带自身的镜像绘制（alpha 128）承担，不再叠层。
+    private void drawCurlMesh(Canvas canvas, int target) {
+        CurlRoll.Result r = mesh.roll;
+        drawPageContent(canvas, target, targetPageBmp);
+        if (r.flatCount >= 3) {
+            fillPath(regionPath, r.flatX, r.flatY, r.flatCount);
+            canvas.save();
+            canvas.clipPath(regionPath);
             drawPageContent(canvas, currentPage, curPageBmp);
+            canvas.restore();
         }
-        // v1.1.4 删除整层纸背铺底（drawRollPaperSurface）：它把材料区
-        // 多边形逐顶点映射后直连成片，投影折叠时覆盖范围与条带实际
-        // 覆盖不一致，多出的部分就是拖深时那条无字空白灰带。纸色底
-        // 改由每条条带在自身裁剪区内先铺（见 drawRollStrips），覆盖
-        // 范围与内容严格一致。
-        drawRollShadow(canvas, r, curlDir < 0);
-        drawRollStrips(canvas, r, liftedIdx, liftedBmp);
+        drawRollShadow(canvas, r, true);
+        fillMeshColors();
+        ensureSolidBmp();
+        // 垂落段（页面平面高度，最先画，随后被卷体压住交叠处）
+        drawBackPass(canvas, PASS_HANGING);
+        // 正面卷面（不含平坦区）
+        buildPassVerts(frontVerts, PASS_FRONT);
+        meshPaint.setAlpha(255);
+        canvas.drawBitmapMesh(curPageBmp, CurlMesh.COLS, CurlMesh.ROWS,
+                frontVerts, 0, meshColors, 0, meshPaint);
+        // 纸背卷面（镜像文字由曲面折返的几何自然产生，高度最高，最后画）
+        drawBackPass(canvas, PASS_BACK_ROLL);
+        meshPaint.setAlpha(255);
+    }
+
+    /** 纸背一遍：灰化纸色打底（不透明，防底层文字透印压叠）→ 内容 → 极薄压暗罩。 */
+    private void drawBackPass(Canvas canvas, int pass) {
+        buildPassVerts(backVerts, pass);
+        if (solidBmp != null) {
+            solidBmp.eraseColor(paperBackEffColor);
+            meshPaint.setAlpha(255);
+            canvas.drawBitmapMesh(solidBmp, CurlMesh.COLS, CurlMesh.ROWS,
+                    backVerts, 0, null, 0, meshPaint);
+        }
+        meshPaint.setAlpha(pass == PASS_HANGING
+                ? CurlMesh.HANGING_ALPHA : CurlMesh.BACK_ALPHA);
+        canvas.drawBitmapMesh(curPageBmp, CurlMesh.COLS, CurlMesh.ROWS,
+                backVerts, 0, meshColors, 0, meshPaint);
+        if (solidBmp != null) {
+            solidBmp.eraseColor(withAlpha(paperShadowTint, CurlMesh.BACK_TINT_ALPHA));
+            meshPaint.setAlpha(255);
+            canvas.drawBitmapMesh(solidBmp, CurlMesh.COLS, CurlMesh.ROWS,
+                    backVerts, 0, null, 0, meshPaint);
+        }
+    }
+
+    private static final int PASS_FRONT = 0;
+    private static final int PASS_BACK_ROLL = 1;
+    private static final int PASS_HANGING = 2;
+
+    /** 逐顶点明暗颜色：CurlMesh.shade（0..1）→ 灰阶调制色（纸背/正面共用）。 */
+    private void fillMeshColors() {
+        for (int i = 0; i < CurlMesh.VERTS; i++) {
+            int g = Math.round(mesh.shade[i] * 255f);
+            if (g < 0) g = 0; else if (g > 255) g = 255;
+            meshColors[i] = 0xFF000000 | (g << 16) | (g << 8) | g;
+        }
+    }
+
+    /**
+     * 生成一遍绘制用的顶点数组：属于本遍的顶点保留曲面位置，其余
+     * 顶点折叠到同一网格行内最近的本遍顶点位置（整行无本遍顶点时
+     * 全部折叠到行首一点，整行退化不光栅化）。
+     */
+    private void buildPassVerts(float[] dst, int pass) {
+        int cols = CurlMesh.COLS + 1;
+        for (int j = 0; j <= CurlMesh.ROWS; j++) {
+            int row = j * cols;
+            // 本行最近本遍顶点的列号（左右各扫一遍取近者）
+            int prev = -1;
+            int[] near = passNearScratch;
+            for (int i = 0; i < cols; i++) {
+                if (isPassVert(row + i, pass)) prev = i;
+                near[i] = prev;
+            }
+            int next = -1;
+            for (int i = cols - 1; i >= 0; i--) {
+                if (isPassVert(row + i, pass)) next = i;
+                int l = near[i];
+                int chosen;
+                if (l < 0) chosen = next;
+                else if (next < 0) chosen = l;
+                else chosen = (i - l <= next - i) ? l : next;
+                if (chosen < 0) chosen = 0; // 整行无本遍顶点：折叠到行首
+                int src = (row + chosen) * 2;
+                dst[(row + i) * 2] = mesh.verts[src];
+                dst[(row + i) * 2 + 1] = mesh.verts[src + 1];
+            }
+        }
+    }
+
+    /**
+     * 顶点归属：正面遍只收已卷起的正面（平坦区不入遍）；纸背卷面遍
+     * 只收 θ&lt;=3π/2 的纸背——θ∈(3π/2, 2π] 的回落段恒被 θ∈[π, 3π/2]
+     * 段遮挡（见 {@link CurlMesh} 类注释），不入任何一遍，其顶点在
+     * 各遍里都被折叠；垂落段按整圈弧长单列一遍。
+     */
+    private boolean isPassVert(int idx, int pass) {
+        float s = mesh.arcS[idx];
+        switch (pass) {
+            case PASS_FRONT:
+                return mesh.facing[idx] == CurlMesh.FACE_FRONT && s > 0.001f;
+            case PASS_BACK_ROLL:
+                return mesh.facing[idx] == CurlMesh.FACE_BACK
+                        && s <= mesh.fullTurnS * 0.75f;
+            case PASS_HANGING:
+                return s > mesh.fullTurnS;
+            default:
+                return false;
+        }
+    }
+
+    private final int[] passNearScratch = new int[CurlMesh.COLS + 1];
+
+    private void ensureSolidBmp() {
+        if (solidBmp == null) {
+            try {
+                solidBmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            } catch (OutOfMemoryError error) {
+                solidBmp = null;
+            }
+        }
     }
 
     /**
@@ -907,168 +1018,6 @@ public class ReaderView extends View {
         canvas.clipPath(stripPath);
     }
 
-    /** 纸背压暗罩 alpha（v1.1.5：0x30 → 0x10，只留一丝背侧不受光的暗示）。 */
-    private static final int BACK_SHADE_ALPHA = 0x10;
-
-    /**
-     * 逐条带绘制卷体：每条带把材料多边形按投影插值映射成屏幕裁剪区，
-     * 再用仿射（正面同向 / 纸背在弧长向反向，即镜像）画页图切片。
-     * 所有条带共用屏幕空间连续光带，避免逐带明暗形成横向色阶。
-     *
-     * <p>v1.1.5 改为四遍分层绘制（全部条带先铺底、再内容、再光带、
-     * 最后纸背压暗）。旧版逐条带交错绘制时，条带多边形端点外扩
-     * 0.75px 的重叠区里 alpha 内容被二次合成，在每条带边界压出周期
-     * 深线（渲染台 B 帧实测约 3.5px 一条）；且下一条带的不透明底会
-     * 盖掉上一条带边界处已画好的压暗/光带。分层后：不透明底仍用
-     * 外扩路径防露缝，内容/光带/压暗一律用精确路径——相邻条带共享
-     * 边界（CurlRoll 保证 t1[i]==t0[i+1]）严格拼接，alpha 既不重叠
-     * 二次合成、也不被后画的底覆盖。</p>
-     */
-    private void drawRollStrips(Canvas canvas, CurlRoll.Result r, int pageIdx, Bitmap bmp) {
-        LinearGradient surfaceShade = paperSurfaceGradient(r);
-        // 第一遍：不透明底（外扩路径防露缝；正面=页底色、纸背=纸背色）。
-        // 底与内容覆盖同界，底层页文字不会从翻起部分透出形成压叠。
-        for (int i = 0; i < r.stripCount; i++) {
-            if (r.stripPolyCount[i] < 3) continue;
-            buildStripPath(stripPath, r, i, 0.75f);
-            overlayPaint.setColor(r.back[i] ? paperBackColor : bgColor);
-            canvas.drawPath(stripPath, overlayPaint);
-        }
-        // 第二遍：内容（精确路径裁剪）。纸背内容以较高 alpha 压在纸背
-        // 底上，笔画墨色保持实，透印感来自镜像 + 底色灰暖而非整体灰化。
-        for (int i = 0; i < r.stripCount; i++) {
-            if (r.stripPolyCount[i] < 3) continue;
-            buildStripPath(stripExactPath, r, i, 0f);
-            canvas.save();
-            canvas.clipPath(stripExactPath);
-            buildStripMatrix(r, i);
-            canvas.concat(stripMatrix);
-            if (bmp != null) {
-                bitmapPaint.setAlpha(r.contentA[i]);
-                canvas.drawBitmap(bmp, 0, 0, bitmapPaint);
-                bitmapPaint.setAlpha(255);
-            } else {
-                drawPageAt(canvas, pageIdx);
-            }
-            canvas.restore();
-        }
-        // 第三遍：屏幕空间连续光带（精确路径）。
-        overlayPaint.setShader(surfaceShade);
-        for (int i = 0; i < r.stripCount; i++) {
-            if (r.stripPolyCount[i] < 3) continue;
-            buildStripPath(stripExactPath, r, i, 0f);
-            canvas.drawPath(stripExactPath, overlayPaint);
-        }
-        overlayPaint.setShader(null);
-        // 第四遍：纸背压暗（精确路径，仅纸背条带）。
-        overlayPaint.setColor(withAlpha(paperShadowTint, BACK_SHADE_ALPHA));
-        for (int i = 0; i < r.stripCount; i++) {
-            if (r.stripPolyCount[i] < 3 || !r.back[i]) continue;
-            buildStripPath(stripExactPath, r, i, 0f);
-            canvas.drawPath(stripExactPath, overlayPaint);
-        }
-    }
-
-    /** 条带屏幕多边形：材料多边形各顶点按自身弧长在条带内插值投影；expand 为端点外扩量。 */
-    private void buildStripPath(Path path, CurlRoll.Result r, int i, float expand) {
-        int cnt = r.stripPolyCount[i];
-        path.rewind();
-        for (int k = 0; k < cnt; k++) {
-            float vx = r.stripPolyX[i][k], vy = r.stripPolyY[i][k];
-            float tm = (vx - r.mx) * r.nx + (vy - r.my) * r.ny;
-            float beta = (vx - r.mx) * r.dx + (vy - r.my) * r.dy;
-            float s = r.tangentT - tm;
-            float tt = stripScreenT(r, i, s, expand);
-            float sx = r.mx + tt * r.nx + beta * r.dx;
-            float sy = r.my + tt * r.ny + beta * r.dy;
-            if (k == 0) path.moveTo(sx, sy);
-            else path.lineTo(sx, sy);
-        }
-        path.close();
-    }
-
-    /**
-     * 卷面光带：外缘略暗、靠近迎光面提亮、卷根再压暗。所有条带引用同一
-     * 屏幕空间渐变，条带只负责几何裁剪，不会再出现逐带颜色跳变。
-     *
-     * <p>v1.1.4：渐变轴覆盖到全部投影范围 [tangentT-r, max(tangentT,
-     * depth)]。旧版只覆盖到切点 tangentT，垂落段条带（投影在切点之外）
-     * 被 CLAMP 到末端 0x73 深灰罩，纸背字被压得极淡、整片成平灰板
-     * （图3 实测）；现在切点之外渐隐为全透明中性，垂落段与卷面纸背
-     * 同一浓淡口径。无垂落（depth&lt;=tangentT）时退化为旧四段渐变。</p>
-     */
-    private LinearGradient paperSurfaceGradient(CurlRoll.Result r) {
-        float outerT = r.tangentT - r.radius;
-        float endT = Math.max(r.tangentT, r.depth);
-        float ax = r.mx + outerT * r.nx;
-        float ay = r.my + outerT * r.ny;
-        float bx = r.mx + endT * r.nx;
-        float by = r.my + endT * r.ny;
-        float hang = endT - r.tangentT;
-        if (hang < 1f) {
-            // 无垂落：卷面四段层次（v1.1.3 口径：外缘压暗、高光 0.18、
-            // 卷根深压）
-            return new LinearGradient(ax, ay, bx, by, new int[]{
-                    withAlpha(paperShadowTint, 0x8A),
-                    withAlpha(paperHighlightTint, 0x4D),
-                    withAlpha(bgColor, 0x08),
-                    withAlpha(paperShadowTint, 0x73)
-            }, new float[]{0f, 0.18f, 0.68f, 1f}, Shader.TileMode.CLAMP);
-        }
-        float span = endT - outerT; // = radius + hang
-        float pHi = 0.18f * r.radius / span;
-        float pMid = 0.68f * r.radius / span;
-        float pRoot = r.radius / span;
-        float pFade = Math.min(1f, (r.radius + hang * 0.6f) / span);
-        if (pFade < pRoot) pFade = pRoot;
-        return new LinearGradient(ax, ay, bx, by, new int[]{
-                withAlpha(paperShadowTint, 0x8A),
-                withAlpha(paperHighlightTint, 0x4D),
-                withAlpha(bgColor, 0x08),
-                withAlpha(paperShadowTint, 0x73),
-                withAlpha(paperShadowTint, 0),
-                withAlpha(paperShadowTint, 0)
-        }, new float[]{0f, pHi, pMid, pRoot, pFade, 1f}, Shader.TileMode.CLAMP);
-    }
-
-    /** 条带内一点的投影坐标：φ 在条带端点间线性插值；端点按 expand 外扩（底 0.75px 防露缝，内容/光带/压暗传 0）。 */
-    private float stripScreenT(CurlRoll.Result r, int i, float s, float expand) {
-        float s0 = r.s0[i], s1 = r.s1[i];
-        float t0 = r.t0[i], t1 = r.t1[i];
-        float span = s1 - s0;
-        float f = span > 0.0001f ? (s - s0) / span : 0f;
-        if (f < 0f) f = 0f;
-        if (f > 1f) f = 1f;
-        float t = t0 + (t1 - t0) * f;
-        if (s <= s0 + 0.01f) t += (t0 <= t1 ? -expand : expand);
-        else if (s >= s1 - 0.01f) t += (t1 >= t0 ? expand : -expand);
-        return t;
-    }
-
-    /**
-     * 条带内容仿射：材料点（弧长向 = 法线，页宽向 = 折线方向保持）映射到
-     * 投影。正面端点同序；纸背端点互换——同一材料从背面看沿弧长向镜像，
-     * 与平面折叠版的整页反射同构。
-     */
-    private void buildStripMatrix(CurlRoll.Result r, int i) {
-        float s0 = r.s0[i], s1 = r.s1[i];
-        float ax = r.mx + (r.tangentT - s0) * r.nx;
-        float ay = r.my + (r.tangentT - s0) * r.ny;
-        float cx = r.mx + (r.tangentT - s1) * r.nx;
-        float cy = r.my + (r.tangentT - s1) * r.ny;
-        float tA = r.t0[i], tC = r.t1[i];
-        if (r.back[i]) { float tmp = tA; tA = tC; tC = tmp; }
-        float L = 100f;
-        polySrc[0] = ax; polySrc[1] = ay;
-        polySrc[2] = ax + r.dx * L; polySrc[3] = ay + r.dy * L;
-        polySrc[4] = cx; polySrc[5] = cy;
-        float dax = r.mx + tA * r.nx, day = r.my + tA * r.ny;
-        float dcx = r.mx + tC * r.nx, dcy = r.my + tC * r.ny;
-        polyDst[0] = dax; polyDst[1] = day;
-        polyDst[2] = dax + r.dx * L; polyDst[3] = day + r.dy * L;
-        polyDst[4] = dcx; polyDst[5] = dcy;
-        stripMatrix.setPolyToPoly(polySrc, 0, polyDst, 0, 3);
-    }
 
     private static void fillPath(Path path, float[] xs, float[] ys, int n) {
         path.rewind();

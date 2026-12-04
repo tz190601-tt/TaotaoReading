@@ -124,7 +124,6 @@ public class DiscoverPage extends PageView {
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "发现"));
-        header.addView(Widgets.text(ctx, "从你导入的书源里搜书", Design.TEXT_SUB, Design.textSecondary, false));
         root.addView(header);
 
         // 搜索栏（圆角卡片式）
@@ -399,7 +398,7 @@ public class DiscoverPage extends PageView {
         if (withExplore.isEmpty()) return;
         exploreBox.addView(Widgets.sectionTitle(ctx, "分类入口"));
         for (BookSource s : withExplore) {
-            LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "来自书源的分类浏览");
+            LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "");
             Widgets.rowValue(ctx, row, "");
             row.setOnClickListener(v -> onExploreSourceClicked(s));
             exploreBox.addView(row);
