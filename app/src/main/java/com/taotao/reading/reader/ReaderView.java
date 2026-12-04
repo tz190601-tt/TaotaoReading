@@ -25,6 +25,12 @@ import java.util.List;
  * 点击三分区：左=上一页、右=下一页（内部处理并回调 onPageChanged）、中=onTapZone(1) 呼出菜单。
  * 翻页动画由 ReaderSettings.pageAnim 决定：0=滑动（平移 + 拖动跟手），1=仿真（卷页）。
  *
+ * <p>v1.5.0 起，仿真模式改由 harism/android-pagecurl 的 GL CurlView
+ * 承担绘制与手势（见 {@link GlCurlView}），本 View 在该模式下退居状态源
+ * （glDriven）：分页结果供 GL PageProvider 渲染页图（renderPageBitmap），
+ * 当前页与 GL 侧经 {@link GlPageSync} 双向同步。下述自研卷页实现保留
+ * 在工程中但仿真模式不再走它（OOM 回落与历史测试仍引用）。</p>
+ *
  * <p>仿真卷页（网格曲面，v1.2.0；无筒弯页，v1.4.0）：基准系仍由
  * {@link CurlRoll} 计算，曲面由 {@link CurlMesh} 把整页位图铺成网格
  * 逐顶点嵌入 {@link BendFold} 无筒弯页曲面（三段式：未翻平坦 →
@@ -63,6 +69,15 @@ public class ReaderView extends View {
     private int paperBackEffColor = 0xFFFFFDF8;
     private Listener listener;
     private int topInsetPx = 0; // 顶部安全区（状态栏高度）：页眉与正文一律画在其下方
+
+    // GL 卷页驱动（v1.5.0）：仿真模式由 GlCurlView 承担绘制与手势，本 View
+    // 退居状态源（分页/当前页/进度）。glDriven 时程序化翻页（自动阅读、
+    // TTS 跟随、同步回写）一律即时切页不走 Canvas 动画——动画在 GL 层
+    // 之下不可见，且 animating 标志会拦截后续翻页触发。
+    private boolean glDriven = false;
+    /** 页渲染锁：GL 线程经 PageProvider 调 renderPageBitmap 与 UI 线程的
+     *  分页（repaginate 共用 textPaint 测宽）互斥，避免 Paint 并发使用。 */
+    private final Object pageRenderLock = new Object();
 
     // 动画/拖动状态（滑动与仿真共用 animator/animating）
     private ValueAnimator animator;
@@ -246,6 +261,12 @@ public class ReaderView extends View {
     }
 
     private void repaginate(int keepOffset) {
+        synchronized (pageRenderLock) {
+            repaginateLocked(keepOffset);
+        }
+    }
+
+    private void repaginateLocked(int keepOffset) {
         pageBitmapsDirty = true;
         // 测宽纪律（v1.0.9）：分页测宽（breakText）与缩进测宽必须在
         // letterSpacing=0 的干净状态下进行——残留字距会被 breakText 计入
@@ -342,7 +363,59 @@ public class ReaderView extends View {
         return true;
     }
 
+    /** GL 驱动开关：进入仿真（GL）模式时由宿主打开，离开时关闭（见字段注释）。 */
+    public void setGlDriven(boolean v) {
+        if (v == glDriven) return;
+        glDriven = v;
+        if (v) cancelAnim();
+    }
+
+    public boolean isGlDriven() { return glDriven; }
+
+    /** 即时切页（无动画）：置当前页并走与动画翻页相同的回调/落盘链路。 */
+    private boolean turnPageInstant(int target) {
+        if (pages.isEmpty() || target < 0 || target >= pages.size() || target == currentPage) return false;
+        cancelAnim();
+        currentPage = target;
+        pageBitmapsDirty = true;
+        updateAccessibilityDescription();
+        invalidate();
+        if (listener != null) listener.onPageChanged(currentPage, pages.size());
+        return true;
+    }
+
+    /**
+     * 按索引置当前页（GL 侧翻页后的同步回写入口）：与 jumpToOffset 同语义
+     * 但按页索引而非字符偏移。返回是否真的切了页。
+     */
+    public boolean setCurrentPageIndex(int idx) {
+        return turnPageInstant(idx);
+    }
+
+    /**
+     * 把某页按当前版式渲染成一张与 View 同尺寸的新位图（供 GL PageProvider
+     * 喂纹理）。每次新建、所有权交给调用方（CurlPage.setTexture 接管回收）；
+     * 与分页共用 pageRenderLock 串行化 Paint 使用。无内容/无尺寸/OOM 返回 null。
+     */
+    public Bitmap renderPageBitmap(int idx) {
+        if (idx < 0 || idx >= pages.size() || getWidth() <= 0 || getHeight() <= 0) return null;
+        synchronized (pageRenderLock) {
+            try {
+                Bitmap bmp = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(bmp);
+                drawPageAt(c, idx);
+                return bmp;
+            } catch (OutOfMemoryError e) {
+                return null;
+            }
+        }
+    }
+
     public boolean nextPage() {
+        if (glDriven) {
+            if (pages.isEmpty() || currentPage >= pages.size() - 1) return false;
+            return turnPageInstant(currentPage + 1);
+        }
         if (animating && animator == null) animating = false; // 标志残留但动画器已不存在：自愈，避免翻页被永久拦截
         if (animating) return true; // 动画中忽略重复触发
         if (pages.isEmpty() || currentPage >= pages.size() - 1) return false;
@@ -350,6 +423,10 @@ public class ReaderView extends View {
         return true;
     }
     public boolean prevPage() {
+        if (glDriven) {
+            if (pages.isEmpty() || currentPage <= 0) return false;
+            return turnPageInstant(currentPage - 1);
+        }
         if (animating && animator == null) animating = false; // 同 nextPage 的残留标志自愈
         if (animating) return true;
         if (pages.isEmpty() || currentPage <= 0) return false;

@@ -3,7 +3,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`1.4.1`（versionCode 32），主线分支 `main`
+- 当前版本：`1.5.0`（versionCode 33），主线分支 `main`
+- v1.5.0：仿真翻页正式换装成熟开源实现——并入 harism/android-pagecurl（Apache 2.0）的 OpenGL 卷页：四个核心类（`fi.harism.curl.CurlView/CurlMesh/CurlRenderer/CurlPage`）以原包名逐字节原样并入（零改动，LICENSE/NOTICE 存 `docs/third-party/android-pagecurl/`），只替换「仿真」一种翻页模式的实现，滑动等其他模式与自研 BendFold/CurlMesh 等类全部保留不动（仿真不再走自研路径）。接法：`GlCurlView`（宿主子类）盖在 ReaderView 之上，页图由既有分页体系按页渲染喂纹理（正反共用 + 背面压灰 argb(110,185,185,185)，沿用 CurlSpike 原型定版口径，tao 已真机认可原型效果）；点击冲突以手势网关解决（拖动补发 DOWN 后全程转发原版；点按按三分区：中区呼出菜单、侧区合成快速划页让原版动画翻页、边界页回调切章，与 Canvas 语义一致）。状态同步：ReaderView 仍是分页/进度唯一状态源，GL 索引与阅读器索引经纯逻辑类 `GlPageSync` 决策 + 120ms 轮询/关键点显式同步双向对齐（GL 翻页回写走正常落盘链路；自动阅读/TTS 程序化翻页因原版无动画 API，GL 侧以 setCurrentIndex 跳切跟随，ReaderView 侧改为即时切页）。JVM 自测 38 → 39 类（新增 `GlPageSyncTest`）。注意：本机模拟器 gfxstream 不产帧，GL 卷页视觉无法在模拟器验证，以原型同套渲染的真机验收为准。
 - v1.4.1：只修 v1.4.0 真机翻页三层叠印的根因——画家序错误：v1.4.0 把已翻平铺段画在最前、正面弯曲段（白底不透明）后画盖住它，同一竖带内正向字＋镜像字＋目标页三层叠印（真机录屏实测；审计探针证实平坦区裁剪与网格分界偏差 0px、目标页未透印）。本版只调换画家序为正面弯曲段 → 纸背弯曲段 → 已翻平铺段最后（与离线渲染台顺序一致），并改写 `ReaderView` 类注释里已被证伪的前提（平铺段与弯曲区「仅在轮廓线相接」——实际平铺投影起点 φB=tangentT−R·sin140° 落在正面投影内部，重叠宽 0.643R、平铺段 z 最高，必须最后画）。几何、Θ_MAX 140°、动画、切页时机、阴影参数全部不动。JVM 自测 37 → 38 类（新增 `CurlPainterOrderTest` 钉死重叠区几何事实与画家序要求）。离线渲染台新增生产旧画家序对照帧（复现录屏竖带叠印）与新顺序深拖/角拖/1224×2912 帧复核。
 - v1.4.0：仿真翻页换无筒弯页模型——圆柱整圈卷绕在侧拖中段会立起一根半透明卷筒、卷带文字被压碎并与纸背镜像多层叠印成乱码（真机反馈），本版去掉卷筒：新纯类 `BendFold` 三段式曲面（未翻平坦 → 单段圆弧弯曲，弯曲角上限 Θ=140° 恒不成圈、无垂落段 → 已翻平铺，与圆弧切线连续、投影压缩率约 0.77 镜像字可读）；弯曲半径 R=2.5×现行卷径（随深度连续变化），弧长守恒，tangentT 仍由页角投影跟手约束二分求解，基准系/卷径/手势/完成判定/位图治理与 OOM 回落平面折叠全部不变；`CurlMesh` 网格嵌入改用 BendFold（192×224 不变），绘制分遍改为平铺段 → 正面弯曲段 → 纸背弯曲段。阴影按新几何重新标定：影带长取现行卷径绝对量级 3.2·r（≈127px @720 宽，不随 R 放大——实验按 R 放大到 317px 时平坦区出现宽灰带）、峰值 alpha 0x59，切线根部接触影宽 0.4·R、峰值 0x47，防平铺段浮空感。纸背参数定版不动（弯曲段 alpha 185、平铺段 165、压暗罩 0x10、纸背底灰化 0.16）。几何沿革：条带合成（v1.1.x）→ 圆柱网格曲面（v1.2.0–v1.3.0）→ 无筒弯页网格曲面（v1.4.0）。JVM 自测 36 → 37 类（新增 BendFoldTest；CurlMeshTest 的垂落段/切点断言按新口径改写并注明理由）。离线渲染台以生产几何复跑四帧复核通过（无竖筒、无多层叠印、无新空白带）。
 - v1.3.0：全项目审查与工程化改造（详单见 `AUDIT.md`）——①翻页网格再加密（CurlMesh 128×160 → 192×224，页缘台阶约 6px → 约 3~4px）；②重复代码收敛：Epub/Txt 导入共用的 Uri 全量读取统一到 `util/IoFiles`（带上限与关闭语义，新增 IoFilesTest 钉住契约）；③ReaderActivity 的限高滚动容器抽为独立类 `BoundedScrollView`；④异常纪律：下载节流 sleep 恢复中断标志；⑤安全收紧：登录 WebView 禁止 file:// / content:// 访问并显式禁止混合内容；⑥构建卫生：删除 v1.1.0–v1.2.0 的历史版本构建脚本（只保留当前版脚本与统一入口）；⑦文档纠偏：本 README 三处与实现脱节的旧述（翻页模型、搜索预算、主题构成）已同步。JVM 自测 35 → 36 类。行为与数据语义不变的内部项已直接修复；涉及行为/默认值的 6 项列入 AUDIT.md 待拍板，未擅自更改。
@@ -35,7 +36,7 @@
 ### 阅读器
 - TXT 导入与智能分章；EPUB 导入解析。
 - Canvas 排版分页、翻页动画、点击分区与阅读进度。
-- 仿真翻页为网格曲面弯页（v1.2.0 起网格化，v1.4.0 起无筒弯页，模型沿革见版本条目）：当前页/目标页预渲染离屏图，当前页位图铺成 192×224 网格（v1.3.0 加密），顶点按 CurlRoll 基准系的 BendFold 无筒弯页曲面（三段式：未翻平坦 → 单段圆弧弯曲 Θ≤140° → 已翻平铺，弧长守恒、弯曲半径 2.5×卷径随拖动深度连续变化）嵌入后由 drawBitmapMesh 分遍合成；纸背为同材料镜像（弯曲段 alpha 185、平铺段 165）而非透印；回翻时上一页在当前页让出的区域平铺展开。平面折叠（PageCurlGeometry）保留为 OOM 回落。
+- 仿真翻页自 v1.5.0 起为 harism/android-pagecurl 的 OpenGL 卷页（圆柱卷曲 + 动态扫描线网格细分 + GL 深度排序；集成方式见 v1.5.0 版本条目）。此前自研的网格曲面弯页（v1.2.0 起网格化、v1.4.0 起无筒弯页 BendFold）代码保留在工程中但仿真模式不再使用：当前页/目标页预渲染离屏图，当前页位图铺成 192×224 网格，顶点按 CurlRoll 基准系的 BendFold 无筒弯页曲面（三段式：未翻平坦 → 单段圆弧弯曲 Θ≤140° → 已翻平铺）嵌入后由 drawBitmapMesh 分遍合成；平面折叠（PageCurlGeometry）保留为 OOM 回落。
 - 卷页离屏位图在动画结束后只保留当前页一张；分配失败时本次内容周期自动回落直绘，避免逐帧重复 OOM。
 - 正文排版两端对齐：非段末行把剩余宽度均摊进字距撑满版心，左右留白严格对称；段末行左对齐自然收尾。字距按 Android 的 em 语义由纯类 Justify 计算（单 gap 上限 0.30em，超限放弃对齐），测宽前强制清零字距，杜绝行尾溢出切字（v1.0.9 修复 v1.0.7 起把 px 当字距单位的放大 bug）。
 - 新装默认仿真卷页；存量翻页模式原样保留，不再强制覆盖用户偏好。仿真模式下手指在页面任意位置横向拖动均可起卷，卷轴锚点跟随起拖高度并向最近边缘轻微自然收束，竖向拖动不触发翻页。
@@ -91,14 +92,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 38 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 39 个零框架 JVM 自测类，由 build.ps1 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 38 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 39 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```
@@ -108,6 +109,10 @@ teststubs/                    # 自测专用的最小 Android 功能桩，不进
 ## 合规
 
 不内置任何书源、不提供书源合集；书源由用户自行导入。应用定位为纯阅读工具。
+
+## 第三方致谢与许可证
+
+- **android-pagecurl**（Harri Sarsa / harism，https://github.com/harism/android-pagecurl）：仿真翻页的 OpenGL 卷页实现，v1.5.0 起并入。四个核心类以原包名 `fi.harism.curl` 逐字节原样收录于 `app/src/main/java/fi/harism/curl/`（本项目未作任何改动；宿主适配在 `com.taotao.reading.reader.GlCurlView` 等自有类中）。许可证 **Apache License 2.0**，全文与 NOTICE 存于 `docs/third-party/android-pagecurl/`。
 
 ## 文档
 

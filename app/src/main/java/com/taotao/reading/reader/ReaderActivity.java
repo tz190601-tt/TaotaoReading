@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -54,6 +55,9 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Prefs;
 import com.taotao.reading.util.ReplaceRules;
 
+import fi.harism.curl.CurlPage;
+import fi.harism.curl.CurlView;
+
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -85,6 +89,39 @@ public class ReaderActivity extends Activity {
 
     private BlurTarget blurTarget;
     private ReaderView readerView;
+
+    // ---- GL 卷页（v1.5.0，harism/android-pagecurl）：仿真模式专用 ----
+    // ReaderView 仍是分页/进度状态源；GlCurlView 只承担绘制与手势，
+    // 两侧索引经 GlPageSync + 120ms 轮询/关键点显式同步保持一致。
+    private GlCurlView glView;
+    private CurlView.PageProvider glProvider;
+    private final GlPageSync glSync = new GlPageSync();
+    private final Handler glHandler = new Handler(Looper.getMainLooper());
+    private boolean glActive = false;
+    private boolean glPolling = false;
+    private final Runnable glTick = new Runnable() {
+        @Override public void run() {
+            if (!alive() || settings == null
+                    || settings.pageAnim != ReaderSettings.PAGE_ANIM_CURL) {
+                glPolling = false;
+                return;
+            }
+            refreshGlMode();
+            syncGlNow();
+            glHandler.postDelayed(this, 120);
+        }
+    };
+
+    private void ensureGlPolling() {
+        if (glPolling) return;
+        glPolling = true;
+        glHandler.postDelayed(glTick, 120);
+    }
+
+    private void stopGlPolling() {
+        glPolling = false;
+        glHandler.removeCallbacks(glTick);
+    }
     private GlassBar topBar, bottomBar;
     private TextView titleTv, chapterTv;
     private TextView progressChapterTv, progressPercentTv;
@@ -234,6 +271,47 @@ public class ReaderActivity extends Activity {
                 scheduleAutoRead();
             }
         });
+
+        // GL 卷页层（v1.5.0）：盖在 ReaderView 之上，仅仿真模式可见。
+        // ReaderView 保持可见垫底（静态当前页，供玻璃栏采样与模式切换衔接），
+        // 触摸由 GL 层全量消费不穿透。页图由 readerView 的分页体系渲染。
+        glView = new GlCurlView(this);
+        glView.setVisibility(View.GONE);
+        glView.setHost(new GlCurlView.Host() {
+            @Override public void onTapZone(int zone) {
+                // 与 ReaderView 的点击分区同语义同去向
+                if (zone == 1) toggleMenu();
+                else if (zone == 2) nextChapter();
+                else if (zone == 0) prevChapter(true);
+            }
+            @Override public int pageCount() { return readerView.getPageCount(); }
+        });
+        glProvider = new CurlView.PageProvider() {
+            @Override public int getPageCount() { return readerView.getPageCount(); }
+            @Override public void updatePage(CurlPage page, int width, int height, int index) {
+                Bitmap bmp = readerView.renderPageBitmap(index);
+                if (bmp == null) {
+                    // 兜底纯色页（纸色）：尺寸对齐 GL 要求，避免纹理为空
+                    bmp = Bitmap.createBitmap(Math.max(1, width), Math.max(1, height),
+                            Bitmap.Config.ARGB_8888);
+                    bmp.eraseColor(settings.bgColor());
+                }
+                page.setTexture(bmp, CurlPage.SIDE_BOTH);
+                // 纸背压灰：沿用原型 CurlSpike 的定版口径（tao 真机认可）
+                page.setColor(android.graphics.Color.argb(110, 185, 185, 185), CurlPage.SIDE_BACK);
+            }
+        };
+        glView.setPageProvider(glProvider);
+        glView.setSizeChangedObserver(new CurlView.SizeChangedObserver() {
+            @Override public void onSizeChanged(int w, int h) {
+                glView.setViewMode(CurlView.SHOW_ONE_PAGE);
+                // 边距 0：页图即整屏（页眉页脚已画进页图），与 Canvas 阅读形态一致；
+                // 原型的 5%/4% 是独立演示的留白，正式阅读不用
+                glView.setMargins(0f, 0f, 0f, 0f);
+            }
+        });
+        glView.setBackgroundColor(settings.bgColor());
+        blurTarget.addView(glView, new FrameLayout.LayoutParams(-1, -1));
 
         // 顶栏
         topBar = new GlassBar(this);
@@ -643,9 +721,74 @@ public class ReaderActivity extends Activity {
         updateProgressUi();
         saveProgress();
         scheduleAutoRead();
+        refreshGlContent();
         if (pendingTts) {
             pendingTts = false;
             beginTts(0); // 自动续读 / 手动切章续读：新章一律从第 0 片开始
+        }
+    }
+
+    // ---------- GL 卷页管理（v1.5.0） ----------
+
+    /** 仿真模式且已有分页内容、ReaderView 已有尺寸时，GL 层应激活。 */
+    private boolean glShouldBeActive() {
+        return settings != null && settings.pageAnim == ReaderSettings.PAGE_ANIM_CURL
+                && readerView != null && readerView.getPageCount() > 0
+                && readerView.getWidth() > 0;
+    }
+
+    /**
+     * 按当前模式/内容刷新 GL 层激活状态（幂等）：进入时 PUSH 阅读器当前页
+     * 给 GL；退出前先 PULL 回写索引再隐藏暂停，进度不丢。轮询与各变更点共用。
+     */
+    private void refreshGlMode() {
+        if (glView == null) return;
+        boolean want = glShouldBeActive();
+        if (want && !glActive) {
+            glActive = true;
+            readerView.setGlDriven(true);
+            glSync.reset();
+            glView.setBackgroundColor(settings.bgColor());
+            glView.setVisibility(View.VISIBLE);
+            glView.onResume();
+            glView.setPageProvider(glProvider); // 重置 GL 索引并重取纹理，随后同步 PUSH
+            syncGlNow();
+            ensureGlPolling();
+        } else if (!want && glActive) {
+            syncGlNow();
+            glActive = false;
+            readerView.setGlDriven(false);
+            glView.setVisibility(View.GONE);
+            glView.onPause();
+        } else if (want) {
+            ensureGlPolling();
+        }
+    }
+
+    /** 内容或版式已变（切章/设置生效）：GL 激活时重取全部纹理并重新对齐索引。 */
+    private void refreshGlContent() {
+        if (glView == null) return;
+        refreshGlMode();
+        if (!glActive) return;
+        glSync.reset();
+        glView.setBackgroundColor(settings.bgColor());
+        glView.setPageProvider(glProvider);
+        syncGlNow();
+    }
+
+    /**
+     * 一轮索引同步（决策见 GlPageSync）：PUSH = 阅读器页索引设给 GL
+     * （setCurrentIndex 跳切，原版无程序化动画 API）；PULL = GL 索引回写
+     * 阅读器，走 setCurrentPageIndex 的正常回调链（进度落盘/页码刷新）。
+     */
+    private void syncGlNow() {
+        if (!glActive || glView == null) return;
+        GlPageSync.Action a = glSync.decide(glView.getCurrentIndex(),
+                readerView.getCurrentPageIndex(), readerView.getPageCount());
+        if (a == GlPageSync.Action.PUSH_TO_GL) {
+            glView.setCurrentIndex(glSync.targetIndex());
+        } else if (a == GlPageSync.Action.PULL_FROM_GL) {
+            readerView.setCurrentPageIndex(glSync.targetIndex());
         }
     }
 
@@ -706,16 +849,24 @@ public class ReaderActivity extends Activity {
             recreate();
             return;
         }
+        if (glView != null && glActive) glView.onResume();
+        refreshGlMode();
     }
 
     @Override protected void onPause() {
         super.onPause();
+        // 先把 GL 索引回写阅读器再落盘，避免 GL 里翻的页进度丢失
+        syncGlNow();
+        if (glView != null && glActive) glView.onPause();
+        stopGlPolling();
         // 自动阅读是前台行为：切后台即停（TTS 按既有设计继续，不受影响）
         if (autoReadOn) setAutoRead(false);
         saveProgress();
     }
 
     @Override protected void onDestroy() {
+        stopGlPolling();
+        if (glView != null) { try { glView.onPause(); } catch (Exception ignored) {} }
         autoReadHandler.removeCallbacks(autoReadTick);
         settingsChangeHandler.removeCallbacks(settingsApplyRunnable);
         autoReadOn = false;
@@ -1538,5 +1689,6 @@ public class ReaderActivity extends Activity {
             if (ttsBar != null) ttsBar.setup(blurTarget, settings.isDark(), true);
         } catch (Exception ignored) {}
         updateProgressUi();
+        refreshGlContent();
     }
 }
