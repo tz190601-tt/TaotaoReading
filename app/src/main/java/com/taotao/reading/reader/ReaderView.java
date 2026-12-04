@@ -806,12 +806,17 @@ public class ReaderView extends View {
      * 让出的区域平铺展开。
      *
      * <p>绘制顺序：底层目标页 → 当前页未翻平坦区（裁剪跟随切线
-     * tangentT，BendFold 口径）→ 弯页的投影 → 已翻平铺段 → 正面
-     * 弯曲段 → 纸背弯曲段。纸背两段各走「纸色打底 → 镜像内容 →
+     * tangentT，BendFold 口径）→ 弯页的投影 → 正面弯曲段 → 纸背
+     * 弯曲段 → 已翻平铺段。纸背两段各走「纸色打底 → 镜像内容 →
      * 极薄压暗」三遍（平铺段 FLAT_ALPHA、弯曲段 BACK_ALPHA）。
-     * 顺序由遮挡关系决定，见 {@link CurlMesh} 类注释：无筒模型没有
-     * 垂落段与回落段，平铺段投影落在轮廓线角侧、与弯曲区仅在
-     * 轮廓线相接，先画不被盖错；纸背弯曲段最靠读者，最后画。
+     * 顺序由遮挡关系决定，见 {@link CurlMesh} 类注释：平铺段起点在
+     * 弧末端 θ=Θ 处，投影 φB=tangentT−R·sinΘ，落在正面弯曲段投影
+     * [tangentT−R, tangentT] 内部 0.357R 处，两段在 [φB, tangentT]
+     *（宽 0.643R）重叠；平铺段 z 自 R·(1−cosΘ)≈1.766R 起沿 40° 斜
+     * 面继续升高，在重叠区恒高于正面段（z≤R·(1−cosΘ)），因此平铺
+     * 段 z 最高，必须最后画。v1.4.0 曾把它画在最前、正面遍（白底
+     * 不透明）后画盖住它，真机录屏上同一竖带内正向字＋镜像字＋
+     * 目标页三层叠印，根因即在此；不要把平铺遍移回前面。
      * 每遍用一份顶点数组：非本遍顶点折叠到同行最近的本遍顶点，
      * 含异类顶点的单元退化成边界细条，各遍在分界处严丝合缝；
      * 平坦区顶点在正面遍同样折叠（已由裁剪直绘承担），避免正面
@@ -829,15 +834,16 @@ public class ReaderView extends View {
         drawRollShadow(canvas, mesh, true);
         fillMeshColors();
         ensureSolidBmp();
-        // 已翻平铺段（投影在轮廓线角侧，最先画）
-        drawBackPass(canvas, PASS_FLAT);
         // 正面弯曲段（不含平坦区）
         buildPassVerts(frontVerts, PASS_FRONT);
         meshPaint.setAlpha(255);
         canvas.drawBitmapMesh(curPageBmp, CurlMesh.COLS, CurlMesh.ROWS,
                 frontVerts, 0, meshColors, 0, meshPaint);
-        // 纸背弯曲段（镜像文字由曲面折返的几何自然产生，最靠读者，最后画）
+        // 纸背弯曲段（镜像文字由曲面折返的几何自然产生）
         drawBackPass(canvas, PASS_BACK_ROLL);
+        // 已翻平铺段（z 最高，最后画：见类注释；v1.4.0 画在最前被
+        // 正面遍盖住，是真机三层叠印的根因，勿移回）
+        drawBackPass(canvas, PASS_FLAT);
         meshPaint.setAlpha(255);
     }
 
