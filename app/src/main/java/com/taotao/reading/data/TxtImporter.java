@@ -4,8 +4,8 @@ import android.content.Context;
 import android.net.Uri;
 
 import com.taotao.reading.reader.ChapterSplitter;
+import com.taotao.reading.util.IoFiles;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -45,7 +45,7 @@ public final class TxtImporter {
         Context app = ctx.getApplicationContext();
 
         // 1) 读取全部字节（带大小上限）
-        byte[] bytes = readAll(app, uri);
+        byte[] bytes = IoFiles.readAllBytes(app, uri, MAX_BYTES);
 
         // 2) 编码探测并解码
         Decoded decoded = decode(bytes);
@@ -127,28 +127,6 @@ public final class TxtImporter {
 
     // ------------------------------------------------------------------ 内部
 
-    private static byte[] readAll(Context ctx, Uri uri) throws Exception {
-        InputStream in = ctx.getContentResolver().openInputStream(uri);
-        if (in == null) {
-            throw new Exception("无法打开文件: " + uri);
-        }
-        try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[64 * 1024];
-            long total = 0;
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                total += n;
-                if (total > MAX_BYTES) {
-                    throw new Exception("文件过大，超过 50MB 上限");
-                }
-                baos.write(buf, 0, n);
-            }
-            return baos.toByteArray();
-        } finally {
-            in.close();
-        }
-    }
 
     private static class Decoded {
         String text;

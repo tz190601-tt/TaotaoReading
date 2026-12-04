@@ -149,24 +149,6 @@ public class ReaderActivity extends Activity {
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
-    private static final class BoundedScrollView extends ScrollView {
-        private final int maxHeightPx;
-
-        BoundedScrollView(Context context, int maxHeightPx) {
-            super(context);
-            this.maxHeightPx = maxHeightPx;
-            setFillViewport(false);
-            setVerticalScrollBarEnabled(true);
-            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        }
-
-        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-            int bounded = Math.min(getMeasuredHeight(), maxHeightPx);
-            setMeasuredDimension(getMeasuredWidth(), bounded);
-        }
-    }
-
     private boolean alive() { return !isFinishing() && !isDestroyed(); }
 
     /** 阅读主题主文字色：ReaderSettings 无 textColor 方法，用其主题文字色 fgColor()。 */

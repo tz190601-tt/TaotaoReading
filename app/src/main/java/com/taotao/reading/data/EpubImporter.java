@@ -10,6 +10,8 @@ import org.jsoup.nodes.Node;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.parser.Parser;
 
+import com.taotao.reading.util.IoFiles;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -598,7 +600,7 @@ public final class EpubImporter {
         Context app = ctx.getApplicationContext();
 
         // 1) 读取全部字节（带大小上限）
-        byte[] bytes = readAll(app, uri);
+        byte[] bytes = IoFiles.readAllBytes(app, uri, MAX_BYTES);
 
         // 2) 纯 JVM 解析（失败在此抛出，尚未落库无需回滚）
         ParsedBook parsed = parse(bytes);
@@ -710,28 +712,6 @@ public final class EpubImporter {
 
     // ------------------------------------------------------------------ 内部
 
-    private static byte[] readAll(Context ctx, Uri uri) throws Exception {
-        InputStream in = ctx.getContentResolver().openInputStream(uri);
-        if (in == null) {
-            throw new Exception("无法打开文件: " + uri);
-        }
-        try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[64 * 1024];
-            long total = 0;
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                total += n;
-                if (total > MAX_BYTES) {
-                    throw new Exception("文件过大，超过 50MB 上限");
-                }
-                baos.write(buf, 0, n);
-            }
-            return baos.toByteArray();
-        } finally {
-            in.close();
-        }
-    }
 
     /** 去掉文件名扩展名（最后一个 '.' 之后的部分）；无扩展名或为空时给默认名。 */
     private static String stripExtension(String displayName) {

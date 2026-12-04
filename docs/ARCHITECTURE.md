@@ -40,3 +40,56 @@
 ## 合规
 
 不内置任何书源、不提供书源合集；书源由用户自行导入。应用定位为阅读工具。
+
+## 现状架构（v1.3.0 审查基线，2026-12-04）
+
+> 上文是立项方案；本节记录实现现状，供后续维护对齐。方案与现状的主要分歧：
+> 玻璃材质三档设置项已于 v1.2.0 按产品定版取消（恒开液态玻璃）；主题由五档
+> 收敛为「晴空」一套 + 独立夜间模式；翻页仿真模型已经历条带（v1.1.x）→
+> 网格曲面（v1.2.0）两代，本节按网格一代描述。
+
+### 模块图（包 → 职责 → 关键类）
+
+```
+MainActivity（四 Tab 容器 + 启动迁移）
+├─ ui        页面与组件：BookshelfPage / DiscoverPage / SourcesPage / MinePage、
+│            BookDetailActivity、ThemeActivity、ReplaceRulesActivity、
+│            SourceLoginActivity（WebView 登录）、Design（视觉常量）、
+│            AppThemes（主题注册表 + 存量迁移）、Widgets / GlassDialog / Icons
+├─ reader    阅读器：ReaderActivity（生命周期/菜单/TTS 编排）+ ReaderView
+│            （排版绘制与翻页合成）、Paginator / ChapterSplitter / Justify（纯类）、
+│            CurlGesture → CurlRoll（基准几何）→ CurlMesh（网格曲面，纯类）、
+│            PageCurlGeometry（OOM 回落平面折叠）、ReaderSettings、TtsPlayer
+├─ source    书源引擎：SourceEngine（抓取编排）、AnalyzeRule（规则分发）、
+│            JsEngine（Rhino 沙箱）、CharsetDecider（解码择优，纯类）、
+│            SearchRanker（纯类）、SourceChanger / LoginUrlResolver
+├─ data      数据层：DbHelper（SQLite）、BookDao / SourceDao / ReplaceDao、
+│            ContentCache / DownloadedStore、BookDownloader（单线程串行下载）、
+│            TxtImporter / EpubImporter（共用 util/IoFiles 读 Uri）
+├─ glass     液态玻璃：vendor BlurView 家族（glass.blur）+ GlassBar /
+│            GlassTabBar / GlassHelper / TabIconBounce（纯类）
+└─ util      基础设施：App（双线程池：io / searchIo）、Http（HttpURLConnection
+             封装：编码择优、Cookie、重定向、16MB 上限）、Json（自研解析）、
+             SourceCookies、Prefs、FriendlyError、IoFiles、Dimen 等
+```
+
+### 关键链路
+
+- **搜索**：DiscoverPage → App.searchIo 扇出 → SourceEngine.search（单源 8s
+  请求超时 / 12s JS 预算）→ 每批结果回主线程经 SearchRanker 流式重排 →
+  25s 看门狗或「免登录源全回 + 已有精确匹配」提前收尾。
+- **正文**：ReaderActivity → 按「永久下载（DownloadedStore）> 临时缓存
+  （ContentCache）> 在线抓取（SourceEngine.fetchContent）」取章 → Paginator
+  分页 → ReaderView 绘制；进度经 BookDao.updateProgress 落库。
+- **仿真翻页**：触摸 → CurlGesture（手势/角部锚定）→ CurlRoll.compute
+  （折线、卷径、切点）→ CurlMesh.compute（192×224 网格顶点曲面嵌入 +
+  逐顶点 facing/明暗）→ ReaderView.drawCurlMesh 分遍 drawBitmapMesh 合成；
+  位图分配失败置 curlBitmapsDisabled，本次内容周期回落 PageCurlGeometry。
+- **登录**：SourcesPage → SourceLoginActivity（WebView，JS/DOM 开、
+  file/content 访问关）→ CookieManager 同步到 SourceCookies（per-source
+  持久化）→ Http 请求自动携带并滚动吸收 Set-Cookie。
+
+### 审查决策记录
+
+v1.3.0 全项目审查的发现、修复与待拍板项见工程根目录 `AUDIT.md`；
+产品级定稿决策见 `docs/DECISIONS.md`（图标、默认翻页等红线以该文件为准）。

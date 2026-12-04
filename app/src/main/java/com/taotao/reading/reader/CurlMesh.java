@@ -45,15 +45,18 @@ package com.taotao.reading.reader;
 public final class CurlMesh {
 
     /**
-     * 网格列数（沿页面宽）：单元约 5.6px。v1.2.0 收尾由 48 两次加密：
+     * 网格列数（沿页面宽）：单元约 3.75px。v1.2.0 收尾由 48 两次加密：
      * 卷径下限只有约 40px，48 列时整个卷面投影带仅约 5 列、正/背分界
      * 三角形相对卷面过大，逐片归类在分界处交错且明暗呈明显刻面；
      * 128 列后卷面一周可分到 40+ 个单元，分界误差与刻面都压到亚像素级，
-     * 页缘投影边界的台阶也降到约 6px。
+     * 页缘投影边界的台阶降到约 6px。v1.3.0 审查再加密到 192 列：
+     * 台阶进一步降到约 3~4px（drawBitmapMesh 规则网格的固有下限，
+     * 无法根除，见 AUDIT.md 渲染核查节）；顶点总数 43,425 仍在
+     * drawBitmapMesh 的 65,536 上限内，绘制数组全部预分配、无帧内分配。
      */
-    public static final int COLS = 128;
-    /** 网格行数（沿页面高）：单元约 8px，斜向折线时弧长向分辨率由行列共同决定。 */
-    public static final int ROWS = 160;
+    public static final int COLS = 192;
+    /** 网格行数（沿页面高）：单元约 5.7px，斜向折线时弧长向分辨率由行列共同决定。 */
+    public static final int ROWS = 224;
     public static final int VERTS = (COLS + 1) * (ROWS + 1);
 
     /** 纸背卷面内容不透明度（v1.2.0 沿用 v1.1.5 A/B 定版：185，笔画保深墨色、虚只来自透印）。 */

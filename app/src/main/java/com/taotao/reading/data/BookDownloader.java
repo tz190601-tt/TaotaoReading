@@ -176,7 +176,10 @@ public final class BookDownloader {
                         ok = store.put(book.id, idx, ch.url, txt);
                     }
                     if (fromNetwork) {
-                        try { Thread.sleep(FETCH_GAP_MS); } catch (InterruptedException ignored) {}
+                        try { Thread.sleep(FETCH_GAP_MS); } catch (InterruptedException e) {
+                            // 恢复中断标志，让外层取消检查能及时停下（v1.3.0 审查）
+                            Thread.currentThread().interrupt();
+                        }
                     }
                 } catch (Exception e) {
                     ok = false;

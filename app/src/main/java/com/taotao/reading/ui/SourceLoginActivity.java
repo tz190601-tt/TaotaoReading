@@ -104,6 +104,12 @@ public class SourceLoginActivity extends Activity {
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
+        // 安全收紧（v1.3.0 审查）：登录页只走 http/https，禁止 file:// 与
+        // content:// 访问，防止恶意书源把 loginUrl 指向本地文件；混合内容
+        // 维持平台默认的从不允许（显式写明防 targetSdk 升级后默认漂移）。
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
         ws.setSupportZoom(true);
