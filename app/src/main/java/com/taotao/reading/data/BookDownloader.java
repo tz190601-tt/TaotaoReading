@@ -2,14 +2,23 @@ package com.taotao.reading.data;
 
 import android.content.Context;
 
+import com.taotao.reading.source.BackupSourcePicker;
+import com.taotao.reading.source.BookDetail;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.ChapterAlign;
+import com.taotao.reading.source.ChapterQuality;
+import com.taotao.reading.source.SearchBook;
+import com.taotao.reading.source.SourceChanger;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.source.TocItem;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.FriendlyError;
+import com.taotao.reading.util.Prefs;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,6 +30,13 @@ import java.util.concurrent.Executors;
  * 已下载章跳过、临时缓存命中直接转存，都不发网络请求；单章失败只记录
  * 章下标并继续，绝不整本作废；可取消，取消后已下章节保留，下次续下。
  * 回调一律切主线程。进程级单例（同一时刻只下一本书）。</p>
+ *
+ * <p>v1.6.0 多源交叉校验（开关 {@link #PREF_KEY_CROSS_CHECK}，默认开）：
+ * 开启时下载前从其他已启用书源解析同一本书（选取见
+ * {@link BackupSourcePicker}，目录对齐见 {@link ChapterAlign}），
+ * 每章主源之外再抓 1–2 个备用源同章，按洁净度整章选优
+ * （{@link ChapterQuality}）后存胜出原文；备用解析/抓取失败一律
+ * 静默回退主源，绝不阻塞下载。关闭时行为与 v1.5.3 完全一致。</p>
  */
 public final class BookDownloader {
 
@@ -36,6 +52,24 @@ public final class BookDownloader {
         public boolean cancelled;
         /** 整本级失败的人话原因（书源不存在/目录拉取失败等）；null 表示流程正常结束。 */
         public String error;
+        /** 本轮是否实际启用了多源交叉校验（至少解析出一个备用源）。 */
+        public boolean crossChecked;
+        /** 交叉校验计数（仅统计本轮成功存下的章）：主源胜出章数。 */
+        public int mainWins;
+        /** 交叉校验计数：备用源胜出章数。 */
+        public int backupWins;
+        /** 交叉校验计数：仅主源可得（无备用候选）的章数。 */
+        public int mainOnly;
+    }
+
+    /** 「多源交叉校验」开关的 Prefs 键（「我的 → 下载」里拨动），默认开。 */
+    public static final String PREF_KEY_CROSS_CHECK = "cross_check_download";
+
+    /** 一个已解析就绪的备用源通道：书源 + 其目录 + 对齐到主目录的下标表。 */
+    private static final class BackupChannel {
+        BookSource source;
+        List<TocItem> toc;
+        int[] align;
     }
 
     /** 相邻两次网络抓取的最小间隔（毫秒）：串行 + 限速，不把源站打挂。 */
@@ -154,6 +188,18 @@ public final class BookDownloader {
             store.saveMeta(book.id, total, done, DownloadedStore.STATUS_DOWNLOADING, failed);
             notifyProgress(book.id, done, total, 0);
 
+            // v1.6.0：交叉校验准备（开关关或无待下章节时跳过，行为同旧版）；
+            // 解析失败整体静默回退纯主源下载
+            List<BackupChannel> backups = new ArrayList<BackupChannel>();
+            if (!queue.isEmpty()
+                    && Prefs.getBool(ctx, PREF_KEY_CROSS_CHECK, true)) {
+                backups = prepareBackups(ctx, book, src, chapters);
+            }
+            result.crossChecked = !backups.isEmpty();
+            int mainWins = 0;
+            int backupWins = 0;
+            int mainOnly = 0;
+
             long lastNotify = System.currentTimeMillis();
             for (int idx : queue) {
                 if (cancelRequested) {
@@ -163,22 +209,69 @@ public final class BookDownloader {
                 Chapter ch = chapters.get(idx);
                 boolean ok = false;
                 try {
-                    String txt = ch.url == null ? null : cache.get(ch.url);
-                    boolean fromNetwork = false;
-                    if (txt == null || txt.isEmpty()) {
-                        if (ch.url == null || ch.url.isEmpty()) {
-                            throw new Exception("章节地址为空");
+                    // 主源正文：缓存优先、其次网络（与旧版同口径）；
+                    // 抓取异常不直接判失败——交叉校验开启时备用源还能兜底
+                    String mainTxt = ch.url == null ? null : cache.get(ch.url);
+                    if ((mainTxt == null || mainTxt.isEmpty())
+                            && ch.url != null && !ch.url.isEmpty()) {
+                        try {
+                            mainTxt = SourceEngine.fetchContent(src, ch.url);
+                            gapSleep();
+                        } catch (Exception ignored) {
+                            mainTxt = null;
                         }
-                        txt = SourceEngine.fetchContent(src, ch.url);
-                        fromNetwork = true;
                     }
-                    if (txt != null && !txt.isEmpty()) {
-                        ok = store.put(book.id, idx, ch.url, txt);
+                    String winTxt = mainTxt;
+                    String winUrl = ch.url;
+                    int winKind = 0; // 0=未定/纯主源 1=主源胜出 2=备用胜出 3=仅主源可得
+                    if (!backups.isEmpty()) {
+                        List<ChapterQuality.Candidate> cands =
+                                new ArrayList<ChapterQuality.Candidate>();
+                        List<String> candUrls = new ArrayList<String>();
+                        if (mainTxt != null && !mainTxt.isEmpty()) {
+                            cands.add(new ChapterQuality.Candidate(mainTxt, true));
+                            candUrls.add(ch.url);
+                        }
+                        boolean gotBackup = false;
+                        for (BackupChannel b : backups) {
+                            int bi = idx < b.align.length ? b.align[idx] : -1;
+                            if (bi < 0 || bi >= b.toc.size()) {
+                                continue;
+                            }
+                            TocItem item = b.toc.get(bi);
+                            if (item.url == null || item.url.isEmpty()) {
+                                continue;
+                            }
+                            String bt = null;
+                            try {
+                                bt = SourceEngine.fetchContent(b.source, item.url);
+                                gapSleep();
+                            } catch (Exception ignored) {
+                                bt = null; // 单个备用源单章失败：静默跳过
+                            }
+                            if (bt != null && !bt.isEmpty()) {
+                                cands.add(new ChapterQuality.Candidate(bt, false));
+                                candUrls.add(item.url);
+                                gotBackup = true;
+                            }
+                        }
+                        if (!cands.isEmpty()) {
+                            int w = ChapterQuality.pickBest(cands);
+                            winTxt = cands.get(w).text;
+                            winUrl = candUrls.get(w);
+                            winKind = !gotBackup ? 3 : (cands.get(w).main ? 1 : 2);
+                        }
                     }
-                    if (fromNetwork) {
-                        try { Thread.sleep(FETCH_GAP_MS); } catch (InterruptedException e) {
-                            // 恢复中断标志，让外层取消检查能及时停下（v1.3.0 审查）
-                            Thread.currentThread().interrupt();
+                    if (winTxt != null && !winTxt.isEmpty()) {
+                        ok = store.put(book.id, idx, winUrl, winTxt);
+                    }
+                    if (ok && result.crossChecked) {
+                        if (winKind == 1) {
+                            mainWins++;
+                        } else if (winKind == 2) {
+                            backupWins++;
+                        } else {
+                            mainOnly++;
                         }
                     }
                 } catch (Exception e) {
@@ -198,6 +291,9 @@ public final class BookDownloader {
                 }
             }
 
+            result.mainWins = mainWins;
+            result.backupWins = backupWins;
+            result.mainOnly = mainOnly;
             result.done = Math.min(total, store.count(book.id));
             result.failed = failed;
             int status = result.cancelled
@@ -227,6 +323,88 @@ public final class BookDownloader {
                 App.onMain(() -> l.onFinished(book.id, r));
             }
         }
+    }
+
+    /** 两次网络抓取之间的礼貌间隔；被中断时恢复中断标志（v1.3.0 审查口径）。 */
+    private void gapSleep() {
+        try {
+            Thread.sleep(FETCH_GAP_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * 交叉校验准备：按 {@link BackupSourcePicker} 选出备用源，逐个搜索同一本书
+     * （{@link SourceChanger#rank} 按书名归一化相等/作者相符打分取最佳）、
+     * 抓详情与目录、与主目录对齐。任一备用源解析失败只跳过该源；
+     * 整体异常返回已就绪的部分（可为空），绝不抛出。
+     */
+    private List<BackupChannel> prepareBackups(Context ctx, Book book,
+                                               BookSource mainSrc, List<Chapter> chapters) {
+        List<BackupChannel> out = new ArrayList<BackupChannel>();
+        try {
+            List<SourceDao.SourceRow> rows = new SourceDao(ctx).listAll();
+            List<BackupSourcePicker.SourceInfo> infos =
+                    new ArrayList<BackupSourcePicker.SourceInfo>();
+            Map<String, SourceDao.SourceRow> byUrl =
+                    new HashMap<String, SourceDao.SourceRow>();
+            int ord = 0;
+            for (SourceDao.SourceRow r : rows) {
+                if (r == null || !r.enabled || r.rawJson == null || r.url == null) {
+                    continue;
+                }
+                infos.add(new BackupSourcePicker.SourceInfo(r.name, r.url, r.group, ord++));
+                byUrl.put(r.url, r);
+            }
+            List<BackupSourcePicker.SourceInfo> picked = BackupSourcePicker.pick(
+                    infos, mainSrc == null ? "" : mainSrc.bookSourceName, book.sourceUrl);
+            List<String> mainTitles = new ArrayList<String>();
+            for (Chapter c : chapters) {
+                mainTitles.add(c.title);
+            }
+            String keyword = book.name == null ? "" : book.name;
+            for (BackupSourcePicker.SourceInfo info : picked) {
+                if (cancelRequested) {
+                    break;
+                }
+                try {
+                    SourceDao.SourceRow row = byUrl.get(info.url);
+                    if (row == null) {
+                        continue;
+                    }
+                    BookSource bsrc = BookSource.parse(row.rawJson);
+                    List<SearchBook> found = SourceEngine.search(bsrc, keyword);
+                    List<SourceChanger.Scored> ranked =
+                            SourceChanger.rank(found, book.name, book.author, book.sourceUrl);
+                    if (ranked.isEmpty()) {
+                        continue;
+                    }
+                    SearchBook best = ranked.get(0).book;
+                    BookDetail detail = SourceEngine.fetchDetail(bsrc, best);
+                    String tocUrl = detail.tocUrl != null && !detail.tocUrl.isEmpty()
+                            ? detail.tocUrl : detail.bookUrl;
+                    List<TocItem> toc = SourceEngine.fetchToc(bsrc, tocUrl);
+                    if (toc == null || toc.isEmpty()) {
+                        continue;
+                    }
+                    List<String> bTitles = new ArrayList<String>();
+                    for (TocItem t : toc) {
+                        bTitles.add(t.title);
+                    }
+                    BackupChannel ch = new BackupChannel();
+                    ch.source = bsrc;
+                    ch.toc = toc;
+                    ch.align = ChapterAlign.align(mainTitles, bTitles);
+                    out.add(ch);
+                } catch (Exception ignored) {
+                    // 单个备用源解析失败：静默跳过，不影响其余备用源与主下载
+                }
+            }
+        } catch (Exception ignored) {
+            // 准备阶段整体失败：回退纯主源下载
+        }
+        return out;
     }
 
     private void notifyProgress(long bookId, int done, int total, int failedCount) {

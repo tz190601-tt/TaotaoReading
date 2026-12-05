@@ -138,10 +138,12 @@ public final class DownloadUi {
                 } else if (r.cancelled) {
                     Widgets.toast(act, "已取消下载，已保存 " + r.done + " 章，下次可继续");
                 } else if (r.failed == null || r.failed.isEmpty()) {
-                    Widgets.toast(act, "下载完成，共 " + r.total + " 章，可离线阅读");
+                    Widgets.toast(act, "下载完成，共 " + r.total + " 章，可离线阅读"
+                            + crossSummary(r));
                 } else {
                     String msg = "成功下载 " + r.done + " / " + r.total + " 章。\n"
-                            + DownloadLogic.failedSummary(r.failed);
+                            + DownloadLogic.failedSummary(r.failed)
+                            + crossSummary(r);
                     GlassDialog.Builder ib = new GlassDialog.Builder(act)
                             .title("下载完成（部分失败）")
                             .message(msg)
@@ -151,6 +153,18 @@ public final class DownloadUi {
                 }
             }
         });
+    }
+
+    /** v1.6.0 多源交叉校验汇总行；未启用/未解析出备用源时为空串（不显示）。 */
+    private static String crossSummary(BookDownloader.Result r) {
+        if (r == null || !r.crossChecked) {
+            return "";
+        }
+        int checked = r.mainWins + r.backupWins + r.mainOnly;
+        if (checked <= 0) {
+            return "";
+        }
+        return "\n多源校验：共 " + checked + " 章，备用源胜出 " + r.backupWins + " 章";
     }
 
     private static void applyColors(GlassDialog.Builder b, int[] colorsOrNull) {

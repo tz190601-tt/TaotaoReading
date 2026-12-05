@@ -6,8 +6,10 @@ import android.content.pm.PackageInfo;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
+import com.taotao.reading.data.BookDownloader;
 import com.taotao.reading.data.ContentCache;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
@@ -19,6 +21,7 @@ public class MinePage extends PageView {
     private TextView themeValue;
     private TextView nightValue;
     private TextView cacheValue;
+    private Switch crossCheckSwitch;
     private LinearLayout header;
     private final ContentCache cache;
 
@@ -67,6 +70,17 @@ public class MinePage extends PageView {
             ctx.startActivity(intent);
         });
         root.addView(replaceRow);
+
+        root.addView(sectionLabel(ctx, "下载"));
+        LinearLayout crossRow = Widgets.settingRow(ctx, "多源交叉校验",
+                "下载整本时从其他书源抓同一章比对，自动保留最干净的一章");
+        crossCheckSwitch = new Switch(ctx);
+        crossCheckSwitch.setChecked(Prefs.getBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, true));
+        crossCheckSwitch.setOnCheckedChangeListener((btn, checked) ->
+                Prefs.putBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, checked));
+        crossRow.addView(crossCheckSwitch);
+        crossRow.setOnClickListener(v -> crossCheckSwitch.toggle());
+        root.addView(crossRow);
 
         root.addView(sectionLabel(ctx, "存储"));
         LinearLayout cacheRow = Widgets.settingRow(ctx, "清除缓存", "");
@@ -119,6 +133,10 @@ public class MinePage extends PageView {
         refreshCacheSize();
         if (themeValue != null) themeValue.setText(Design.currentTheme(getContext()).name);
         if (nightValue != null) nightValue.setText(nightLabel());
+        if (crossCheckSwitch != null) {
+            crossCheckSwitch.setChecked(
+                    Prefs.getBool(getContext(), BookDownloader.PREF_KEY_CROSS_CHECK, true));
+        }
     }
 
     private String nightLabel() {
