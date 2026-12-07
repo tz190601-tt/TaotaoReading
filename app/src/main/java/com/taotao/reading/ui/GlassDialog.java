@@ -133,7 +133,7 @@ public final class GlassDialog {
             // ---------- 卡片 ----------
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(padH, Dimen.dp(ctx, 18), padH, Dimen.dp(ctx, 14));
+            card.setPadding(padH, Dimen.dp(ctx, Design.DIALOG_PAD_V), padH, Dimen.dp(ctx, Design.SPACE_PAGE));
             card.setBackground(cardBackground());
             dialog.card = card;
 

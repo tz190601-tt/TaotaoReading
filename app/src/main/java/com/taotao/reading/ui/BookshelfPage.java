@@ -88,8 +88,9 @@ public class BookshelfPage extends PageView {
 
         grid = new GridView(ctx);
         grid.setNumColumns(3);
-        grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_ITEM));
-        grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
+        // v2.0.0：卡片化后拉开卡间距，书架留白更舒展
+        grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
+        grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setClipToPadding(false);
         grid.setSelector(android.R.color.transparent);
@@ -112,7 +113,7 @@ public class BookshelfPage extends PageView {
         importBtn.setOnClickListener(v -> startImport());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = Dimen.dp(ctx, 18);
+        blp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
         blp.gravity = Gravity.CENTER_HORIZONTAL;
         emptyView.addView(importBtn, blp);
         emptyView.setVisibility(GONE);
@@ -124,7 +125,7 @@ public class BookshelfPage extends PageView {
     private ImageView iconButton(Context ctx, int icon, OnClickListener l) {
         ImageView iv = new ImageView(ctx);
         iv.setImageDrawable(Icons.of(ctx, icon, Design.textPrimary, 22));
-        iv.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, 20));
+        iv.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
         int p = Dimen.dp(ctx, 9);
         iv.setPadding(p, p, p, p);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -192,11 +193,17 @@ public class BookshelfPage extends PageView {
     private void showBookMenu(Book b) {
         Context ctx = getContext();
         String[] items = {"开始阅读", "书籍信息", "删除书籍"};
-        GlassDialog.menuDanger(ctx, b.name, items, 2, which -> {
-            if (which == 0) openReader(b);
-            else if (which == 1) showBookInfo(b);
-            else if (which == 2) confirmDelete(b);
-        });
+        // v2.0.0：长按菜单改底部弹出面板（圆角顶 + 上滑），条目与回调不变
+        new GlassDialog.Builder(ctx)
+                .title(b.name)
+                .items(items, which -> {
+                    if (which == 0) openReader(b);
+                    else if (which == 1) showBookInfo(b);
+                    else if (which == 2) confirmDelete(b);
+                })
+                .dangerItem(2)
+                .bottomSheet(true)
+                .show();
     }
 
     private void showBookInfo(Book b) {
@@ -319,6 +326,10 @@ public class BookshelfPage extends PageView {
             if (convertView == null) {
                 cell = new LinearLayout(ctx);
                 cell.setOrientation(LinearLayout.VERTICAL);
+                // v2.0.0：书目卡片化——卡面 + 微阴影 + 内边距，封面圆角走 RADIUS_COVER 令牌
+                cell.setBackground(Widgets.cardBg(ctx, Design.surface));
+                int cp = Dimen.dp(ctx, Design.SPACE_SM);
+                cell.setPadding(cp, cp, cp, cp);
                 cover = new CoverView(ctx);
                 cover.setTag("cover");
                 cell.addView(cover, new LinearLayout.LayoutParams(
@@ -329,7 +340,7 @@ public class BookshelfPage extends PageView {
                 name.setTag("name");
                 LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                nlp.topMargin = Dimen.dp(ctx, 6);
+                nlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
                 cell.addView(name, nlp);
                 sub = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
                 sub.setMaxLines(1);
@@ -337,7 +348,7 @@ public class BookshelfPage extends PageView {
                 sub.setTag("sub");
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                slp.topMargin = Dimen.dp(ctx, 2);
+                slp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
                 cell.addView(sub, slp);
             } else {
                 cell = (LinearLayout) convertView;

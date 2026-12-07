@@ -46,7 +46,7 @@ public class GlassTabBar extends FrameLayout {
 
     private static final int INDICATOR_HEIGHT_DP = 42;
     private static final int ICON_SIZE_DP = 24;
-    private static final float LABEL_SIZE_SP = 10.5f;
+    private static final float LABEL_SIZE_SP = 11.5f; // 对齐 Design.TEXT_CAPTION 字阶（底栏标签）
     /** 指示器距 Tab 项两侧的内缩（总 12dp，即每侧 6dp）。 */
     private static final int INDICATOR_INSET_DP = 6;
     /** 内容行左右内边距。 */
@@ -367,6 +367,10 @@ public class GlassTabBar extends FrameLayout {
             int color = i == selectedIndex ? selected : unselected;
             if (tabLabels[i] != null) {
                 tabLabels[i].setTextColor(color);
+                // v2.0.0：选中态标签加粗，与未选中态拉开层级（仅字重，不改文案/行为）
+                tabLabels[i].setTypeface(i == selectedIndex
+                        ? android.graphics.Typeface.DEFAULT_BOLD
+                        : android.graphics.Typeface.DEFAULT);
             }
             if (tabIcons[i] != null && tabIcons[i].getDrawable() != null) {
                 tabIcons[i].setColorFilter(color, PorterDuff.Mode.SRC_IN);

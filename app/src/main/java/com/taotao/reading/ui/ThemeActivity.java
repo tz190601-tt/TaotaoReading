@@ -128,7 +128,7 @@ public class ThemeActivity extends Activity {
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Widgets.pressBg(this, Design.surface, Design.RADIUS_CARD));
+        card.setBackground(Widgets.cardBg(this, Design.surface));
         int pad = Dimen.dp(this, Design.SPACE_PAGE);
         card.setPadding(pad, pad, pad, pad);
         card.setClickable(true);

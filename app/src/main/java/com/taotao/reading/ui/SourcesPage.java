@@ -131,7 +131,7 @@ public class SourcesPage extends PageView {
 
         list = new ListView(ctx);
         list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        list.setDividerHeight(Dimen.dp(ctx, Design.HEADER_TOP));
+        list.setDividerHeight(Dimen.dp(ctx, Design.SPACE_ITEM));
         list.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         list.setClipToPadding(false);
         adapter = new SourceAdapter(ctx);
@@ -565,7 +565,7 @@ public class SourcesPage extends PageView {
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_CARD));
+                row.setBackground(Widgets.cardBg(ctx, Design.surfaceAlt));
                 row.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP),
                         Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP));
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
@@ -600,7 +600,7 @@ public class SourcesPage extends PageView {
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
+                row.setBackground(Widgets.cardBg(ctx, Design.surface));
                 int p = Dimen.dp(ctx, Design.SPACE_ITEM);
                 row.setPadding(p, p, Dimen.dp(ctx, Design.SPACE_SM), p);
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
@@ -629,12 +629,12 @@ public class SourcesPage extends PageView {
                 llp.rightMargin = Dimen.dp(ctx, Design.SPACE_SM);
                 row.addView(holder.loginBtn, llp);
 
-                holder.toggle = new Switch(ctx);
+                holder.toggle = Widgets.modernSwitch(ctx);
                 row.addView(holder.toggle);
 
                 holder.delIcon = new android.widget.ImageView(ctx);
                 holder.delIcon.setImageDrawable(Icons.of(ctx, Icons.TRASH, Design.danger, 20));
-                holder.delIcon.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, 18));
+                holder.delIcon.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
                 holder.delIcon.setClickable(true);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                         Dimen.dp(ctx, 36), Dimen.dp(ctx, 36));

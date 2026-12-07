@@ -131,8 +131,8 @@ public class DiscoverPage extends PageView {
         LinearLayout searchBar = new LinearLayout(ctx);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
-        searchBar.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_XS), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_XS));
+        searchBar.setBackground(Widgets.cardBg(ctx, Design.surface));
+        searchBar.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.SPACE_XS), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_XS));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sbLp.setMargins(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.SPACE_XS));
@@ -182,7 +182,7 @@ public class DiscoverPage extends PageView {
         // 返回浏览态入口：仅结果态可见，点击切回分类入口（不清空已有结果）
         backToBrowseBtn = Widgets.text(ctx, "← 分类", Design.TEXT_SUB, Design.accent, true);
         backToBrowseBtn.setGravity(Gravity.CENTER);
-        backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
+        backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
         backToBrowseBtn.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM));
         backToBrowseBtn.setClickable(true);
         backToBrowseBtn.setVisibility(GONE);
@@ -216,7 +216,7 @@ public class DiscoverPage extends PageView {
         resultList = new ListView(ctx);
         resultList.setDivider(new android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT));
-        resultList.setDividerHeight(Dimen.dp(ctx, Design.HEADER_TOP));
+        resultList.setDividerHeight(Dimen.dp(ctx, Design.SPACE_ITEM));
         resultList.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
         resultList.setClipToPadding(false);
         adapter = new ResultAdapter(ctx);
@@ -399,11 +399,15 @@ public class DiscoverPage extends PageView {
         if (withExplore.isEmpty()) return;
         exploreBox.addView(Widgets.sectionTitle(ctx, "分类入口"));
         for (BookSource s : withExplore) {
+            // v2.0.0：分类入口改卡片行（卡面 + 行间留白），去掉通栏分隔线
             LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "");
+            row.setBackground(Widgets.cardBg(ctx, Design.surface));
             Widgets.rowValue(ctx, row, "");
             row.setOnClickListener(v -> onExploreSourceClicked(s));
-            exploreBox.addView(row);
-            exploreBox.addView(Widgets.divider(ctx));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+            exploreBox.addView(row, rlp);
         }
     }
 
@@ -435,12 +439,16 @@ public class DiscoverPage extends PageView {
                 List<String> titles = new ArrayList<>();
                 for (SourceEngine.ExploreKind k : kinds) titles.add(k.title);
                 final boolean[] chosen = {false};
-                Dialog dialog = GlassDialog.menu(ctx, source.bookSourceName + " · 分类",
-                        titles.toArray(new String[0]),
-                        which -> {
-                            chosen[0] = true;
-                            openExplore(source, kinds.get(which));
-                        });
+                // v2.0.0：分类选择改底部弹出面板（圆角顶 + 上滑），选项与回调不变
+                Dialog dialog = new GlassDialog.Builder(ctx)
+                        .title(source.bookSourceName + " · 分类")
+                        .items(titles.toArray(new String[0]),
+                                which -> {
+                                    chosen[0] = true;
+                                    openExplore(source, kinds.get(which));
+                                })
+                        .bottomSheet(true)
+                        .show();
                 if (dialog != null) {
                     dialog.setOnDismissListener(d -> {
                         // 未选任何分类就关掉弹窗：回浏览态，状态行保持为空
@@ -749,7 +757,7 @@ public class DiscoverPage extends PageView {
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(Widgets.pressBg(ctx, Design.surface, Design.RADIUS_CARD));
+                row.setBackground(Widgets.cardBg(ctx, Design.surface));
                 int p = Dimen.dp(ctx, Design.SPACE_ITEM);
                 row.setPadding(p, p, p, p);
                 AbsListViewMargin.wrap(row);

@@ -34,7 +34,7 @@ public final class Widgets {
 
     public static TextView pageTitle(Context ctx, String s) {
         TextView t = text(ctx, s, Design.TEXT_TITLE, Design.textPrimary, true);
-        t.setPadding(0, Dimen.dp(ctx, 6), 0, Dimen.dp(ctx, 2));
+        t.setPadding(0, Dimen.dp(ctx, Design.SPACE_XS), 0, Dimen.dp(ctx, Design.SPACE_XS));
         return t;
     }
 
@@ -63,22 +63,83 @@ public final class Widgets {
         return new RippleDrawable(ColorStateList.valueOf(ripple), bg, bg);
     }
 
-    /** 主按钮（品牌色填充、白字、圆角）。 */
+    /**
+     * 卡片背景（v2.0.0）：pressBg 之上叠一层向下偏移 2dp 的微阴影层（Design.cardShadowColor），
+     * 给平面卡片一点浮起感；阴影画在卡片自身 bounds 内（底层满幅、上层底部内缩），
+     * 不依赖 elevation/outline，列表与网格里都不会被父容器裁剪出硬边。
+     */
+    public static android.graphics.drawable.LayerDrawable cardBg(Context ctx, int color) {
+        GradientDrawable shadow = new GradientDrawable();
+        shadow.setColor(Design.cardShadowColor());
+        shadow.setCornerRadius(Dimen.dp(ctx, Design.RADIUS_CARD));
+        RippleDrawable top = pressBg(ctx, color, Design.RADIUS_CARD);
+        android.graphics.drawable.LayerDrawable ld =
+                new android.graphics.drawable.LayerDrawable(
+                        new android.graphics.drawable.Drawable[]{shadow, top});
+        ld.setLayerInset(1, 0, 0, 0, Dimen.dp(ctx, 2));
+        return ld;
+    }
+
+    /**
+     * 分组卡片容器（v2.0.0「我的」式分组）：surface 卡面 + 大圆角，子行自带透明波纹即可。
+     * clipToOutline 让首/末行波纹不溢出圆角（背景 drawable 提供 outline）。
+     */
+    public static LinearLayout groupCard(Context ctx) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg(ctx, Design.surface));
+        try {
+            card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            card.setClipToOutline(true);
+        } catch (Throwable ignored) {
+            // 个别 ROM 上 outline 失败不影响卡面本身
+        }
+        return card;
+    }
+
+    /** 卡内行间分隔线：左缩进与行内文字对齐（SPACE_PAGE），不再整行通栏。 */
+    public static View insetDivider(Context ctx) {
+        View v = new View(ctx);
+        v.setBackgroundColor(Design.divider);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Dimen.dp(ctx, 0.6f)));
+        lp.leftMargin = Dimen.dp(ctx, Design.SPACE_PAGE);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /**
+     * 现代胶囊开关（v2.0.0）：系统 Switch 只换着色——开态轨道品牌色、关态轨道次级面，
+     * 滑块开态白、关态次级文字色；行为与回调与原生 Switch 完全一致。
+     */
+    public static android.widget.Switch modernSwitch(Context ctx) {
+        android.widget.Switch sw = new android.widget.Switch(ctx);
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}};
+        sw.setTrackTintList(new ColorStateList(states,
+                new int[]{Design.accent, Design.surfaceAlt}));
+        sw.setThumbTintList(new ColorStateList(states,
+                new int[]{0xFFFFFFFF, Design.textSecondary}));
+        return sw;
+    }
+
+    /** 主按钮（品牌色填充、白字、胶囊全圆角）。 */
     public static TextView primaryButton(Context ctx, String label) {
         TextView b = text(ctx, label, Design.TEXT_BODY, 0xFFFFFFFF, true);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(pressBg(ctx, Design.accent, Design.RADIUS_BUTTON));
+        b.setBackground(pressBg(ctx, Design.accent, Design.RADIUS_PILL));
         b.setPadding(Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V),
                 Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V));
         b.setClickable(true);
         return b;
     }
 
-    /** 次按钮（浅底、主文字）。 */
+    /** 次按钮（浅底、主文字、胶囊全圆角）。 */
     public static TextView ghostButton(Context ctx, String label) {
         TextView b = text(ctx, label, Design.TEXT_BODY, Design.textPrimary, false);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(pressBg(ctx, Design.surfaceAlt, Design.RADIUS_BUTTON));
+        b.setBackground(pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
         b.setPadding(Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V),
                 Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V));
         b.setClickable(true);

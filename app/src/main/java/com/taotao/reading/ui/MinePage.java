@@ -50,74 +50,97 @@ public class MinePage extends PageView {
         header.addView(Widgets.pageTitle(ctx, "我的"));
         root.addView(header);
 
-        root.addView(sectionLabel(ctx, "外观"));
-        LinearLayout themeRow = Widgets.settingRow(ctx, "主题", "");
+        // v2.0.0：设置项按组收进大圆角卡片（左右留白 + 卡间间距），行内分隔线缩进对齐文字，
+        // 不再整页通栏平铺。行本身改透明波纹，卡面与微阴影由 groupCard 承担。
+        LinearLayout appearance = addGroup(ctx, root, "外观");
+        LinearLayout themeRow = cardRow(ctx, "主题", "");
         themeValue = Widgets.rowValue(ctx, themeRow, Design.currentTheme(ctx).name);
         themeRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, ThemeActivity.class)));
-        root.addView(themeRow);
-        root.addView(Widgets.divider(ctx));
+        appearance.addView(themeRow);
+        appearance.addView(Widgets.insetDivider(ctx));
 
-        LinearLayout nightRow = Widgets.settingRow(ctx, "夜间模式", "");
+        LinearLayout nightRow = cardRow(ctx, "夜间模式", "");
         nightValue = Widgets.rowValue(ctx, nightRow, nightLabel());
         nightRow.setOnClickListener(v -> chooseNightMode());
-        root.addView(nightRow);
+        appearance.addView(nightRow);
 
-        root.addView(sectionLabel(ctx, "阅读"));
-        LinearLayout replaceRow = Widgets.settingRow(ctx, "净化规则", "替换正文中的广告与杂质");
+        LinearLayout reading = addGroup(ctx, root, "阅读");
+        LinearLayout replaceRow = cardRow(ctx, "净化规则", "替换正文中的广告与杂质");
         Widgets.rowValue(ctx, replaceRow, "");
         replaceRow.setOnClickListener(v -> {
             android.content.Intent intent =
                     new android.content.Intent(ctx, ReplaceRulesActivity.class);
             ctx.startActivity(intent);
         });
-        root.addView(replaceRow);
+        reading.addView(replaceRow);
 
-        root.addView(sectionLabel(ctx, "下载"));
-        LinearLayout crossRow = Widgets.settingRow(ctx, "多源交叉校验",
+        LinearLayout download = addGroup(ctx, root, "下载");
+        LinearLayout crossRow = cardRow(ctx, "多源交叉校验",
                 "下载整本时从其他书源抓同一章比对，自动保留最干净的一章");
-        crossCheckSwitch = new Switch(ctx);
+        crossCheckSwitch = Widgets.modernSwitch(ctx);
         crossCheckSwitch.setChecked(Prefs.getBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, true));
         crossCheckSwitch.setOnCheckedChangeListener((btn, checked) ->
                 Prefs.putBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, checked));
         crossRow.addView(crossCheckSwitch);
         crossRow.setOnClickListener(v -> crossCheckSwitch.toggle());
-        root.addView(crossRow);
-        root.addView(Widgets.divider(ctx));
+        download.addView(crossRow);
+        download.addView(Widgets.insetDivider(ctx));
 
-        LinearLayout fallbackRow = Widgets.settingRow(ctx, "在线章节质量兜底",
+        LinearLayout fallbackRow = cardRow(ctx, "在线章节质量兜底",
                 "在线阅读遇到乱码重污染章时，自动从其他书源找更干净的同一章");
-        onlineFallbackSwitch = new Switch(ctx);
+        onlineFallbackSwitch = Widgets.modernSwitch(ctx);
         onlineFallbackSwitch.setChecked(Prefs.getBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true));
         onlineFallbackSwitch.setOnCheckedChangeListener((btn, checked) ->
                 Prefs.putBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, checked));
         fallbackRow.addView(onlineFallbackSwitch);
         fallbackRow.setOnClickListener(v -> onlineFallbackSwitch.toggle());
-        root.addView(fallbackRow);
+        download.addView(fallbackRow);
 
-        root.addView(sectionLabel(ctx, "存储"));
-        LinearLayout cacheRow = Widgets.settingRow(ctx, "清除缓存", "");
+        LinearLayout storage = addGroup(ctx, root, "存储");
+        LinearLayout cacheRow = cardRow(ctx, "清除缓存", "");
         cacheValue = Widgets.rowValue(ctx, cacheRow, "计算中…");
         cacheRow.setOnClickListener(v -> confirmClearCache());
-        root.addView(cacheRow);
+        storage.addView(cacheRow);
 
-        root.addView(sectionLabel(ctx, "关于"));
-        LinearLayout aboutRow = Widgets.settingRow(ctx, "关于涛涛阅读", "");
+        LinearLayout about = addGroup(ctx, root, "关于");
+        LinearLayout aboutRow = cardRow(ctx, "关于涛涛阅读", "");
         Widgets.rowValue(ctx, aboutRow, versionName());
         aboutRow.setOnClickListener(v -> showAbout());
-        root.addView(aboutRow);
+        about.addView(aboutRow);
 
         TextView foot = Widgets.text(ctx, "涛涛阅读 · 为你一个人做的阅读器",
                 Design.TEXT_CAPTION, Design.textTertiary, false);
         foot.setGravity(android.view.Gravity.CENTER);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = Dimen.dp(ctx, 36);
+        flp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
         root.addView(foot, flp);
     }
 
+    /** 新建一个分组：标签 + 卡片容器，卡片挂进 root 并返回容器供加行。 */
+    private LinearLayout addGroup(Context ctx, LinearLayout root, String label) {
+        root.addView(sectionLabel(ctx, label));
+        LinearLayout card = Widgets.groupCard(ctx);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Dimen.dp(ctx, Design.SPACE_PAGE);
+        lp.rightMargin = Dimen.dp(ctx, Design.SPACE_PAGE);
+        root.addView(card, lp);
+        return card;
+    }
+
+    /** 卡内设置行：与 Widgets.settingRow 同结构，仅把行底改透明波纹让卡面透出。 */
+    private LinearLayout cardRow(Context ctx, String title, String subtitle) {
+        LinearLayout row = Widgets.settingRow(ctx, title, subtitle);
+        row.setBackground(Widgets.pressBg(ctx, android.graphics.Color.TRANSPARENT, 0));
+        return row;
+    }
+
     private TextView sectionLabel(Context ctx, String s) {
-        TextView t = Widgets.text(ctx, s, Design.TEXT_SUB, Design.textSecondary, true);
+        // v2.0.0：分组标签走 TEXT_META（12.5sp）+ 字距拉开，与卡片左缘对齐
+        TextView t = Widgets.text(ctx, s, Design.TEXT_META, Design.textSecondary, true);
+        t.setLetterSpacing(0.06f);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
         t.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SECTION), padH, Dimen.dp(ctx, Design.SPACE_SM));
         return t;

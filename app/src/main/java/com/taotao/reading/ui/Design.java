@@ -62,10 +62,11 @@ public final class Design {
     public static int coverFallback; // 封面占位基色
 
     // ---- 字号阶梯（sp） ----
-    public static final float TEXT_TITLE = 22f;    // 页标题
+    public static final float TEXT_TITLE = 22f;    // 页标题（大标题）
     public static final float TEXT_HEADING = 17f;  // 区块标题
     public static final float TEXT_BODY = 15f;     // 正文
     public static final float TEXT_SUB = 13f;      // 辅助
+    public static final float TEXT_META = 12.5f;   // 次级信息（分组标签/状态行，配 textSecondary）
     public static final float TEXT_CAPTION = 11.5f;// 弱提示
 
     // ---- 间距（dp）：全 App 只用这组节奏值，禁止页面自写魔法数 ----
@@ -81,11 +82,19 @@ public final class Design {
     public static final int BTN_PAD_V = 11;    // 按钮上下内距
     public static final int DIALOG_PAD_H = 20; // 弹窗卡片左右内距
 
-    // ---- 圆角（dp） ----
-    public static final int RADIUS_CARD = 14;
+    // ---- 圆角（dp）：v2.0.0 现代化阶梯——卡片 16 / 小元素 10 / 胶囊全圆角 / 弹窗 24 ----
+    public static final int RADIUS_CARD = 16;
     public static final int RADIUS_BUTTON = 12;
-    public static final int RADIUS_COVER = 6;
-    public static final int RADIUS_DIALOG = 22;
+    public static final int RADIUS_SMALL = 10;   // 小元素（封面、缩略块）
+    public static final int RADIUS_COVER = 10;
+    public static final int RADIUS_PILL = 100;   // 胶囊：远超控件半高即视觉全圆角
+    public static final int RADIUS_DIALOG = 24;  // 弹窗与底部面板（sheet 时仅顶部两角）
+    public static final int DIALOG_PAD_V = 20;   // 弹窗卡片上下内距
+
+    /** 卡片微阴影色（Widgets.cardBg 的底层）：深色主题压黑、浅色主题淡灰，均为低透明度。 */
+    public static int cardShadowColor() {
+        return dark ? 0x59000000 : 0x14000000;
+    }
 
     private Design() {}
 
