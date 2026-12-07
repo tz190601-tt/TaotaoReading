@@ -872,6 +872,11 @@ public class ReaderActivity extends Activity {
 
     private void saveProgress() {
         if (book == null || chapters.isEmpty()) return;
+        // v2.0.1：加载中不落盘——loadChapter 在异步加载开始前就把 chapterIndex
+        // 推进到新章，而 readerView 还显示旧章，此时拼出的「新章号 + 旧章偏移」
+        // 是错位进度（onPause 切后台时最易触发）；加载完成由 showChapter 以
+        // 一致状态再存一次，不会丢进度
+        if (loading) return;
         try { bookDao.updateProgress(bookId, chapterIndex, readerView.getCurrentPageStartOffset()); } catch (Exception ignored) {}
     }
 
@@ -902,6 +907,12 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopGlPolling();
+        // v2.0.1：关掉持有的设置弹窗再销毁——主题变化 recreate 时弹窗未关
+        // 会 WindowLeaked（其余临时弹窗无字段持有，关不掉的不在此列）
+        if (settingsDialog != null) {
+            try { settingsDialog.dismiss(); } catch (Exception ignored) {}
+            settingsDialog = null;
+        }
         if (glView != null) { try { glView.onPause(); } catch (Exception ignored) {} }
         autoReadHandler.removeCallbacks(autoReadTick);
         settingsChangeHandler.removeCallbacks(settingsApplyRunnable);
@@ -999,7 +1010,11 @@ public class ReaderActivity extends Activity {
             }
             @Override public void onSegmentStart(int index) {
                 if (!alive()) return;
-                if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
+                // v2.0.1：暂停态切段时播放器仍是 PAUSED，按钮文案须跟真实状态，
+                // 原先无条件写「暂停」会让用户误以为正在播放
+                if (ttsPauseBtn != null) {
+                    ttsPauseBtn.setText(ttsPlayer != null && ttsPlayer.isPaused() ? "继续" : "暂停");
+                }
                 if (ttsSegments == null || index < 0 || index >= ttsSegments.size()) return;
                 int off = ttsSegments.get(index).startOffset;
                 // 跟随翻页：目标页不同才跳；跳页触发 onPageChanged 后既有链路会 saveProgress

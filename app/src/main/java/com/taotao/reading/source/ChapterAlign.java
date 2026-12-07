@@ -58,9 +58,13 @@ public final class ChapterAlign {
             }
         }
         // 序位兜底：两边章数相等时，未命中的主章按同序位取（该位未被占用才行）
+        // v2.0.1：兜底也要求两边归一化标题都非空——精确阶段明确跳过空标题，
+        // 原先兜底不查，空标题章会被同序位误配到不相干的备用章上
         if (backupTitles.size() == n) {
             for (int i = 0; i < n; i++) {
-                if (out[i] < 0 && !used[i]) {
+                if (out[i] < 0 && !used[i]
+                        && !SourceChanger.normalize(mainTitles.get(i)).isEmpty()
+                        && !SourceChanger.normalize(backupTitles.get(i)).isEmpty()) {
                     out[i] = i;
                     used[i] = true;
                 }

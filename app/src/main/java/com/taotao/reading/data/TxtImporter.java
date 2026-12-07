@@ -50,6 +50,11 @@ public final class TxtImporter {
         // 2) 编码探测并解码
         Decoded decoded = decode(bytes);
         String text = decoded.text.replace("\r\n", "\n").replace("\r", "\n");
+        if (text.trim().isEmpty()) {
+            // v2.0.1：空文件/解码出空白原本会导入成一本 0 章书还报成功，
+            // 与 EPUB 侧「无可读章节即失败」的口径对齐，这里直接拦下
+            throw new Exception("文件内容为空");
+        }
 
         // 3) 先插入占位书拿到 id
         BookDao dao = new BookDao(app);
@@ -98,7 +103,10 @@ public final class TxtImporter {
                     chapters.add(ch);
                 }
             }
-            dao.saveChapters(id, chapters);
+            if (!dao.saveChapters(id, chapters)) {
+                // v2.0.1：落库失败走已有回滚分支，不再假报成功
+                throw new Exception("保存章节失败");
+            }
 
             // 6) 回填书籍信息
             book.localPath = outFile.getAbsolutePath();
@@ -108,7 +116,9 @@ public final class TxtImporter {
             }
             book.addTime = now;
             book.lastReadTime = System.currentTimeMillis();
-            dao.update(book);
+            if (!dao.update(book)) {
+                throw new Exception("回填书籍信息失败");
+            }
             return book;
         } catch (Exception e) {
             // 回滚：删章节与书行、删已写文件

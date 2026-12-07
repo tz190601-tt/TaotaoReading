@@ -123,7 +123,7 @@ public class BookDetailActivity extends Activity {
         topBar.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
-        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
+        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
         int bp = Dimen.dp(this, 9);
         back.setPadding(bp, bp, bp, bp);
         back.setClickable(true);

@@ -272,6 +272,11 @@ public class SourceEngineTest {
                 SourceEngine.resolve("https://example.com/x", "//cdn.example.com/a.jpg"));
         checkEq("resolve 已是绝对", "http://other.com/a",
                 SourceEngine.resolve("https://example.com/x", "http://other.com/a"));
+        // v2.0.1：非 http(s) scheme 的伪 URL 判空，不得被兜底拼成假 http 地址
+        checkEq("resolve javascript 伪 URL 判空", "",
+                SourceEngine.resolve("https://example.com/book/index.html", "javascript:void(0);"));
+        checkEq("resolve data 伪 URL 判空", "",
+                SourceEngine.resolve("https://example.com/book/index.html", "data:text/html;base64,AAAA"));
 
         // --- htmlToText ---
         Document contentDoc = Jsoup.parse(SEARCH_HTML, "https://example.com/");

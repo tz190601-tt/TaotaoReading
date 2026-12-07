@@ -224,9 +224,12 @@ public final class BookDownloader {
                             && ch.url != null && !ch.url.isEmpty()) {
                         try {
                             mainTxt = SourceEngine.fetchContent(src, ch.url);
-                            gapSleep();
                         } catch (Exception ignored) {
                             mainTxt = null;
+                        } finally {
+                            // v2.0.1：失败路径也留间隔——原先只有成功才睡，
+                            // 源站秒拒时逐章失败几乎无间隔，与类注释的礼貌口径不符
+                            gapSleep();
                         }
                     }
                     String winTxt = mainTxt;
@@ -253,9 +256,10 @@ public final class BookDownloader {
                             String bt = null;
                             try {
                                 bt = SourceEngine.fetchContent(b.source, item.url);
-                                gapSleep();
                             } catch (Exception ignored) {
                                 bt = null; // 单个备用源单章失败：静默跳过
+                            } finally {
+                                gapSleep(); // v2.0.1：同主源路径，失败也留间隔
                             }
                             if (bt != null && !bt.isEmpty()) {
                                 cands.add(new ChapterQuality.Candidate(bt, false));

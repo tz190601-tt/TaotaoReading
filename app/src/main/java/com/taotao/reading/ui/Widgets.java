@@ -254,7 +254,7 @@ public final class Widgets {
                     Design.dark ? 0xFF16202E : 0xFFEDF2F7, false);
             tip.setTag(IN_APP_TOAST_TAG);
             tip.setGravity(Gravity.CENTER);
-            tip.setBackground(roundedBg(Design.dark ? 0xF2EDF2F7 : 0xF216202E, 20, ctx));
+            tip.setBackground(roundedBg(Design.dark ? 0xF2EDF2F7 : 0xF216202E, Design.RADIUS_PILL, ctx));
             tip.setPadding(Dimen.dp(ctx, 16), Dimen.dp(ctx, 9), Dimen.dp(ctx, 16), Dimen.dp(ctx, 9));
             tip.setMaxWidth(Math.round(ctx.getResources().getDisplayMetrics().widthPixels * 0.86f));
 
@@ -300,11 +300,6 @@ public final class Widgets {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
-    public static View divider(Context ctx) {
-        View v = new View(ctx);
-        v.setBackgroundColor(Design.divider);
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Dimen.dp(ctx, 0.6f))));
-        return v;
-    }
+    // v2.0.1：原 divider()（通栏全宽线）全仓零调用已删除——卡内分隔线
+    // 统一用 insetDivider（缩进口径），弹窗内见 GlassDialog.dividerView
 }

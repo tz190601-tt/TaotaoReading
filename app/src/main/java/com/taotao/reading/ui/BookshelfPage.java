@@ -76,7 +76,7 @@ public class BookshelfPage extends PageView {
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(Widgets.pageTitle(ctx, "书架"));
         titles.addView(titleRow);
-        countText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
+        countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false); // v2.0.1：计数行迁 TEXT_META（令牌定位即状态行）
         titles.addView(countText);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 

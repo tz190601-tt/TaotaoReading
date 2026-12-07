@@ -177,9 +177,10 @@ public class SourceDao {
         }
         int ok = 0;
         synchronized (BookDao.lock()) {
-            SQLiteDatabase d = BookDao.db();
-            d.beginTransaction();
+            SQLiteDatabase d = null;
             try {
+                d = BookDao.db();
+                d.beginTransaction();
                 for (SourceRow row : rows) {
                     if (row == null || row.url == null) {
                         continue;
@@ -217,9 +218,11 @@ public class SourceDao {
                         v.put("health_status", healthStatus);
                         v.put("health_ms", healthMs);
                         v.put("health_time", healthTime);
-                        d.insertWithOnConflict("sources", null, v,
-                                SQLiteDatabase.CONFLICT_REPLACE);
-                        ok++;
+                        // v2.0.1：检查返回值再计数，-1（失败）不再虚报成功行数
+                        if (d.insertWithOnConflict("sources", null, v,
+                                SQLiteDatabase.CONFLICT_REPLACE) != -1) {
+                            ok++;
+                        }
                     } catch (Exception ignored) {
                         // 单行失败跳过，与逐条 upsert 的兜底语义一致
                     }
@@ -228,7 +231,9 @@ public class SourceDao {
             } catch (Exception ignored) {
                 // 兜底不崩溃
             } finally {
-                d.endTransaction();
+                if (d != null && d.inTransaction()) {
+                    d.endTransaction();
+                }
             }
         }
         return ok;
@@ -246,9 +251,10 @@ public class SourceDao {
         }
         int ok = 0;
         synchronized (BookDao.lock()) {
-            SQLiteDatabase d = BookDao.db();
-            d.beginTransaction();
+            SQLiteDatabase d = null;
             try {
+                d = BookDao.db();
+                d.beginTransaction();
                 for (HealthUpdate u : updates) {
                     if (u == null || u.url == null) {
                         continue;
@@ -270,7 +276,9 @@ public class SourceDao {
             } catch (Exception ignored) {
                 // 兜底不崩溃
             } finally {
-                d.endTransaction();
+                if (d != null && d.inTransaction()) {
+                    d.endTransaction();
+                }
             }
         }
         return ok;

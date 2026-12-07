@@ -169,22 +169,28 @@ public final class ChapterQuality {
         int[] scores = new int[n];
         int longest = 0;
         for (int i = 0; i < n; i++) {
-            String t = cands.get(i).text;
+            // v2.0.1：候选元素本身为 null 时按最差处理（空文本、非主源）——
+            // 原先直接 .text 解引用会 NPE，与 score 的 null 安全口径不一致
+            Candidate ci = cands.get(i);
+            String t = ci == null ? null : ci.text;
             scores[i] = score(t);
             int len = t == null ? 0 : t.length();
-            String lt = cands.get(longest).text;
+            Candidate cl = cands.get(longest);
+            String lt = cl == null ? null : cl.text;
             if (len > (lt == null ? 0 : lt.length())) {
                 longest = i;
             }
         }
-        int maxLen = cands.get(longest).text == null ? 0 : cands.get(longest).text.length();
+        Candidate cLong = cands.get(longest);
+        int maxLen = cLong == null || cLong.text == null ? 0 : cLong.text.length();
         int[] adj = scores.clone();
         if (maxLen > 0) {
             for (int i = 0; i < n; i++) {
                 if (i == longest) {
                     continue;
                 }
-                String t = cands.get(i).text;
+                Candidate ci = cands.get(i);
+                String t = ci == null ? null : ci.text;
                 int len = t == null ? 0 : t.length();
                 // 护栏：短逾 25% 且最长候选扣分不高于它 → 先 +40 再比
                 if (len < maxLen * 0.75 && scores[longest] <= scores[i]) {
@@ -194,8 +200,12 @@ public final class ChapterQuality {
         }
         int best = 0;
         for (int i = 1; i < n; i++) {
+            Candidate ci = cands.get(i);
+            Candidate cb = cands.get(best);
+            boolean iMain = ci != null && ci.main;
+            boolean bestMain = cb != null && cb.main;
             if (adj[i] < adj[best]
-                    || (adj[i] == adj[best] && cands.get(i).main && !cands.get(best).main)) {
+                    || (adj[i] == adj[best] && iMain && !bestMain)) {
                 best = i;
             }
         }
@@ -206,7 +216,10 @@ public final class ChapterQuality {
         int c = 0;
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
-            if (ch >= '一' && ch <= '鿿') {
+            // v2.0.1：计数范围与生僻字区间对齐，含 CJK 扩展 A（U+3400–U+4DBF）——
+            // 原先只数基本区，扩展 A 堆砌的星号乱码段（正是汤面典型形态）
+            // 凑不满 ≥2 的门槛、漏掉整段 +30
+            if ((ch >= '一' && ch <= '鿿') || (ch >= '㐀' && ch <= '䶿')) {
                 c++;
             }
         }

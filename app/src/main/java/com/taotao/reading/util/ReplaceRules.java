@@ -104,7 +104,15 @@ public final class ReplaceRules {
      * 按列表顺序逐条应用启用规则。text 为 null 返回 null；
      * 空 pattern / 编译失败的规则跳过；replacement 为 null 按 "" 处理，
      * 其中 $1 等反向引用按 Matcher.replaceAll 语义解释。
+     *
+     * <p>v2.0.1：整组共享一个总预算（{@link #TOTAL_TIMEOUT_MS}，与规则引擎
+     * JS 累计预算同为 12 秒）——原先每条规则各自起算 RegexGuard 的 3 秒
+     * 单次预算，上千条规则同灾时理论总时长为条数×3 秒；现在总预算耗尽后
+     * 停止应用剩余规则、保留已处理文本（单条自身的 3 秒上限仍由共享截止
+     * 时间自然收紧）。</p>
      */
+    static final long TOTAL_TIMEOUT_MS = 12_000L;
+
     public static String apply(String text, List<Rule> rules) {
         if (text == null) {
             return null;
@@ -114,11 +122,15 @@ public final class ReplaceRules {
             if (rules == null) {
                 return out;
             }
+            long deadline = RegexGuard.deadlineAfter(TOTAL_TIMEOUT_MS);
             for (Rule r : rules) {
                 if (r == null || !r.enabled) {
                     continue;
                 }
-                out = applyOne(out, r.pattern, r.replacement);
+                if (RegexGuard.expired(deadline)) {
+                    break; // 总预算耗尽：剩余规则不再应用，保留已处理部分
+                }
+                out = applyOne(out, r.pattern, r.replacement, deadline);
             }
         } catch (Throwable ignored) {
             // 兜底：返回已处理的部分，绝不抛异常
@@ -154,6 +166,12 @@ public final class ReplaceRules {
 
     /** 应用单条规则：空 pattern / 编译或替换异常时原样返回。 */
     private static String applyOne(String text, String pattern, String replacement) {
+        return applyOne(text, pattern, replacement, 0L);
+    }
+
+    /** 同上，但正则执行受共享截止时间约束（deadlineNanos=0 表示用单次默认预算）。 */
+    private static String applyOne(String text, String pattern, String replacement,
+                                   long deadlineNanos) {
         if (text == null) {
             return null;
         }
@@ -168,9 +186,11 @@ public final class ReplaceRules {
         try {
             String trimmed = rep.trim();
             if (trimmed.startsWith("@js:")) {
-                return applyJsReplace(p, text, trimmed.substring(4));
+                return applyJsReplace(p, text, trimmed.substring(4), deadlineNanos);
             }
-            return RegexGuard.replaceAll(p, text, rep);
+            return deadlineNanos != 0L
+                    ? RegexGuard.replaceAllUntil(p, text, rep, deadlineNanos)
+                    : RegexGuard.replaceAll(p, text, rep);
         } catch (Throwable e) {
             // replacement 中的非法 $ 引用、正则超时（灾难性回溯）等：跳过该条
             return text;
@@ -183,12 +203,14 @@ public final class ReplaceRules {
      * 单次求值失败（返回 null / 抛异常）时保留该处原匹配，整体异常则整条跳过。
      * 任何情况下都不把脚本源码写进正文。
      */
-    private static String applyJsReplace(Pattern p, String text, String js) {
+    private static String applyJsReplace(Pattern p, String text, String js, long deadlineNanos) {
         JsEvaluator ev = jsEvaluator;
         if (ev == null) {
             return text;
         }
-        Matcher m = RegexGuard.matcher(p, text);
+        Matcher m = deadlineNanos != 0L
+                ? RegexGuard.matcherUntil(p, text, deadlineNanos)
+                : RegexGuard.matcher(p, text);
         StringBuffer sb = new StringBuffer();
         boolean any = false;
         while (m.find()) {

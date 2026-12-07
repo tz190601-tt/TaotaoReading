@@ -39,11 +39,55 @@ public final class ReplaceRuleImport {
     private ReplaceRuleImport() {
     }
 
-    /** 解析结果：成功转换的规则 + 两类跳过计数。 */
+    /** 解析结果：成功转换的规则 + 跳过计数。 */
     public static final class Result {
         public final List<ReplaceRule> rules = new ArrayList<ReplaceRule>();
         public int skippedInvalid;
         public int skippedScoped;
+        /** v2.0.1：与存量/本批重复被剔除的条数（由 dedupe 回填）。 */
+        public int skippedDuplicate;
+    }
+
+    /**
+     * 导入判重（v2.0.1）：剔除与存量规则、或本批先行保留条目在
+     * (name, pattern, replacement) 三元组上完全相同的条目，结果写回
+     * {@code result.rules} 并回填 {@code result.skippedDuplicate}。
+     *
+     * <p>原先导入全程不判重：同一规则包重复导入（或导入已内置的 cleanup
+     * 包）会整批重复入库，引擎按 id 升序重复应用，$1 类改写规则可能被
+     * 二次改写。判重只认三元组全同——同名但 pattern 不同的规则是合法的
+     * 分段规则，不误杀（与播种按 name 判重的区别在此）。enabled 不入
+     * 三元组：同内容不同启停态也算重复，保留存量那条的启停态。</p>
+     */
+    public static void dedupe(Result result, List<ReplaceRule> existing) {
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        if (existing != null) {
+            for (ReplaceRule r : existing) {
+                if (r != null) {
+                    seen.add(keyOf(r));
+                }
+            }
+        }
+        List<ReplaceRule> kept = new ArrayList<ReplaceRule>();
+        int dup = 0;
+        for (ReplaceRule r : result.rules) {
+            if (r == null || !seen.add(keyOf(r))) {
+                dup++;
+                continue;
+            }
+            kept.add(r);
+        }
+        result.rules.clear();
+        result.rules.addAll(kept);
+        result.skippedDuplicate = dup;
+    }
+
+    private static String keyOf(ReplaceRule r) {
+        return nn(r.name) + '' + nn(r.pattern) + '' + nn(r.replacement);
+    }
+
+    private static String nn(String s) {
+        return s == null ? "" : s;
     }
 
     /** 带 order 的中间项，排序后剥离。 */

@@ -314,6 +314,9 @@ public class ReaderView extends View {
     private void recycleBitmaps() {
         if (curPageBmp != null) { curPageBmp.recycle(); curPageBmp = null; }
         if (targetPageBmp != null) { targetPageBmp.recycle(); targetPageBmp = null; }
+        // v2.0.1：solidBmp 一并回收（原先漏了它，回收口径不一致；
+        // ensureSolidBmp 会在下次需要时重建）
+        if (solidBmp != null) { solidBmp.recycle(); solidBmp = null; }
         bmpForCurrent = -1; bmpForTarget = -1;
         pageBitmapsDirty = true;
     }

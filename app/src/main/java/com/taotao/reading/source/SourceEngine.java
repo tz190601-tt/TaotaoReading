@@ -50,9 +50,11 @@ public final class SourceEngine {
     }
 
     /**
-     * 需要登录异常（v1.1.2）：抓取被站点以 401/403 或跳转登录页拦截时抛出，
-     * 消息是给用户看的干净中文，FriendlyError 会原样保留。UI 层据此提示
-     * 去书源页登录，而不是把空白/无数据糊给用户。
+     * 需要登录异常（v1.1.2）：抓取被站点以 401/403 或跳转登录页拦截时抛出。
+     * 实际提示机制是异常消息本身：消息是给用户看的干净中文，FriendlyError
+     * 原样保留、上层按普通错误文案展示。（v2.0.1 更正：原注释称「UI 层据此
+     * 提示」并不属实——全仓没有任何 instanceof 本类的消费点，search/explore
+     * 还会把它包成普通 Exception 再抛；不要据旧注释去找不存在的分支。）
      */
     public static class LoginRequiredException extends Exception {
         public LoginRequiredException(BookSource src, String what, int code) {
@@ -165,6 +167,9 @@ public final class SourceEngine {
             }
             Object root = prepareRoot(body, baseUrl, bookListRule);
             if (root == null) {
+                // v2.0.1：与 fetchDetail 同口径留痕——解析不出根节点多半是
+                // 被拦截/结构变化，无声返回空结果会把故障伪装成「没搜到」
+                log("search 解析失败（根节点为空）: " + srcName(src));
                 return out;
             }
             for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
@@ -750,6 +755,8 @@ public final class SourceEngine {
             ctx.baseUrl = baseUrl;
             Object root = prepareRoot(body, baseUrl, bookListRule);
             if (root == null) {
+                // v2.0.1：同 search，解析失败留痕不无声返回空
+                log("explore 解析失败（根节点为空）: " + srcName(src));
                 return out;
             }
             for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
@@ -892,6 +899,10 @@ public final class SourceEngine {
         String current = tocUrl;
         int pages = 0;
         RuleContext ctx = new RuleContext(src);
+        // v2.0.1：与 search/explore 同口径设 JS 累计预算——目录上下文跨
+        // 最多 20 页分页复用、每章字段又各带单次 10 秒预算，原先不设总预算
+        // 时恶意/慢源能把一条目录链拖到分钟级
+        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.bookUrl = tocUrl == null ? "" : tocUrl;
         ctx.tocUrl = ctx.bookUrl;
         try {
@@ -907,6 +918,10 @@ public final class SourceEngine {
                 ctx.baseUrl = baseUrl;
                 Object root = prepareRoot(body, baseUrl, listRule);
                 if (root == null) {
+                    // v2.0.1：留痕——原先无声 break，分页中途解析失败时
+                    // 半截目录会被当成完整目录返回，缺章无从排查
+                    log("fetchToc 分页解析失败（已取 " + out.size() + " 章）: "
+                            + srcName(src) + " url=" + current);
                     break;
                 }
                 for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
@@ -982,6 +997,8 @@ public final class SourceEngine {
         String current = chapterUrl;
         int pages = 0;
         RuleContext ctx = new RuleContext(src);
+        // v2.0.1：同 fetchToc，正文链也设 JS 累计预算（分页拼接多页复用）
+        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
@@ -1089,6 +1106,8 @@ public final class SourceEngine {
                                            String bookUrl, String tocUrl, String kind,
                                            String intro, String cover, String lastChapter) {
         RuleContext ctx = new RuleContext(src);
+        // v2.0.1：详情链上下文同样设 JS 累计预算（fetchDetail 经此构造）
+        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.bookName = safe(name);
         ctx.bookAuthor = safe(author);
         ctx.bookUrl = safe(bookUrl);
@@ -1178,6 +1197,13 @@ public final class SourceEngine {
                 || r.regionMatches(true, 0, "https://", 0, 8)) {
             return r;
         }
+        // v2.0.1：带非 http(s) scheme 的伪 URL（javascript: / data: 等）判空——
+        // 原先 new URL 解析失败后落到下方手写兜底，会被拼成
+        // 「http://host/dir/javascript:void(0);」这类假地址，且部分调用路径
+        // （JSON 目录）在 resolve 之后不再过 isNavigableChapterUrl 拦截不住
+        if (hasNonHttpScheme(r)) {
+            return "";
+        }
         if (base == null || base.isEmpty()) {
             return r;
         }
@@ -1203,6 +1229,23 @@ public final class SourceEngine {
         } catch (Exception e) {
             return r;
         }
+    }
+
+    /** rel 是否带 scheme 前缀且不是 http(s)：scheme 须出现在首个 / ? # 之前。 */
+    private static boolean hasNonHttpScheme(String r) {
+        int colon = r.indexOf(':');
+        if (colon <= 0) {
+            return false;
+        }
+        for (int i = 0; i < colon; i++) {
+            char c = r.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'));
+            if (!ok) {
+                return false; // 冒号前含 / ? # 或非法字符：不是 scheme，按相对路径处理
+            }
+        }
+        return true;
     }
 
     static class RequestSpec {

@@ -28,7 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>节制：并发上限 {@link #CONCURRENCY}、单源连接/读取超时
  * {@link #PROBE_TIMEOUT_MS}（6 秒，短于引擎正文请求的 15 秒——体检是
  * 广撒网的可达性检查，慢到 6 秒还不给状态行的源对搜索等同不可用）；
- * 支持取消（取消后未探测的源不产生结果、已探测结果照常返回供落库）；
+ * 支持取消（取消后未探测的源不产生结果、已探测结果照常返回供落库；
+ * v2.0.1 注释纠偏：在途探测不被打断——HttpURLConnection 阻塞读对
+ * interrupt 不敏感，check() 会等在途的至多 CONCURRENCY 个探测各自
+ * 超时/完成才返回，取消只是不再启动新探测）；
  * 全程在调用方给的后台线程跑，进度经回调逐个上报。</p>
  */
 public final class SourceHealthChecker {

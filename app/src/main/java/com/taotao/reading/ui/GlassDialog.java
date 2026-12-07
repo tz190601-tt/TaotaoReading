@@ -300,8 +300,12 @@ public final class GlassDialog {
         private View dividerView() {
             View v = new View(ctx);
             v.setBackgroundColor(dividerColor());
-            v.setLayoutParams(new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Dimen.dp(ctx, 0.6f))));
+            // v2.0.1：与 Widgets.insetDivider 同口径——左缩进对齐行文字起点
+            // （行内边距 DIALOG_PAD_H），不再通栏全宽硬线
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Dimen.dp(ctx, 0.6f)));
+            lp.leftMargin = Dimen.dp(ctx, Design.DIALOG_PAD_H);
+            v.setLayoutParams(lp);
             return v;
         }
 

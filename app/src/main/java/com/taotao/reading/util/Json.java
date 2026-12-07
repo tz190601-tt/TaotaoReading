@@ -376,6 +376,18 @@ public final class Json {
         }
     }
 
+    /** 位置 i 的代理项是否为孤代理（高代理后未跟低代理 / 低代理前无高代理）。 */
+    private static boolean isLoneSurrogate(String s, int i) {
+        char c = s.charAt(i);
+        if (Character.isHighSurrogate(c)) {
+            return i + 1 >= s.length() || !Character.isLowSurrogate(s.charAt(i + 1));
+        }
+        if (Character.isLowSurrogate(c)) {
+            return i == 0 || !Character.isHighSurrogate(s.charAt(i - 1));
+        }
+        return false;
+    }
+
     private static void writeString(StringBuilder sb, String str) {
         sb.append('"');
         for (int i = 0; i < str.length(); i++) {
@@ -389,7 +401,9 @@ public final class Json {
                 case '\r': sb.append("\\r"); break;
                 case '\t': sb.append("\\t"); break;
                 default:
-                    if (c < 0x20) {
+                    // v2.0.1：孤代理项（解析 \uD800 类畸形转义的产物）一并转义
+                    // 输出——原样直出后按 UTF-8 编码会成非法字节、下游解析失败
+                    if (c < 0x20 || isLoneSurrogate(str, i)) {
                         sb.append("\\u");
                         String hex = Integer.toHexString(c);
                         for (int j = hex.length(); j < 4; j++) {

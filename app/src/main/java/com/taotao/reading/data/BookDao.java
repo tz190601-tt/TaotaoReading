@@ -52,14 +52,17 @@ public class BookDao {
         }
     }
 
-    /** 按 book.id 更新整行。 */
-    public void update(Book book) {
+    /** 按 book.id 更新整行。v2.0.1：改回返回成败（影响行数 &gt; 0 为成功）——
+     * 原 void 版内部吞异常，导入链靠它回填 localPath/totalChapters，失败时
+     * 导入仍返回成功、书行却是坏的。忽略返回值的旧调用方不受影响。 */
+    public boolean update(Book book) {
         synchronized (LOCK) {
             try {
-                db().update("books", toValues(book), "id=?",
-                        new String[]{String.valueOf(book.id)});
+                return db().update("books", toValues(book), "id=?",
+                        new String[]{String.valueOf(book.id)}) > 0;
             } catch (Exception ignored) {
                 // 兜底不崩溃
+                return false;
             }
         }
     }
@@ -79,10 +82,11 @@ public class BookDao {
                             new String[]{String.valueOf(bookId)});
                     d.delete("downloads", "book_id=?",
                             new String[]{String.valueOf(bookId)});
-                    d.delete("books", "id=?",
+                    int bookRows = d.delete("books", "id=?",
                             new String[]{String.valueOf(bookId)});
                     d.setTransactionSuccessful();
-                    removed = true;
+                    // v2.0.1：以 books 行实际删到为准，删不存在的书不再假报 true
+                    removed = bookRows > 0;
                 } finally {
                     d.endTransaction();
                 }
@@ -167,6 +171,9 @@ public class BookDao {
      * 当前时间），覆盖 toValues 里 Book 对象自带的旧进度值，与原三步
      * 顺序执行的最终落盘结果等价。</p>
      *
+     * <p>v2.0.1 补：同一事务内一并清 downloaded_chapters / downloads
+     * （理由见方法内注释），与 delete() 的口径对齐。</p>
+     *
      * @return true 表示三步已原子提交；false 表示已回滚、数据未变更
      */
     public boolean applySourceSwitch(Book book, List<Chapter> chapters,
@@ -175,9 +182,10 @@ public class BookDao {
             return false;
         }
         synchronized (LOCK) {
-            SQLiteDatabase d = db();
-            d.beginTransaction();
+            SQLiteDatabase d = null;
             try {
+                d = db();
+                d.beginTransaction();
                 ContentValues bv = toValues(book);
                 bv.put("last_chapter_index", chapterIndex);
                 bv.put("last_read_offset", offset);
@@ -187,6 +195,14 @@ public class BookDao {
                     return false; // 书行不存在：回滚（finally 中未成功即回滚）
                 }
                 d.delete("chapters", "book_id=?",
+                        new String[]{String.valueOf(book.id)});
+                // v2.0.1：与 delete() 同口径清离线下载——旧源正文以 (book_id, idx)
+                // 为键留在 downloaded_chapters 里，正文读取优先级「已下载 > 缓存 >
+                // 网络」，不清的话换源后读到的仍是旧源文本、downloads 元数据
+                // （total/done/status）也是旧源口径，与新目录对不上。
+                d.delete("downloaded_chapters", "book_id=?",
+                        new String[]{String.valueOf(book.id)});
+                d.delete("downloads", "book_id=?",
                         new String[]{String.valueOf(book.id)});
                 if (chapters != null) {
                     for (Chapter ch : chapters) {
@@ -207,7 +223,11 @@ public class BookDao {
             } catch (Exception e) {
                 return false;
             } finally {
-                d.endTransaction();
+                // v2.0.1：db()/beginTransaction 纳入 try 后，finally 须防未开启
+                // 事务时 endTransaction 抛 IllegalStateException
+                if (d != null && d.inTransaction()) {
+                    d.endTransaction();
+                }
             }
         }
     }
@@ -230,11 +250,20 @@ public class BookDao {
 
     // ------------------------------------------------------------------ 章节
 
-    /** 保存整本书的章节：先清后批量插入，单事务完成。 */
-    public void saveChapters(long bookId, List<Chapter> chapters) {
+    /**
+     * 保存整本书的章节：先清后批量插入，单事务完成。
+     *
+     * <p>v2.0.1：改回返回成败并检查每条 insert 返回值——chapters 表有
+     * UNIQUE(book_id, idx)，insert() 遇冲突返回 -1 不抛异常，原 void 版
+     * 会静默丢章还照常提交，导入方却按本地列表回填 totalChapters 报成功。
+     * 任一章插入失败即整笔回滚返回 false（与 applySourceSwitch 同口径）；
+     * 忽略返回值的旧调用方不受影响。</p>
+     */
+    public boolean saveChapters(long bookId, List<Chapter> chapters) {
         synchronized (LOCK) {
+            SQLiteDatabase d = null;
             try {
-                SQLiteDatabase d = db();
+                d = db();
                 d.beginTransaction();
                 try {
                     d.delete("chapters", "book_id=?",
@@ -248,15 +277,21 @@ public class BookDao {
                             v.put("url", ch.url);
                             v.put("start_offset", ch.startOffset);
                             v.put("end_offset", ch.endOffset);
-                            d.insert("chapters", null, v);
+                            if (d.insert("chapters", null, v) < 0) {
+                                return false; // 冲突/失败：整笔回滚
+                            }
                         }
                     }
                     d.setTransactionSuccessful();
+                    return true;
                 } finally {
-                    d.endTransaction();
+                    if (d.inTransaction()) {
+                        d.endTransaction();
+                    }
                 }
             } catch (Exception ignored) {
                 // 兜底不崩溃
+                return false;
             }
         }
     }

@@ -186,7 +186,16 @@ public final class AnalyzeRule {
         if (s == null) {
             return "";
         }
-        if (!HTML_TAG_LIKE.matcher(s).find()) {
+        // v2.0.1：标签判定改走 RegexGuard——HTML_TAG_LIKE 是本包最复杂的
+        // 正则，原先裸 matcher 跑在不可信文本上无超时保护；超时（疑似回溯）
+        // 按「不含标签」保守处理，原样返回
+        boolean hasTag;
+        try {
+            hasTag = com.taotao.reading.util.RegexGuard.matcher(HTML_TAG_LIKE, s).find();
+        } catch (Throwable t) {
+            hasTag = false;
+        }
+        if (!hasTag) {
             return s;
         }
         try {

@@ -210,6 +210,17 @@ public final class PreDrawBlurController implements BlurController {
     public void destroy() {
         setBlurAutoUpdate(false);
         blurAlgorithm.destroy();
+        // 本地补丁（v2.0.1 审查）：一并回收快照位图——init() 重建前本就会
+        // recycle 旧图，destroy 后不回收则位图滞留到 GC，与 BlurView 分离
+        // 销毁「释放位图资源」的既有本地口径对齐
+        if (internalBitmap != null) {
+            internalBitmap.recycle();
+            internalBitmap = null;
+        }
+        if (internalCanvas != null) {
+            internalCanvas.setBitmap(null);
+            internalCanvas = null;
+        }
         initialized = false;
     }
 

@@ -108,7 +108,7 @@ public class ReplaceRulesActivity extends Activity {
         topBar.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
-        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
+        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
         int bp = Dimen.dp(this, 9);
         back.setPadding(bp, bp, bp, bp);
         back.setClickable(true);
@@ -236,14 +236,7 @@ public class ReplaceRulesActivity extends Activity {
                 h.row = row;
                 h.title = (TextView) texts.getChildAt(0);
                 h.summary = (TextView) texts.getChildAt(1);
-                h.toggle = Widgets.text(ReplaceRulesActivity.this, "",
-                        Design.TEXT_SUB, Design.textTertiary, true);
-                h.toggle.setGravity(Gravity.CENTER);
-                h.toggle.setPadding(Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_ITEM),
-                        Dimen.dp(ReplaceRulesActivity.this, 7),
-                        Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_ITEM),
-                        Dimen.dp(ReplaceRulesActivity.this, 7));
-                h.toggle.setClickable(true);
+                h.toggle = Widgets.modernSwitch(ReplaceRulesActivity.this);
                 row.addView(h.toggle);
                 row.setTag(h);
             } else {
@@ -252,17 +245,13 @@ public class ReplaceRulesActivity extends Activity {
             final ReplaceRule r = rules.get(position);
             h.title.setText(r.name == null || r.name.isEmpty() ? "未命名规则" : r.name);
             h.summary.setText(summaryOf(r));
-            bindToggle(h.toggle, r);
-            h.toggle.setOnClickListener(v -> toggleEnabled(r));
+            // v2.0.1：开关换 modernSwitch（与书源页/我的页统一，此前是全 App
+            // 唯一自制文字胶囊）；重绑先置空监听再 setChecked，防回收复用误触发
+            h.toggle.setOnCheckedChangeListener(null);
+            h.toggle.setChecked(r.enabled);
+            h.toggle.setOnCheckedChangeListener((btn, checked) -> toggleEnabled(r, checked));
             h.row.setOnClickListener(v -> showEdit(r));
             return h.row;
-        }
-
-        private void bindToggle(TextView toggle, ReplaceRule r) {
-            toggle.setText(r.enabled ? "已启用" : "已停用");
-            toggle.setTextColor(r.enabled ? Design.accent : Design.textTertiary);
-            toggle.setBackground(Widgets.pressBg(ReplaceRulesActivity.this,
-                    r.enabled ? Design.accentSoft : Design.surfaceAlt, Design.RADIUS_BUTTON));
         }
     }
 
@@ -270,7 +259,7 @@ public class ReplaceRulesActivity extends Activity {
         LinearLayout row;
         TextView title;
         TextView summary;
-        TextView toggle;
+        android.widget.Switch toggle;
     }
 
     private static String summaryOf(ReplaceRule r) {
@@ -283,17 +272,17 @@ public class ReplaceRulesActivity extends Activity {
         return TextTruncate.ellipsize(s, 60);
     }
 
-    private void toggleEnabled(final ReplaceRule r) {
-        // 先本地翻转并只刷新可见行（不再整表 reload 重建），落库失败再回滚提示
-        r.enabled = !r.enabled;
-        adapter.notifyDataSetChanged();
+    private void toggleEnabled(final ReplaceRule r, final boolean checked) {
+        // 先本地翻转，落库失败再回滚提示（与书源开关同模板）。
+        // v2.0.1：dao.update 已改回返回成败——原 void 版内部吞异常，
+        // 这里的 try/catch 永远等不到异常，回滚分支是死代码、失败假报成功
+        r.enabled = checked;
         App.io().execute(() -> {
-            try {
-                dao.update(r);
-            } catch (Exception e) {
+            boolean ok = dao.update(r);
+            if (!ok) {
                 App.onMain(() -> {
                     if (isFinishing()) return;
-                    r.enabled = !r.enabled;
+                    r.enabled = !checked;
                     adapter.notifyDataSetChanged();
                     Widgets.toast(ReplaceRulesActivity.this, "保存失败，已还原");
                 });
@@ -370,15 +359,17 @@ public class ReplaceRulesActivity extends Activity {
             r.enabled = true;
         }
         App.io().execute(() -> {
-            if (isNew) {
-                dao.insert(r);
-            } else {
-                dao.update(r);
-            }
+            // v2.0.1：检查落库成败再提示——原先 insert 返回 -1 被丢弃、
+            // update 无返回值，失败也无条件报「已保存」
+            final boolean ok = isNew ? dao.insert(r) > 0 : dao.update(r);
             App.onMain(() -> {
                 if (isFinishing()) return;
-                Widgets.toast(this, "已保存");
-                reload();
+                if (ok) {
+                    Widgets.toast(this, "已保存");
+                    reload();
+                } else {
+                    Widgets.toast(this, "保存失败，请重试");
+                }
             });
         });
     }
@@ -388,11 +379,16 @@ public class ReplaceRulesActivity extends Activity {
         GlassDialog.confirmDanger(this, "删除规则",
                 "确定删除" + label + "吗？删除后正文将不再应用它。",
                 "删除", () -> App.io().execute(() -> {
-                    dao.delete(rule.id);
+                    // v2.0.1：检查删除成败再提示（dao.delete 已改回返回成败）
+                    final boolean ok = dao.delete(rule.id);
                     App.onMain(() -> {
                         if (isFinishing()) return;
-                        Widgets.toast(this, "已删除");
-                        reload();
+                        if (ok) {
+                            Widgets.toast(this, "已删除");
+                            reload();
+                        } else {
+                            Widgets.toast(this, "删除失败，请重试");
+                        }
                     });
                 }));
     }
@@ -506,11 +502,15 @@ public class ReplaceRulesActivity extends Activity {
     /** 解析并整批入库（在后台线程调用；v1.5.1 改单事务批量插入），完成后 toast 汇总并刷新列表。 */
     private void importText(String text) {
         ReplaceRuleImport.Result res = ReplaceRuleImport.parse(text);
+        // v2.0.1：入库前判重（与存量/本批三元组全同的剔除），重复导入同一
+        // 规则包不再整批重复入库
+        ReplaceRuleImport.dedupe(res, dao.listAll());
         int ok = dao.insertAll(res.rules);
         final int okCount = ok;
-        final int skipped = res.skippedInvalid + res.skippedScoped;
+        final int skipped = res.skippedInvalid + res.skippedScoped + res.skippedDuplicate;
         final int invalid = res.skippedInvalid;
         final int scoped = res.skippedScoped;
+        final int dup = res.skippedDuplicate;
         App.onMain(() -> {
             if (isFinishing()) return;
             if (okCount == 0 && skipped == 0) {
@@ -519,7 +519,8 @@ public class ReplaceRulesActivity extends Activity {
                 Widgets.toast(this, "导入成功 " + okCount + " 条");
             } else {
                 Widgets.toastLong(this, "导入成功 " + okCount + " 条，跳过 " + skipped
-                        + " 条（非法 " + invalid + " 条，带作用范围 " + scoped + " 条）");
+                        + " 条（非法 " + invalid + " 条，带作用范围 " + scoped
+                        + " 条，重复 " + dup + " 条）");
             }
             reload();
         });

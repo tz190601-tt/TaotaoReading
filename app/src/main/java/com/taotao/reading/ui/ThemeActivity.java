@@ -74,7 +74,7 @@ public class ThemeActivity extends Activity {
         topBar.setPadding(padH, Dimen.dp(this, 8), padH, Dimen.dp(this, 8));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
-        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, 20));
+        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
         int bp = Dimen.dp(this, 9);
         back.setPadding(bp, bp, bp, bp);
         back.setClickable(true);
@@ -194,7 +194,7 @@ public class ThemeActivity extends Activity {
 
     private FrameLayout previewArea(AppThemes.ThemeDef def, AppThemes.Palette palette) {
         FrameLayout preview = new FrameLayout(this);
-        preview.setBackground(Widgets.roundedBg(palette.bg, 10, this));
+        preview.setBackground(Widgets.roundedBg(palette.bg, Design.RADIUS_SMALL, this));
         preview.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Dimen.dp(this, 96)));
 

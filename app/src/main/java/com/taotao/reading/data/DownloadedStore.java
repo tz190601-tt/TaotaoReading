@@ -67,9 +67,10 @@ public class DownloadedStore {
                 v.put("idx", idx);
                 v.put("url", url);
                 v.put("content", content);
-                BookDao.db().insertWithOnConflict("downloaded_chapters", null, v,
-                        SQLiteDatabase.CONFLICT_REPLACE);
-                return true;
+                // v2.0.1：检查返回值，失败不再假报 true（BookDownloader 据此
+                // 判定单章下载成败）
+                return BookDao.db().insertWithOnConflict("downloaded_chapters", null, v,
+                        SQLiteDatabase.CONFLICT_REPLACE) != -1;
             } catch (Exception ignored) {
                 return false;
             }
@@ -189,9 +190,10 @@ public class DownloadedStore {
     /** 删除一本书的全部下载（正文 + 元数据）；不触碰书架记录与阅读进度。 */
     public boolean deleteBook(long bookId) {
         synchronized (BookDao.lock()) {
-            SQLiteDatabase db = BookDao.db();
-            db.beginTransaction();
+            SQLiteDatabase db = null;
             try {
+                db = BookDao.db();
+                db.beginTransaction();
                 db.delete("downloaded_chapters", "book_id=?",
                         new String[]{String.valueOf(bookId)});
                 db.delete("downloads", "book_id=?",
@@ -201,7 +203,9 @@ public class DownloadedStore {
             } catch (Exception ignored) {
                 return false;
             } finally {
-                db.endTransaction();
+                if (db != null && db.inTransaction()) {
+                    db.endTransaction();
+                }
             }
         }
     }

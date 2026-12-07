@@ -168,6 +168,31 @@ public final class ReplaceRuleImportTest {
             System.out.println("SKIP - 真实数据文件不存在: " + f.getPath());
         }
 
+        // ---- v2.0.1 导入判重 dedupe ----
+        {
+            ReplaceRuleImport.Result r = ReplaceRuleImport.parse(
+                    "[{\"name\":\"甲\",\"pattern\":\"a\",\"replacement\":\"b\"},"
+                    + "{\"name\":\"甲\",\"pattern\":\"a\",\"replacement\":\"b\"},"
+                    + "{\"name\":\"甲\",\"pattern\":\"a2\",\"replacement\":\"b\"},"
+                    + "{\"name\":\"乙\",\"pattern\":\"c\",\"replacement\":\"d\"}]");
+            check("判重前置 解析 4 条", r.rules.size() == 4);
+            List<ReplaceRule> existing = new ArrayList<ReplaceRule>();
+            ReplaceRule e = new ReplaceRule();
+            e.name = "乙"; e.pattern = "c"; e.replacement = "d"; e.enabled = false;
+            existing.add(e);
+            ReplaceRuleImport.dedupe(r, existing);
+            check("判重 与存量全同剔除（enabled 不同也算重复）",
+                    r.skippedDuplicate >= 1);
+            check("判重 本批重复剔除后剩 2 条", r.rules.size() == 2);
+            check("判重 同名不同 pattern 不误杀",
+                    r.rules.size() == 2 && "a2".equals(r.rules.get(1).pattern));
+            ReplaceRuleImport.Result rd = ReplaceRuleImport.parse(
+                    "[{\"name\":\"丙\",\"pattern\":\"x\",\"replacement\":\"y\"}]");
+            ReplaceRuleImport.dedupe(rd, null);
+            check("判重 存量为 null 不炸、零剔除",
+                    rd.rules.size() == 1 && rd.skippedDuplicate == 0);
+        }
+
         // ---- 结论 ----
         if (failures == 0) {
             System.out.println("PASS");

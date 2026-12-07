@@ -73,6 +73,13 @@ public final class JsonTest {
                 Json.stringify("a\"b\nc"));
         checkEquals("stringify control char", "\"\\u0001\"",
                 Json.stringify("\u0001"));
+        // v2.0.1：孤代理项序列化必须转义输出，不得直出非法字符
+        checkEquals("stringify lone high surrogate escaped", "\"\\ud800\"",
+                Json.stringify("\ud800"));
+        checkEquals("stringify lone low surrogate escaped", "\"\\udc00\"",
+                Json.stringify("\udc00"));
+        checkEquals("stringify valid surrogate pair untouched", "\"😀\"",
+                Json.stringify("\uD83D\uDE00"));
         checkEquals("stringify integer Double no decimal", "42",
                 Json.stringify(42.0d));
         checkEquals("stringify fractional Double", "4.25",

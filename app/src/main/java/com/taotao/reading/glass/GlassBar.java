@@ -81,6 +81,11 @@ public class GlassBar extends BlurView {
     /** 主题切换：更新 overlay 颜色与半透明档背景。 */
     public void setDarkMode(boolean dark) {
         if (darkMode == dark && setupDone) {
+            // v2.0.1：与 GlassTabBar 同口径——明暗未变也刷新一次材质
+            // （应用主题色板可能已换），原先直接 return 会让 tint 停在旧值；
+            // 现行宿主都走 recreate/setup 绕过此分支，属预防性对齐
+            applyMaterial();
+            invalidate();
             return;
         }
         darkMode = dark;
@@ -124,6 +129,22 @@ public class GlassBar extends BlurView {
                 facade.setBlurEnabled(materialBlur);
             } catch (Throwable ignored) {
                 // 忽略：外观由 background 兜底
+            }
+        }
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        // v2.0.1：隐藏时关掉模糊自动更新——PreDraw 控制器监听的是根 View
+        // 的绘制事件，GONE 的条在 API<31 上仍会每帧快照+RenderScript 模糊
+        // 白白耗电（阅读器沉浸态顶/底/TTS 三条栏长期 GONE，正是此景）；
+        // 恢复可见时按 setup 时的默认重新打开
+        if (changedView == this && setupDone && materialBlur) {
+            try {
+                setBlurAutoUpdate(visibility == VISIBLE);
+            } catch (Throwable ignored) {
+                // controller 失效时忽略，外观不受影响
             }
         }
     }

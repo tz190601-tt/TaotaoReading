@@ -80,6 +80,8 @@ public class ReplaceDao {
     /**
      * 批量插入（单事务版，供批量导入）：语义与逐条 {@link #insert} 一致
      * （成功回填 rule.id、单行失败跳过计数），整批只提交一次（v1.5.1）。
+     * 注意这是「部分提交」语义：失败行跳过、其余行照常提交，不是全有全无；
+     * 调用方须按返回计数判断是否全量成功（v2.0.1 注释纠偏）。
      *
      * @return 成功插入的行数
      */
@@ -89,9 +91,10 @@ public class ReplaceDao {
         }
         int ok = 0;
         synchronized (BookDao.lock()) {
-            SQLiteDatabase db = BookDao.db();
-            db.beginTransaction();
+            SQLiteDatabase db = null;
             try {
+                db = BookDao.db();
+                db.beginTransaction();
                 for (ReplaceRule rule : rules) {
                     if (rule == null) {
                         continue;
@@ -110,35 +113,40 @@ public class ReplaceDao {
             } catch (Exception ignored) {
                 // 兜底不崩溃
             } finally {
-                db.endTransaction();
+                if (db != null && db.inTransaction()) {
+                    db.endTransaction();
+                }
             }
         }
         return ok;
     }
 
-    /** 按 rule.id 更新整行。 */
-    public void update(ReplaceRule rule) {
+    /** 按 rule.id 更新整行。v2.0.1：返回成败——原 void 版吞异常，UI 侧的
+     * 失败回滚分支永远触发不了，开关/保存会假报成功。 */
+    public boolean update(ReplaceRule rule) {
         if (rule == null) {
-            return;
+            return false;
         }
         synchronized (BookDao.lock()) {
             try {
-                BookDao.db().update("replace_rules", toValues(rule), "id=?",
-                        new String[]{String.valueOf(rule.id)});
+                return BookDao.db().update("replace_rules", toValues(rule), "id=?",
+                        new String[]{String.valueOf(rule.id)}) > 0;
             } catch (Exception ignored) {
                 // 兜底不崩溃
+                return false;
             }
         }
     }
 
-    /** 按 id 删除规则。 */
-    public void delete(long id) {
+    /** 按 id 删除规则。v2.0.1：返回成败（同 update 的理由）。 */
+    public boolean delete(long id) {
         synchronized (BookDao.lock()) {
             try {
-                BookDao.db().delete("replace_rules", "id=?",
-                        new String[]{String.valueOf(id)});
+                return BookDao.db().delete("replace_rules", "id=?",
+                        new String[]{String.valueOf(id)}) > 0;
             } catch (Exception ignored) {
                 // 兜底不崩溃
+                return false;
             }
         }
     }
@@ -149,9 +157,10 @@ public class ReplaceDao {
             return true;
         }
         synchronized (BookDao.lock()) {
-            SQLiteDatabase db = BookDao.db();
-            db.beginTransaction();
+            SQLiteDatabase db = null;
             try {
+                db = BookDao.db();
+                db.beginTransaction();
                 for (ReplaceRule rule : rules) {
                     if (rule != null) {
                         db.delete("replace_rules", "id=?", new String[]{String.valueOf(rule.id)});
@@ -162,7 +171,9 @@ public class ReplaceDao {
             } catch (Exception e) {
                 return false;
             } finally {
-                db.endTransaction();
+                if (db != null && db.inTransaction()) {
+                    db.endTransaction();
+                }
             }
         }
     }

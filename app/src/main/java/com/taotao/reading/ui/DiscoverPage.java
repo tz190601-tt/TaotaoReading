@@ -172,7 +172,7 @@ public class DiscoverPage extends PageView {
         progress.setVisibility(GONE);
         statusLine.addView(progress, new LinearLayout.LayoutParams(
                 Dimen.dp(ctx, 18), Dimen.dp(ctx, 18)));
-        statusText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
+        statusText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false); // v2.0.1：状态行迁 TEXT_META
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         stLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);

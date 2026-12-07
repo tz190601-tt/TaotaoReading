@@ -559,6 +559,14 @@ public class GlassTabBar extends FrameLayout {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
                 animateIndicatorScale(1f);
+                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    // v2.0.1：CANCEL 是手势被系统取消（父容器拦截/来电/窗口
+                    // 失焦），不是用户点选——原先与 UP 合并走 commitSelection
+                    // 会误切 Tab 并触发切页回调。回滚语义：弹簧归位到当前
+                    // 选中项，不提交、不回调、不 performClick
+                    startSpring(indicatorLeftFor(selectedIndex));
+                    return true;
+                }
                 int target;
                 if (wasDragging) {
                     // 吸附到指示器中心最近的 Tab
@@ -673,6 +681,10 @@ public class GlassTabBar extends FrameLayout {
             scaleAnimator.cancel();
             scaleAnimator = null;
         }
+        // v2.0.1：缩放动画中途 detach 时复位指示器缩放（与下方 bounce 图标
+        // 的复位同口径）——原先停在取消瞬间的值，同实例 reattach 后可见变形
+        indicator.setScaleX(1f);
+        indicator.setScaleY(1f);
         if (bounceAnimator != null) {
             bounceAnimator.cancel();
             bounceAnimator = null;

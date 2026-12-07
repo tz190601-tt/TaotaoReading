@@ -278,13 +278,17 @@ public final class JsEngine {
 
     /**
      * 本次求值的 deadline：单次超时与操作级累计预算（{@link RuleContext#jsBudgetEndMs}）
-     * 取更早者；预算已耗尽时只给 200ms 宽限，让观察者尽快掐断而不是放行新一轮 10 秒。
+     * 取更早者。
+     *
+     * <p>v2.0.1：累计预算已耗尽时直接返回已过去的预算终点，观察者在首个
+     * 指令检查点即掐断。原先给 now+200ms 宽限，后续每次求值都重新领一份
+     * 200ms，几百次字段求值能把总时长再拖出几十秒，累计预算形同虚设。
+     * （宽限只对「预算未设」的单次求值有意义，那条路走 single 不受影响。）</p>
      */
     private long evalDeadlineMs() {
         long single = System.currentTimeMillis() + Math.max(200L, ctx.jsTimeoutMs);
         if (ctx.jsBudgetEndMs > 0L) {
-            return Math.min(single, Math.max(ctx.jsBudgetEndMs,
-                    System.currentTimeMillis() + 200L));
+            return Math.min(single, ctx.jsBudgetEndMs);
         }
         return single;
     }
@@ -410,26 +414,35 @@ public final class JsEngine {
 
     /** JS 返回值转回 Java：NativeObject→Map、NativeArray→List、Wrapper 解包。 */
     static Object fromJs(Object value) {
-        return fromJs(value, 0);
+        return fromJs(value, 0, new int[]{MAX_FROM_JS_ELEMENTS});
     }
 
-    private static Object fromJs(Object value, int depth) {
+    /**
+     * v2.0.1：物化元素总数上限——原先只有深度上限（32），一个宽而浅的巨型
+     * 数组/对象（如脚本返回百万元素数组）能把内存吃满；超限后截断剩余元素。
+     */
+    private static final int MAX_FROM_JS_ELEMENTS = 100_000;
+
+    private static Object fromJs(Object value, int depth, int[] remaining) {
         if (value == null || value instanceof Undefined || depth > MAX_CONVERT_DEPTH) {
             return null;
         }
         if (value instanceof Wrapper) {
-            return fromJs(((Wrapper) value).unwrap(), depth + 1);
+            return fromJs(((Wrapper) value).unwrap(), depth + 1, remaining);
         }
         if (value instanceof NativeArray) {
             NativeArray arr = (NativeArray) value;
             List<Object> out = new ArrayList<>();
             long len = arr.getLength();
             for (long i = 0; i < len && i <= Integer.MAX_VALUE; i++) {
+                if (--remaining[0] < 0) {
+                    break; // 总量超限：截断，后续元素不再物化
+                }
                 Object item = arr.get((int) i, arr);
                 if (item == Scriptable.NOT_FOUND) {
                     continue;
                 }
-                out.add(fromJs(item, depth + 1));
+                out.add(fromJs(item, depth + 1, remaining));
             }
             return out;
         }
@@ -438,7 +451,10 @@ public final class JsEngine {
             NativeObject obj = (NativeObject) value;
             for (Object id : obj.getIds()) {
                 if (id instanceof String) {
-                    out.put((String) id, fromJs(obj.get((String) id, obj), depth + 1));
+                    if (--remaining[0] < 0) {
+                        break;
+                    }
+                    out.put((String) id, fromJs(obj.get((String) id, obj), depth + 1, remaining));
                 }
             }
             return out;

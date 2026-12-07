@@ -35,7 +35,9 @@ public class ContentCache {
                         "url=?", new String[]{url}, null, null, null);
                 if (c.moveToFirst()) {
                     long ts = c.isNull(1) ? 0 : c.getLong(1);
-                    if (ts > 0 && System.currentTimeMillis() - ts > TTL_MS) {
+                    // v2.0.1：ts<=0（旧版本遗留的无时间戳条目）也判过期，
+                    // 原口径 ts==0 永远放行、绕过 7 天 TTL
+                    if (ts <= 0 || System.currentTimeMillis() - ts > TTL_MS) {
                         BookDao.db().delete("content_cache", "url=?", new String[]{url});
                         return null;
                     }

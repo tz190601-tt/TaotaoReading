@@ -51,6 +51,13 @@ public class ChapterAlignTest {
                 titles("楔子", "楔子", "第一章"));
         check("重复标题不重复分配", a6[0] == 0 && a6[1] == 1);
 
+        // v2.0.1：序位兜底要求两边归一化标题都非空——主章标题为空时
+        // 不得被同序位误配到不相干的备用章（精确阶段本就跳过空标题）
+        int[] a7 = ChapterAlign.align(
+                titles("第一章", "", "第三章"),
+                titles("第一章", "随便什么", "第三章"));
+        check("空标题不走序位兜底", a7[0] == 0 && a7[1] == -1 && a7[2] == 2);
+
         System.out.println("ChapterAlignTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);

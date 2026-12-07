@@ -79,6 +79,15 @@ public class ChapterQualityTest {
         checkEq("单候选胜出", 0, ChapterQuality.pickBest(cands(
                 new ChapterQuality.Candidate(CLEAN_TEXT, true))));
         checkEq("空列表 -1", -1, ChapterQuality.pickBest(new ArrayList<ChapterQuality.Candidate>()));
+        // v2.0.1：候选元素本身为 null 不得 NPE，按最差（空文本）处理、干净者胜
+        List<ChapterQuality.Candidate> withNullCand = new ArrayList<ChapterQuality.Candidate>();
+        withNullCand.add(null);
+        withNullCand.add(new ChapterQuality.Candidate(CLEAN_TEXT, false));
+        checkEq("null 候选元素不炸且落败", 1, ChapterQuality.pickBest(withNullCand));
+        // v2.0.1：星号段汉字计数含 CJK 扩展 A——扩展 A 堆砌的星号段也应 +30
+        // （前后垫足干净正文使生僻字密度 ≤2% 不另计分，总分恰为 30）
+        String extAStar = CLEAN_TEXT + "他低声骂道：*㐀㐁*。" + CLEAN_TEXT;
+        checkEq("扩展A星号段 +30", 30, ChapterQuality.score(extAStar));
 
         // ---------- countHeavilyPolluted（v1.9.0 残留污染计数） ----------
         // Z>0 路：2 章重污染（汤面段 + 仅标记段）混 1 章干净 → 2

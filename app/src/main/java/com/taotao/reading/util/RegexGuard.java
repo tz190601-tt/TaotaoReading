@@ -105,4 +105,31 @@ public final class RegexGuard {
     public static Matcher matcher(Pattern pattern, CharSequence text, long timeoutMs) {
         return pattern.matcher(new TimeoutCharSequence(text, timeoutMs));
     }
+
+    // ---------- v2.0.1：多条正则共享一个总截止时间（操作级累计预算） ----------
+    // 原先只有单次调用预算：一组上千条规则逐条 apply 时，每条都重新起算
+    // 3 秒，理论总时长 = 条数 × 3 秒。批量入口（ReplaceRules.apply）改用
+    // 同一绝对截止时间贯穿全部规则，与 JsEngine 的累计预算口径对齐。
+
+    /** 由相对预算换算绝对截止时间（System.nanoTime 域）。 */
+    public static long deadlineAfter(long timeoutMs) {
+        return System.nanoTime() + Math.max(1L, timeoutMs) * 1_000_000L;
+    }
+
+    /** 截止时间是否已过。 */
+    public static boolean expired(long deadlineNanos) {
+        return System.nanoTime() - deadlineNanos > 0;
+    }
+
+    /** 带共享截止时间的 replaceAll；截止后抛 RegexTimeoutException。 */
+    public static String replaceAllUntil(Pattern pattern, CharSequence text, String replacement,
+                                         long deadlineNanos) {
+        Matcher m = pattern.matcher(new TimeoutCharSequence(text, deadlineNanos, true));
+        return m.replaceAll(replacement);
+    }
+
+    /** 带共享截止时间的 Matcher。 */
+    public static Matcher matcherUntil(Pattern pattern, CharSequence text, long deadlineNanos) {
+        return pattern.matcher(new TimeoutCharSequence(text, deadlineNanos, true));
+    }
 }

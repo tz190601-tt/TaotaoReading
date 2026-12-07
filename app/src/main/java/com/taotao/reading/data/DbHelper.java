@@ -122,11 +122,31 @@ public class DbHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 4) {
             // v4（v1.9.0）sources 表新增书源体检三列；SQLiteOpenHelper 在
-            // 事务内回调 onUpgrade，三条 ALTER 同进同退
-            db.execSQL("ALTER TABLE sources ADD COLUMN health_status INTEGER DEFAULT 0");
-            db.execSQL("ALTER TABLE sources ADD COLUMN health_ms INTEGER DEFAULT -1");
-            db.execSQL("ALTER TABLE sources ADD COLUMN health_time INTEGER DEFAULT 0");
+            // 事务内回调 onUpgrade，三条 ALTER 同进同退。
+            // v2.0.1 幂等化：onDowngrade 是保留数据的空实现，降级后版本号被
+            // 框架回写为旧版，日后重新升级会再走一遍本段——若不查列是否存在，
+            // ADD COLUMN 撞 duplicate column name、升级事务回滚、数据库每次
+            // 打开都失败。故先查 PRAGMA，只补缺失列。
+            addColumnIfMissing(db, "sources", "health_status", "INTEGER DEFAULT 0");
+            addColumnIfMissing(db, "sources", "health_ms", "INTEGER DEFAULT -1");
+            addColumnIfMissing(db, "sources", "health_time", "INTEGER DEFAULT 0");
         }
+    }
+
+    /** 列已存在则跳过（降级再升级场景下让 ALTER 可重入）。 */
+    private static void addColumnIfMissing(SQLiteDatabase db, String table,
+                                           String column, String typeAndDefault) {
+        android.database.Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+        try {
+            while (c.moveToNext()) {
+                if (column.equals(c.getString(1))) {
+                    return;
+                }
+            }
+        } finally {
+            c.close();
+        }
+        db.execSQL("ALTER TABLE " + table + " ADD COLUMN " + column + " " + typeAndDefault);
     }
 
     @Override

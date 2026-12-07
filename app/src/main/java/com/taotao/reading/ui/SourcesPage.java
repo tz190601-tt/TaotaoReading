@@ -93,7 +93,7 @@ public class SourcesPage extends PageView {
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "书源"));
-        countText = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
+        countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false); // v2.0.1：同书架计数行口径
         header.addView(countText);
         header.addView(Widgets.text(ctx, "本应用不内置任何书源，导入你信任的 Legado 格式书源 JSON 即可使用。",
                 Design.TEXT_CAPTION, Design.textTertiary, false));
@@ -255,7 +255,9 @@ public class SourcesPage extends PageView {
             List<SourceHealthChecker.Result> results = SourceHealthChecker.check(
                     targets,
                     (done, total) -> App.onMain(() -> {
-                        if (healthRunning.get() && !healthCancel.get()) {
+                        // v2.0.1：补 attach 守卫，与本页 reload 回调同口径，
+                        // 防宿主销毁后对游离 View 改文案
+                        if (isAttachedToWindow() && healthRunning.get() && !healthCancel.get()) {
                             healthStatus.setText("体检中… 已检 " + done + "/共 " + total);
                         }
                     }),
@@ -273,15 +275,26 @@ public class SourcesPage extends PageView {
                     default: break;
                 }
             }
-            sourceDao.updateHealthBatch(updates);
+            // v2.0.1：检查落库返回值——原先丢弃，落库失败时完成提示仍称
+            // 「结果已保存」，属假报；改为按实际保存数披露
+            int saved = sourceDao.updateHealthBatch(updates);
             final boolean wasCancelled = healthCancel.get();
             final int fOk = ok, fSlow = slow, fDead = dead, fTotal = results.size();
+            final int fSaved = saved;
             App.onMain(() -> {
                 healthRunning.set(false);
+                if (!isAttachedToWindow()) {
+                    return; // v2.0.1：宿主已销毁，不再碰游离 View
+                }
                 healthBtn.setText("书源体检");
-                Widgets.toast(ctx, wasCancelled
-                        ? "体检已取消，已检 " + fTotal + " 个的结果已保存"
-                        : "体检完成：正常 " + fOk + " · 慢 " + fSlow + " · 失效 " + fDead);
+                if (fSaved < fTotal) {
+                    Widgets.toast(ctx, "体检结果保存失败（" + fSaved + "/" + fTotal
+                            + "），请重试体检");
+                } else {
+                    Widgets.toast(ctx, wasCancelled
+                            ? "体检已取消，已检 " + fTotal + " 个的结果已保存"
+                            : "体检完成：正常 " + fOk + " · 慢 " + fSlow + " · 失效 " + fDead);
+                }
                 reload();
             });
         });

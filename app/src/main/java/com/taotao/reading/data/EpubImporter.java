@@ -680,8 +680,10 @@ public final class EpubImporter {
                 book.coverUrl = "file://" + coverFile.getAbsolutePath();
             }
 
-            // 6) 保存章节并回填书籍信息
-            dao.saveChapters(id, chapters);
+            // 6) 保存章节并回填书籍信息（v2.0.1：检查落库成败，失败走回滚）
+            if (!dao.saveChapters(id, chapters)) {
+                throw new Exception("保存章节失败");
+            }
             book.localPath = outFile.getAbsolutePath();
             book.totalChapters = chapters.size();
             if (!chapters.isEmpty()) {
@@ -689,7 +691,9 @@ public final class EpubImporter {
             }
             book.addTime = now;
             book.lastReadTime = System.currentTimeMillis();
-            dao.update(book);
+            if (!dao.update(book)) {
+                throw new Exception("回填书籍信息失败");
+            }
             return book;
         } catch (Exception e) {
             // 回滚：删章节与书行、删已写文件（正文 + 封面）
