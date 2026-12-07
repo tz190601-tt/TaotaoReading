@@ -11,6 +11,7 @@ import android.widget.TextView;
 
 import com.taotao.reading.data.BookDownloader;
 import com.taotao.reading.data.ContentCache;
+import com.taotao.reading.data.OnlineFallbackFetcher;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
@@ -22,6 +23,7 @@ public class MinePage extends PageView {
     private TextView nightValue;
     private TextView cacheValue;
     private Switch crossCheckSwitch;
+    private Switch onlineFallbackSwitch;
     private LinearLayout header;
     private final ContentCache cache;
 
@@ -81,6 +83,17 @@ public class MinePage extends PageView {
         crossRow.addView(crossCheckSwitch);
         crossRow.setOnClickListener(v -> crossCheckSwitch.toggle());
         root.addView(crossRow);
+        root.addView(Widgets.divider(ctx));
+
+        LinearLayout fallbackRow = Widgets.settingRow(ctx, "在线章节质量兜底",
+                "在线阅读遇到乱码重污染章时，自动从其他书源找更干净的同一章");
+        onlineFallbackSwitch = new Switch(ctx);
+        onlineFallbackSwitch.setChecked(Prefs.getBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true));
+        onlineFallbackSwitch.setOnCheckedChangeListener((btn, checked) ->
+                Prefs.putBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, checked));
+        fallbackRow.addView(onlineFallbackSwitch);
+        fallbackRow.setOnClickListener(v -> onlineFallbackSwitch.toggle());
+        root.addView(fallbackRow);
 
         root.addView(sectionLabel(ctx, "存储"));
         LinearLayout cacheRow = Widgets.settingRow(ctx, "清除缓存", "");
@@ -136,6 +149,10 @@ public class MinePage extends PageView {
         if (crossCheckSwitch != null) {
             crossCheckSwitch.setChecked(
                     Prefs.getBool(getContext(), BookDownloader.PREF_KEY_CROSS_CHECK, true));
+        }
+        if (onlineFallbackSwitch != null) {
+            onlineFallbackSwitch.setChecked(
+                    Prefs.getBool(getContext(), OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true));
         }
     }
 

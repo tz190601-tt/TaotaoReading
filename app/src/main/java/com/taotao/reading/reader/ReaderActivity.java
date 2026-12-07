@@ -37,11 +37,13 @@ import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.ContentCache;
 import com.taotao.reading.data.DownloadLogic;
 import com.taotao.reading.data.DownloadedStore;
+import com.taotao.reading.data.OnlineFallbackFetcher;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
 import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.OnlineChapterFallback;
 import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SourceChanger;
 import com.taotao.reading.source.SourceEngine;
@@ -672,8 +674,9 @@ public class ReaderActivity extends Activity {
                         cc = contentCache.get(ch.url);
                     }
                     String txt;
-                    switch (DownloadLogic.chooseSource(
-                            dl != null && !dl.isEmpty(), cc != null && !cc.isEmpty())) {
+                    DownloadLogic.Source srcKind = DownloadLogic.chooseSource(
+                            dl != null && !dl.isEmpty(), cc != null && !cc.isEmpty());
+                    switch (srcKind) {
                         case DOWNLOADED:
                             txt = dl;
                             break;
@@ -688,6 +691,37 @@ public class ReaderActivity extends Activity {
                             txt = SourceEngine.fetchContent(src, ch.url);
                             if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
                             break;
+                    }
+                    // v1.8.0 在线章节质量兜底：未下载章节（缓存/在线抓取）的原文
+                    // 命中重污染（🅰/🅱 标记或汤面签名）时，跨 1 个备用源抓同章
+                    // 比对，备用原文严格更干净才替换。必须在净化之前做：打分与
+                    // 触发口径都针对原文（净化后标记已被删/还原、分数失真），
+                    // 胜出原文再走下面同一条净化管线。已下载章节在下载时已做
+                    // 多源交叉校验，不在此重复兜底、更不改下载库数据。任何失败
+                    // 静默保留原文，不弹错、不阻塞（决策见 OnlineChapterFallback，
+                    // 抓取见 OnlineFallbackFetcher，12 秒预算）。
+                    if (srcKind != DownloadLogic.Source.DOWNLOADED
+                            && txt != null && !txt.isEmpty()) {
+                        boolean fbOn = Prefs.getBool(ReaderActivity.this,
+                                OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true);
+                        if (OnlineChapterFallback.shouldAttempt(fbOn, txt)) {
+                            String backupTxt = null;
+                            try {
+                                backupTxt = OnlineFallbackFetcher.fetchBackupText(
+                                        ReaderActivity.this, book, chapters, idx);
+                            } catch (Throwable ignored) {
+                                backupTxt = null; // 兜底链异常一律降级为「无备用」
+                            }
+                            if (OnlineChapterFallback.decide(fbOn, txt, backupTxt)
+                                    == OnlineChapterFallback.Outcome.USE_BACKUP) {
+                                txt = backupTxt;
+                                // 替换结果落在线缓存（以主源章节 URL 为键，与在线
+                                // 抓取落盘同口径）：重开本章直接读干净原文，不再
+                                // 重复跨源抓取。缓存表无来源字段，来源仅以本注释
+                                // 与代码路径区分，不改已下载书籍数据。
+                                if (ch.url != null) contentCache.put(ch.url, txt);
+                            }
+                        }
                     }
                     // 缓存里存的是原文，展示前才净化（每次加载同一确定性结果）
                     final String ft = purify(txt == null ? "" : txt);

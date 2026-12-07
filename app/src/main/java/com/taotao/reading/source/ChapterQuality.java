@@ -59,6 +59,30 @@ public final class ChapterQuality {
     private ChapterQuality() {
     }
 
+    /**
+     * 「重污染」判定（v1.8.0 在线章节质量兜底的触发口径）：原文中出现
+     * 🅰/🅱 净化脚手架标记，或命中汤面对照表签名子串——两者都是屏蔽段
+     * 还原链复杂/失败的铁证，这类章靠净化规则只能整段删、正文必然残缺，
+     * 值得去备用源找一整章干净的换上。星号乱码段/广告词等较轻污染
+     * 不在此列（净化规则删掉即可，不值一次跨源抓取）。
+     */
+    public static boolean isHeavilyPolluted(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        if (text.contains(SOUP_SIGNATURE)) {
+            return true;
+        }
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if (cp == 0x1F170 || cp == 0x1F171) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
     /** 洁净度扣分：null/空文本按 0 分（调用方不会把空文本列为候选）。 */
     public static int score(String text) {
         if (text == null || text.isEmpty()) {
