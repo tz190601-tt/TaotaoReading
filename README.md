@@ -24,7 +24,7 @@
 - v1.1.1：仿真翻页进一步贴近真实纸张：卷轴锚点跟随触点高度并只做轻微收束，水平拖动不再被固定角偏置拉成大斜角；纸页在转过 90° 后切换为独立纸背底色，正文只留极淡透印；卷面改为整张共享连续光带并增强接触阴影，消除逐条带色阶和重复文字。`CurlRoll` 几何、回弹/完成判定和 OOM 回落保持不变。
 - v1.1.0：仿真翻页按 QQ 阅读式圆柱卷曲重做（纯几何类 `CurlRoll`：纸面按弧长守恒卷上卷轴，卷径随拖动深度连续变化，正面/纸背/垂落区逐条带合成，卷影跟随卷形）；v1.0.8 的平面折叠保留为 OOM 熔断回落。
 - v1.0.11：基于 v1.0.10，恢复并固定定稿位图应用图标（v1.0.10 误加的矢量前景已移除，定稿决策见 `docs/DECISIONS.md`），其余与 v1.0.10 相同。
-- 构建：Windows 下运行 `.\build.ps1`，默认先跑 JVM 自测再生成 `TaotaoReading.apk`（debug 签名）。`-SkipTests` 只构建，`-SkipBuild` 只自测；Android Studio 可直接使用仓库内 Gradle Wrapper。
+- 构建：Windows 下运行 `.uild.ps1`，默认先跑 JVM 自测再生成 `TaotaoReading.apk`（debug 签名）。`-SkipTests` 只构建，`-SkipBuild` 只自测；Android Studio 可直接使用仓库内 Gradle Wrapper。
 - 依赖：构建脚本从 Maven Central 下载固定版本依赖到 `.build/cache/` 并进行 SHA-256 校验，不向仓库提交 jar。
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35（本机无 35 平台时使用已安装的更高版本 android.jar）；minSdk 26 / targetSdk 35。
 
@@ -101,14 +101,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 41 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 47 个零框架 JVM 自测类，由 build.ps1 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 41 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 47 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```
@@ -121,7 +121,7 @@ teststubs/                    # 自测专用的最小 Android 功能桩，不进
 
 ## 第三方致谢与许可证
 
-- **android-pagecurl**（Harri Sarsa / harism，https://github.com/harism/android-pagecurl）：仿真翻页的 OpenGL 卷页实现，v1.5.0 起并入。四个核心类以原包名 `fi.harism.curl` 逐字节原样收录于 `app/src/main/java/fi/harism/curl/`（本项目未作任何改动；宿主适配在 `com.taotao.reading.reader.GlCurlView` 等自有类中）。许可证 **Apache License 2.0**，全文与 NOTICE 存于 `docs/third-party/android-pagecurl/`。
+- **android-pagecurl**（Harri Sarsa / harism，https://github.com/harism/android-pagecurl）：仿真翻页的 OpenGL 卷页实现，v1.5.0 起并入。四个核心类以原包名 `fi.harism.curl` 逐字节原样收录于 `app/src/main/java/fi.harism/curl/`（本项目未作任何改动；宿主适配在 `com.taotao.reading.reader.GlCurlView` 等自有类中）。许可证 **Apache License 2.0**，全文与 NOTICE 存于 `docs/third-party/android-pagecurl/`。
 
 ## 文档
 
