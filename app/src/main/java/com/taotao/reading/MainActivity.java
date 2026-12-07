@@ -32,6 +32,7 @@ import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
+import com.taotao.reading.util.BuiltinCleanupRules;
 import com.taotao.reading.util.ReplaceRuleMigration;
 
 import java.util.List;
@@ -56,6 +57,9 @@ public class MainActivity extends Activity {
 
     /** v1.0.3 一次性迁移标记：存量净化规则里的标题专用规则已剔除。 */
     private static final String KEY_MIG_TITLE_RULES = "mig_replace_title_rules_v103";
+
+    /** v1.7.0 一次性播种标记：6 条内置兜底净化规则已补齐。 */
+    private static final String KEY_SEED_BUILTIN_CLEANUP = "seed_builtin_cleanup_rules_v170";
 
     /**
      * v1.0.3 一次性迁移：旧版导入误入的 28 条标题/目录专用净化规则会搅乱正文，
@@ -87,6 +91,37 @@ public class MainActivity extends Activity {
         });
     }
 
+    /**
+     * v1.7.0 一次性播种：把 {@link BuiltinCleanupRules} 的 6 条兜底净化规则补进
+     * replace_rules 表（汤面脚手架/星号乱码段清理，以前靠用户手动导入规则包）。
+     * 按 name 判重：已导入同名的跳过；追加插入使新行 id 最大，引擎按 id 升序
+     * 应用，故这 6 条天然排在存量规则之后兜底。Prefs 标记只在实际补齐后置位；
+     * 播种本身幂等，标记丢失重跑也不会重复插入。失败只记日志，下次启动重试。
+     */
+    private void seedBuiltinCleanupRulesOnce() {
+        if (Prefs.getBool(this, KEY_SEED_BUILTIN_CLEANUP, false)) {
+            return;
+        }
+        final Context appContext = getApplicationContext();
+        App.io().execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ReplaceDao dao = new ReplaceDao(appContext);
+                    List<ReplaceRule> missing =
+                            BuiltinCleanupRules.missingFrom(dao.listAll());
+                    if (missing.isEmpty() || dao.insertAll(missing) == missing.size()) {
+                        Prefs.putBool(appContext, KEY_SEED_BUILTIN_CLEANUP, true);
+                    } else {
+                        Log.w(TAG, "内置净化规则播种未全部写入，将在下次启动重试");
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "内置净化规则播种失败，将在下次启动重试", e);
+                }
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         Design.apply(this);
@@ -96,6 +131,7 @@ public class MainActivity extends Activity {
         // v1.1.2：注入 per-source Cookie 持久化（书源登录态，重启不丢）
         com.taotao.reading.ui.SourceLoginActivity.initCookieStore(this);
         migrateReplaceRulesOnce();
+        seedBuiltinCleanupRulesOnce();
         setupEdgeToEdge();
 
         FrameLayout root = new FrameLayout(this);
