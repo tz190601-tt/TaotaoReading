@@ -83,6 +83,23 @@ public final class ChapterQuality {
         return false;
     }
 
+    /**
+     * 一批正文里重污染章的计数（v1.9.0 下载完成提示「仍有 Z 章疑似污染」）。
+     * 口径与 {@link #isHeavilyPolluted} 一致，null 列表/元素按不污染处理。
+     */
+    public static int countHeavilyPolluted(List<String> texts) {
+        if (texts == null) {
+            return 0;
+        }
+        int n = 0;
+        for (String t : texts) {
+            if (isHeavilyPolluted(t)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     /** 洁净度扣分：null/空文本按 0 分（调用方不会把空文本列为候选）。 */
     public static int score(String text) {
         if (text == null || text.isEmpty()) {

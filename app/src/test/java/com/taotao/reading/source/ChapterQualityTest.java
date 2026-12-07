@@ -80,6 +80,25 @@ public class ChapterQualityTest {
                 new ChapterQuality.Candidate(CLEAN_TEXT, true))));
         checkEq("空列表 -1", -1, ChapterQuality.pickBest(new ArrayList<ChapterQuality.Candidate>()));
 
+        // ---------- countHeavilyPolluted（v1.9.0 残留污染计数） ----------
+        // Z>0 路：2 章重污染（汤面段 + 仅标记段）混 1 章干净 → 2
+        List<String> mixed = new ArrayList<String>();
+        mixed.add(SOUP_TEXT);
+        mixed.add(CLEAN_TEXT);
+        mixed.add("他笑着说🅰这句话🅱，旁人都不解其意。");
+        checkEq("混合列表重污染计数 = 2", 2, ChapterQuality.countHeavilyPolluted(mixed));
+        // Z=0 路：全干净（含轻污染星号段——不算重污染）→ 0
+        List<String> clean = new ArrayList<String>();
+        clean.add(CLEAN_TEXT);
+        clean.add(STAR_TEXT);
+        checkEq("全干净/轻污染列表计数 = 0", 0, ChapterQuality.countHeavilyPolluted(clean));
+        // null 列表与含 null 元素都不炸、按不污染处理
+        checkEq("null 列表计数 = 0", 0, ChapterQuality.countHeavilyPolluted(null));
+        List<String> withNull = new ArrayList<String>();
+        withNull.add(null);
+        withNull.add("");
+        checkEq("含 null/空元素计数 = 0", 0, ChapterQuality.countHeavilyPolluted(withNull));
+
         System.out.println("ChapterQualityTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);

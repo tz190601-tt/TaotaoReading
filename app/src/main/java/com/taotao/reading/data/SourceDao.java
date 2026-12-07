@@ -22,8 +22,29 @@ public class SourceDao {
         public boolean enabled;
         /** 书源的原始 JSON 文本（Legado 格式整条）。 */
         public String rawJson;
+        /** 书源体检状态代码（v1.9.0，见 SourceHealth：0=未体检 1=正常 2=慢 3=失效）。 */
+        public int healthStatus;
+        /** 书源体检探测耗时（毫秒）；-1 表示无记录。 */
+        public long healthMs = -1;
+        /** 书源体检检查时间（毫秒时间戳）；0 表示从未体检。 */
+        public long healthTime;
 
         public SourceRow() {
+        }
+    }
+
+    /** 一条体检结果（供 {@link #updateHealthBatch} 批量落库）。 */
+    public static class HealthUpdate {
+        public String url;
+        public int statusCode;
+        public long elapsedMs;
+        public long checkedAt;
+
+        public HealthUpdate(String url, int statusCode, long elapsedMs, long checkedAt) {
+            this.url = url;
+            this.statusCode = statusCode;
+            this.elapsedMs = elapsedMs;
+            this.checkedAt = checkedAt;
         }
     }
 
@@ -82,13 +103,24 @@ public class SourceDao {
         synchronized (BookDao.lock()) {
             try {
                 long addTime = System.currentTimeMillis();
-                // 已存在同一 url 时保留其原 add_time，避免书源顺序被反复导入打乱
+                // 已存在同一 url 时保留其原 add_time 与体检结果，避免书源顺序
+                // 被反复导入打乱、体检标记被重新导入洗掉（CONFLICT_REPLACE
+                // 是整行替换，不带过来的列会回默认值）
+                int healthStatus = row.healthStatus;
+                long healthMs = row.healthMs;
+                long healthTime = row.healthTime;
                 Cursor c = null;
                 try {
-                    c = BookDao.db().query("sources", new String[]{"add_time"},
+                    c = BookDao.db().query("sources", new String[]{"add_time",
+                                    "health_status", "health_ms", "health_time"},
                             "source_url=?", new String[]{row.url}, null, null, null);
-                    if (c.moveToFirst() && !c.isNull(0)) {
-                        addTime = c.getLong(0);
+                    if (c.moveToFirst()) {
+                        if (!c.isNull(0)) {
+                            addTime = c.getLong(0);
+                        }
+                        healthStatus = c.getInt(1);
+                        healthMs = c.getLong(2);
+                        healthTime = c.getLong(3);
                     }
                 } finally {
                     BookDao.closeQuietly(c);
@@ -100,6 +132,9 @@ public class SourceDao {
                 v.put("enabled", row.enabled ? 1 : 0);
                 v.put("raw_json", row.rawJson);
                 v.put("add_time", addTime);
+                v.put("health_status", healthStatus);
+                v.put("health_ms", healthMs);
+                v.put("health_time", healthTime);
                 BookDao.db().insertWithOnConflict("sources", null, v,
                         SQLiteDatabase.CONFLICT_REPLACE);
             } catch (Exception ignored) {
@@ -151,13 +186,23 @@ public class SourceDao {
                     }
                     try {
                         long addTime = System.currentTimeMillis();
+                        // 同 upsert：保留原 add_time 与体检结果
+                        int healthStatus = row.healthStatus;
+                        long healthMs = row.healthMs;
+                        long healthTime = row.healthTime;
                         Cursor c = null;
                         try {
-                            c = d.query("sources", new String[]{"add_time"},
+                            c = d.query("sources", new String[]{"add_time",
+                                            "health_status", "health_ms", "health_time"},
                                     "source_url=?", new String[]{row.url},
                                     null, null, null);
-                            if (c.moveToFirst() && !c.isNull(0)) {
-                                addTime = c.getLong(0);
+                            if (c.moveToFirst()) {
+                                if (!c.isNull(0)) {
+                                    addTime = c.getLong(0);
+                                }
+                                healthStatus = c.getInt(1);
+                                healthMs = c.getLong(2);
+                                healthTime = c.getLong(3);
                             }
                         } finally {
                             BookDao.closeQuietly(c);
@@ -169,11 +214,56 @@ public class SourceDao {
                         v.put("enabled", row.enabled ? 1 : 0);
                         v.put("raw_json", row.rawJson);
                         v.put("add_time", addTime);
+                        v.put("health_status", healthStatus);
+                        v.put("health_ms", healthMs);
+                        v.put("health_time", healthTime);
                         d.insertWithOnConflict("sources", null, v,
                                 SQLiteDatabase.CONFLICT_REPLACE);
                         ok++;
                     } catch (Exception ignored) {
                         // 单行失败跳过，与逐条 upsert 的兜底语义一致
+                    }
+                }
+                d.setTransactionSuccessful();
+            } catch (Exception ignored) {
+                // 兜底不崩溃
+            } finally {
+                d.endTransaction();
+            }
+        }
+        return ok;
+    }
+
+    /**
+     * 批量落库体检结果（v1.9.0）：单事务一次提交，坏行跳过不影响其余行；
+     * 只更新 health 三列，不动 enabled 等其他字段——体检只标记、绝不禁用源。
+     *
+     * @return 成功更新的行数
+     */
+    public int updateHealthBatch(List<HealthUpdate> updates) {
+        if (updates == null || updates.isEmpty()) {
+            return 0;
+        }
+        int ok = 0;
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase d = BookDao.db();
+            d.beginTransaction();
+            try {
+                for (HealthUpdate u : updates) {
+                    if (u == null || u.url == null) {
+                        continue;
+                    }
+                    try {
+                        ContentValues v = new ContentValues();
+                        v.put("health_status", u.statusCode);
+                        v.put("health_ms", u.elapsedMs);
+                        v.put("health_time", u.checkedAt);
+                        if (d.update("sources", v, "source_url=?",
+                                new String[]{u.url}) > 0) {
+                            ok++;
+                        }
+                    } catch (Exception ignored) {
+                        // 单行失败跳过
                     }
                 }
                 d.setTransactionSuccessful();
@@ -222,6 +312,9 @@ public class SourceDao {
         r.group = BookDao.getString(c, "group_name");
         r.enabled = BookDao.getInt(c, "enabled") != 0;
         r.rawJson = BookDao.getString(c, "raw_json");
+        r.healthStatus = BookDao.getInt(c, "health_status");
+        r.healthMs = BookDao.getLong(c, "health_ms");
+        r.healthTime = BookDao.getLong(c, "health_time");
         return r;
     }
 }

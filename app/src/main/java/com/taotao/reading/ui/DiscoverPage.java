@@ -24,6 +24,7 @@ import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SearchRanker;
 import com.taotao.reading.source.SourceEngine;
+import com.taotao.reading.source.SourceHealth;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.SourceCookies;
 import com.taotao.reading.util.Dimen;
@@ -54,7 +55,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ├ 分类某页成功                           → 源名 · 分类名 — 已加载 X 本，滑动到底加载更多（X 为去重后数）
  * ├ 分类某页为空                           → 首页：「分类名」暂无数据；后续页：已加载全部 X 本
  * ├ 分类某页失败                           → 加载失败：<错误信息>
- * ├ 发起搜索                               → 正在从 N 个书源搜索…
+ * ├ 发起搜索                               → 正在从 N 个书源搜索…（v1.9.0：有体检失效源被跳过时后缀「（已跳过 M 个失效源）」；全部启用源被跳过 → 提示先去书源页重新体检）
  * ├ 搜索部分书源返回                       → 已找到 X 本，继续搜索中…（X 为去重后数）
  * ├ 搜索全部完成且有结果                   → 共找到 X 本（F 个书源失败）
  * ├ 搜索全部完成且无结果                   → 全部失败：所有书源都搜索失败，检查网络或书源可用性；
@@ -534,26 +535,43 @@ public class DiscoverPage extends PageView {
         statusText.setText("正在准备书源…");
         App.io().execute(() -> {
             List<BookSource> parsed = new ArrayList<>();
+            int skippedDead = 0;
             for (SourceDao.SourceRow row : sourceDao.listAll()) {
                 if (!row.enabled) continue;
+                // v1.9.0：跳过上次体检标记「失效」的源（慢源与未体检源不跳，
+                // 口径在纯类 SourceHealth）；跳过只影响本次搜索扇出，
+                // 不改书源启用状态，重新体检即可刷新标记
+                if (SourceHealth.shouldSkipForSearch(
+                        SourceHealth.statusFromCode(row.healthStatus))) {
+                    skippedDead++;
+                    continue;
+                }
                 try {
                     parsed.add(BookSource.parse(row.rawJson));
                 } catch (Exception ignored) {
                 }
             }
             final List<BookSource> sources = parsed;
+            final int skipped = skippedDead;
             App.onMain(() -> {
                 if (token != searchToken || !isAttachedToWindow()) return;
-                startSearchWithSources(keyword, sources);
+                startSearchWithSources(keyword, sources, skipped);
             });
         });
     }
 
     /** 书源备好后在主线程正式发起搜索（原 doSearch 后半段，语义不变）。 */
-    private void startSearchWithSources(String keyword, List<BookSource> sources) {
+    private void startSearchWithSources(String keyword, List<BookSource> sources,
+                                        int skippedDead) {
         Context ctx = getContext();
         if (sources.isEmpty()) {
             progress.setVisibility(GONE);
+            if (skippedDead > 0) {
+                // 全部启用源都被体检标失效而跳过：说清原因，别误导成没导入
+                statusText.setText("已启用的书源都被上次体检标记为失效，先去「书源」页重新体检");
+                Widgets.toast(ctx, "书源都被标记为失效，先重新体检");
+                return;
+            }
             statusText.setText("还没有启用的书源，先去「书源」页导入");
             Widgets.toast(ctx, "还没有启用的书源");
             return;
@@ -568,7 +586,8 @@ public class DiscoverPage extends PageView {
         clearResults();
         adapter.notifyDataSetChanged();
         progress.setVisibility(VISIBLE);
-        statusText.setText("正在从 " + sources.size() + " 个书源搜索…");
+        statusText.setText("正在从 " + sources.size() + " 个书源搜索…"
+                + (skippedDead > 0 ? "（已跳过 " + skippedDead + " 个失效源）" : ""));
         final AtomicInteger done = new AtomicInteger(0);
         final AtomicInteger failed = new AtomicInteger(0);
         final AtomicBoolean searchDone = new AtomicBoolean(false);

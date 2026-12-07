@@ -5,15 +5,16 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
 /**
- * 数据库 taotao.db（version 3）。
+ * 数据库 taotao.db（version 4）。
  * 表：books（书架）、chapters（章节目录）、sources（书源）、content_cache（正文缓存）、
  * replace_rules（全局净化规则，v2 新增）、
  * downloads / downloaded_chapters（整本下载的离线正文与进度元数据，v3 新增，1.0.5）。
+ * v4（v1.9.0）：sources 表新增书源体检三列 health_status / health_ms / health_time。
  */
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 3;
+    public static final int DB_VERSION = 4;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -53,7 +54,12 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "group_name TEXT,"
                     + "enabled INTEGER DEFAULT 1,"
                     + "raw_json TEXT,"
-                    + "add_time INTEGER DEFAULT 0)";
+                    + "add_time INTEGER DEFAULT 0,"
+                    // v1.9.0 书源体检：状态代码（见 SourceHealth，0=未体检）、
+                    // 探测耗时毫秒（-1=无记录）、检查时间戳
+                    + "health_status INTEGER DEFAULT 0,"
+                    + "health_ms INTEGER DEFAULT -1,"
+                    + "health_time INTEGER DEFAULT 0)";
 
     private static final String SQL_CONTENT_CACHE =
             "CREATE TABLE IF NOT EXISTS content_cache("
@@ -114,11 +120,18 @@ public class DbHelper extends SQLiteOpenHelper {
             db.execSQL(SQL_DOWNLOADS);
             db.execSQL(SQL_DOWNLOADED_CHAPTERS);
         }
+        if (oldVersion < 4) {
+            // v4（v1.9.0）sources 表新增书源体检三列；SQLiteOpenHelper 在
+            // 事务内回调 onUpgrade，三条 ALTER 同进同退
+            db.execSQL("ALTER TABLE sources ADD COLUMN health_status INTEGER DEFAULT 0");
+            db.execSQL("ALTER TABLE sources ADD COLUMN health_ms INTEGER DEFAULT -1");
+            db.execSQL("ALTER TABLE sources ADD COLUMN health_time INTEGER DEFAULT 0");
+        }
     }
 
     @Override
     public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         // 降级安装旧版时不抛异常：新版只是多几张表（replace_rules / downloads /
-        // downloaded_chapters），旧版不读它们即可，保留数据不删表。
+        // downloaded_chapters）与 sources 的体检三列，旧版不读它们即可，保留数据不删表。
     }
 }

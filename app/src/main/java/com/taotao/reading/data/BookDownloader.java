@@ -60,6 +60,13 @@ public final class BookDownloader {
         public int backupWins;
         /** 交叉校验计数：仅主源可得（无备用候选）的章数。 */
         public int mainOnly;
+        /**
+         * 残留污染计数（v1.9.0）：本轮成功存下的章节里，胜出原文仍属
+         * 重污染（{@link ChapterQuality#isHeavilyPolluted}）的章数——
+         * 全源都脏时选优只能挑最不脏的，存下来的仍可能是脏章，如实计数
+         * 供完成提示告知用户，不假装校验过就干净。
+         */
+        public int residualPolluted;
     }
 
     /** 「多源交叉校验」开关的 Prefs 键（「我的 → 下载」里拨动），默认开。 */
@@ -199,6 +206,7 @@ public final class BookDownloader {
             int mainWins = 0;
             int backupWins = 0;
             int mainOnly = 0;
+            int residualPolluted = 0;
 
             long lastNotify = System.currentTimeMillis();
             for (int idx : queue) {
@@ -265,6 +273,9 @@ public final class BookDownloader {
                     if (winTxt != null && !winTxt.isEmpty()) {
                         ok = store.put(book.id, idx, winUrl, winTxt);
                     }
+                    if (ok && ChapterQuality.isHeavilyPolluted(winTxt)) {
+                        residualPolluted++;
+                    }
                     if (ok && result.crossChecked) {
                         if (winKind == 1) {
                             mainWins++;
@@ -294,6 +305,7 @@ public final class BookDownloader {
             result.mainWins = mainWins;
             result.backupWins = backupWins;
             result.mainOnly = mainOnly;
+            result.residualPolluted = residualPolluted;
             result.done = Math.min(total, store.count(book.id));
             result.failed = failed;
             int status = result.cancelled

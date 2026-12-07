@@ -17,8 +17,10 @@ import android.widget.TextView;
 
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.SourceDao;
+import com.taotao.reading.data.SourceHealthChecker;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.LoginUrlResolver;
+import com.taotao.reading.source.SourceHealth;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
@@ -26,12 +28,16 @@ import com.taotao.reading.util.Prefs;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 书源页：导入（文件/粘贴）、启用停用、删除。本应用不内置任何书源。 */
 public class SourcesPage extends PageView {
@@ -64,6 +70,11 @@ public class SourcesPage extends PageView {
     private LinearLayout emptyView;
     private TextView countText;
     private LinearLayout header;
+    /** 书源体检（v1.9.0）：入口按钮与状态/进度文案；运行态守卫防重复发起。 */
+    private TextView healthBtn;
+    private TextView healthStatus;
+    private final AtomicBoolean healthRunning = new AtomicBoolean(false);
+    private final AtomicBoolean healthCancel = new AtomicBoolean(false);
 
     public SourcesPage(Context context) {
         super(context);
@@ -101,6 +112,22 @@ public class SourcesPage extends PageView {
         buttons.addView(fileBtn, b1);
         buttons.addView(pasteBtn, b2);
         root.addView(buttons);
+
+        // v1.9.0 书源体检入口：与导入按钮行同组织方式（横排 + 状态文案），
+        // 体检中按钮变「取消体检」，进度写在右侧文案里（已检 X/共 Y）
+        LinearLayout healthRow = new LinearLayout(ctx);
+        healthRow.setOrientation(LinearLayout.HORIZONTAL);
+        healthRow.setGravity(Gravity.CENTER_VERTICAL);
+        healthRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
+        healthBtn = Widgets.ghostButton(ctx, "书源体检");
+        healthBtn.setOnClickListener(v -> onHealthButton());
+        healthRow.addView(healthBtn);
+        healthStatus = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        hlp.leftMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        healthRow.addView(healthStatus, hlp);
+        root.addView(healthRow);
 
         list = new ListView(ctx);
         list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
@@ -153,8 +180,109 @@ public class SourcesPage extends PageView {
                 long enabled = all.stream().filter(r -> r.enabled).count();
                 countText.setText(all.isEmpty() ? "尚未导入书源"
                         : "共 " + all.size() + " 个，已启用 " + enabled + " 个");
+                if (!healthRunning.get()) {
+                    healthStatus.setText(healthSummaryText(all));
+                }
                 emptyView.setVisibility(all.isEmpty() ? VISIBLE : GONE);
                 list.setVisibility(all.isEmpty() ? GONE : VISIBLE);
+            });
+        });
+    }
+
+    // ---------- 书源体检（v1.9.0） ----------
+
+    /** 体检汇总文案：有体检记录时给「上次体检：正常 A · 慢 B · 失效 C」，无记录为空串。 */
+    private static String healthSummaryText(List<SourceDao.SourceRow> all) {
+        int ok = 0, slow = 0, dead = 0;
+        for (SourceDao.SourceRow r : all) {
+            if (r.healthTime <= 0) continue;
+            switch (SourceHealth.statusFromCode(r.healthStatus)) {
+                case OK: ok++; break;
+                case SLOW: slow++; break;
+                case DEAD: dead++; break;
+                default: break;
+            }
+        }
+        if (ok + slow + dead == 0) {
+            return "";
+        }
+        return "上次体检：正常 " + ok + " · 慢 " + slow + " · 失效 " + dead
+                + "（失效源搜索时自动跳过）";
+    }
+
+    /** 单行体检标记：如「失效 · 12-07 21:30 检查」「慢 · 4.2s · 12-07 21:30 检查」。 */
+    private static String healthLabel(SourceDao.SourceRow r) {
+        SourceHealth.Status st = SourceHealth.statusFromCode(r.healthStatus);
+        String when = new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT)
+                .format(new Date(r.healthTime));
+        switch (st) {
+            case OK:
+                return "正常 · " + r.healthMs + "ms · " + when + " 检查";
+            case SLOW:
+                return "慢 · " + (r.healthMs >= 1000
+                        ? String.format(Locale.ROOT, "%.1fs", r.healthMs / 1000.0)
+                        : r.healthMs + "ms") + " · " + when + " 检查";
+            case DEAD:
+                return "失效 · " + when + " 检查（搜索时跳过，可重新体检）";
+            default:
+                return "";
+        }
+    }
+
+    /** 体检按钮：空闲时发起，运行中点按为取消（已检结果仍会落库）。 */
+    private void onHealthButton() {
+        if (healthRunning.get()) {
+            healthCancel.set(true);
+            healthStatus.setText("正在取消体检…");
+            return;
+        }
+        final Context ctx = getContext();
+        final List<SourceDao.SourceRow> targets = new ArrayList<>();
+        for (SourceDao.SourceRow r : rows) {
+            if (r.enabled) {
+                targets.add(r);
+            }
+        }
+        if (targets.isEmpty()) {
+            Widgets.toast(ctx, "没有已启用的书源可体检");
+            return;
+        }
+        healthCancel.set(false);
+        healthRunning.set(true);
+        healthBtn.setText("取消体检");
+        healthStatus.setText("体检中… 已检 0/共 " + targets.size());
+        App.io().execute(() -> {
+            List<SourceHealthChecker.Result> results = SourceHealthChecker.check(
+                    targets,
+                    (done, total) -> App.onMain(() -> {
+                        if (healthRunning.get() && !healthCancel.get()) {
+                            healthStatus.setText("体检中… 已检 " + done + "/共 " + total);
+                        }
+                    }),
+                    healthCancel);
+            // 落库：单事务批量更新 health 三列，只标记不动启用状态
+            List<SourceDao.HealthUpdate> updates = new ArrayList<>();
+            int ok = 0, slow = 0, dead = 0;
+            for (SourceHealthChecker.Result res : results) {
+                updates.add(new SourceDao.HealthUpdate(res.url,
+                        SourceHealth.codeOf(res.status), res.elapsedMs, res.checkedAt));
+                switch (res.status) {
+                    case OK: ok++; break;
+                    case SLOW: slow++; break;
+                    case DEAD: dead++; break;
+                    default: break;
+                }
+            }
+            sourceDao.updateHealthBatch(updates);
+            final boolean wasCancelled = healthCancel.get();
+            final int fOk = ok, fSlow = slow, fDead = dead, fTotal = results.size();
+            App.onMain(() -> {
+                healthRunning.set(false);
+                healthBtn.setText("书源体检");
+                Widgets.toast(ctx, wasCancelled
+                        ? "体检已取消，已检 " + fTotal + " 个的结果已保存"
+                        : "体检完成：正常 " + fOk + " · 慢 " + fSlow + " · 失效 " + fDead);
+                reload();
             });
         });
     }
@@ -515,7 +643,14 @@ public class SourcesPage extends PageView {
                 row.setTag(holder);
             }
             holder.name.setText(r.name == null || r.name.isEmpty() ? "(未命名书源)" : r.name);
-            holder.url.setText(r.url == null ? "" : r.url);
+            // v1.9.0：有体检记录时 URL 行下追加一行健康标记（正常/慢/失效 + 耗时 + 检查时间）
+            if (r.healthTime > 0) {
+                holder.url.setMaxLines(2);
+                holder.url.setText((r.url == null ? "" : r.url) + "\n" + healthLabel(r));
+            } else {
+                holder.url.setMaxLines(1);
+                holder.url.setText(r.url == null ? "" : r.url);
+            }
             holder.toggle.setOnCheckedChangeListener(null);
             holder.toggle.setChecked(r.enabled);
             holder.toggle.setOnCheckedChangeListener((btn, checked) -> {

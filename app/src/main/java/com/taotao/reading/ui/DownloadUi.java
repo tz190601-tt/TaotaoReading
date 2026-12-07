@@ -155,7 +155,11 @@ public final class DownloadUi {
         });
     }
 
-    /** v1.6.0 多源交叉校验汇总行；未启用/未解析出备用源时为空串（不显示）。 */
+    /**
+     * v1.6.0 多源交叉校验汇总行；未启用/未解析出备用源时为空串（不显示）。
+     * v1.9.0：胜出章里仍有重污染的，追加一句「仍有 Z 章疑似污染」；
+     * Z=0 不加，不拿干净话术刷存在感。
+     */
     private static String crossSummary(BookDownloader.Result r) {
         if (r == null || !r.crossChecked) {
             return "";
@@ -164,7 +168,11 @@ public final class DownloadUi {
         if (checked <= 0) {
             return "";
         }
-        return "\n多源校验：共 " + checked + " 章，备用源胜出 " + r.backupWins + " 章";
+        String s = "\n多源校验：共 " + checked + " 章，备用源胜出 " + r.backupWins + " 章";
+        if (r.residualPolluted > 0) {
+            s += "\n仍有 " + r.residualPolluted + " 章疑似污染";
+        }
+        return s;
     }
 
     private static void applyColors(GlassDialog.Builder b, int[] colorsOrNull) {
