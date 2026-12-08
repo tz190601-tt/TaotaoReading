@@ -42,16 +42,28 @@ public class GlassPanelView extends FrameLayout {
     private final GradientDrawable tintDrawable = new GradientDrawable();
     private float cornerRadiusPx;
 
+    /**
+     * 面板捕获模糊半径（v2.2.2 视觉标杆校准）：比底栏/菜单栏的 20dp
+     * 更强。tint 已压到极淡（{@link GlassHelper#DIALOG_MIN_BACKING_ALPHA}），
+     * 弹窗文字的对比度主要靠这层强模糊把背后内容糊成平缓色面来保证；
+     * 33+ 的 lens 折射链与 31–32 的纯模糊链共用同一取值。
+     */
+    private static final float PANEL_BLUR_RADIUS_DP = 30f;
+
     public GlassPanelView(Context context) {
         super(context);
+        float d = context.getResources().getDisplayMetrics().density;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LiquidGlassView liquid = new LiquidGlassView(context);
+            liquid.setBlurRadiusPx(PANEL_BLUR_RADIUS_DP * d);
             captureView = liquid;
             highlightView = new LiquidHighlightView(context);
             addView(liquid, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             addView(highlightView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            captureView = new BlurCaptureView(context);
+            BlurCaptureView blur = new BlurCaptureView(context);
+            blur.setBlurRadiusPx(PANEL_BLUR_RADIUS_DP * d);
+            captureView = blur;
             addView(captureView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
         tintView = new View(context);
@@ -66,6 +78,14 @@ public class GlassPanelView extends FrameLayout {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadiusPx);
             }
         });
+        // v2.2.2：必须开 outline 裁剪（与 GlassBar / Widgets.card 的既有
+        // 口径一致，v2.2.1 漏了这一行）。捕获层的 RenderEffect 模糊输出
+        // 会向 View 边界外溢出约一个模糊半径，未裁剪时在面板四周形成
+        // 一圈比面板更大、圆角半径也更大的重影轮廓（真机实证：白卡外
+        // 套一圈大圆角灰框、四角最明显、左上角接缝带黑点——溢出的折射
+        // 采样在角部采到深色内容）。裁剪后玻璃层/高光层/tint/内容共用
+        // 同一轮廓边界，像素级对齐。
+        setClipToOutline(true);
     }
 
     /** 是否有真实玻璃捕获层（31+）；false 时调用方应给全 alpha 的 tint。 */
@@ -150,6 +170,7 @@ public class GlassPanelView extends FrameLayout {
     private static final class BlurCaptureView extends View {
         private View backdropSource;
         private float cornerRadiusPx;
+        private float blurRadiusPx = -1f; // -1 = 未覆盖，apply 时用默认 20dp
         private final Path clipPath = new Path();
         private boolean effectDirty = true;
         private ViewTreeObserver registeredObserver;
@@ -171,6 +192,15 @@ public class GlassPanelView extends FrameLayout {
 
         void setBackdropSource(View source) {
             this.backdropSource = source;
+            invalidate();
+        }
+
+        /** 覆盖模糊半径（与 LiquidGlassView.setBlurRadiusPx 同语义）。 */
+        void setBlurRadiusPx(float radiusPx) {
+            if (radiusPx == blurRadiusPx) return;
+            this.blurRadiusPx = radiusPx;
+            effectDirty = true;
+            applyEffectIfNeeded();
             invalidate();
         }
 
@@ -222,7 +252,8 @@ public class GlassPanelView extends FrameLayout {
             if (!effectDirty || getWidth() == 0 || getHeight() == 0) return;
             effectDirty = false;
             float d = getResources().getDisplayMetrics().density;
-            Api31Effects.apply(this, Api31Effects.blurChain(20f * d));
+            float radius = blurRadiusPx > 0 ? blurRadiusPx : 20f * d;
+            Api31Effects.apply(this, Api31Effects.blurChain(radius));
         }
 
         @Override

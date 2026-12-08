@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -352,6 +353,22 @@ public class ComicReaderActivity extends Activity {
         topBar.setVisibility(View.GONE);
         bottomBar.setVisibility(View.GONE);
         setContentView(root);
+        // v2.2.2：顶栏状态栏避让（与文字阅读器同口径，此前漫画阅读器缺
+        // 这一段）：菜单展开会 showSystemBars，顶栏固定 SPACE_SM 顶边距
+        // 会直接顶到状态栏/挖孔区下方甚至重叠。insets 到达时把顶边距
+        // 改为 状态栏高 + SPACE_SM，标题行留出安全间距；操作行（上一话/
+        // 目录/分页/下一话）本就在底部栏，不受影响。
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = Build.VERSION.SDK_INT >= 30
+                    ? insets.getInsets(WindowInsets.Type.statusBars()).top
+                    : insets.getSystemWindowInsetTop();
+            FrameLayout.LayoutParams params =
+                    (FrameLayout.LayoutParams) topBar.getLayoutParams();
+            params.topMargin = top + dp(Design.SPACE_SM);
+            topBar.setLayoutParams(params);
+            return insets;
+        });
+        root.requestApplyInsets();
     }
 
     // ------------------------------------------------------------------

@@ -148,10 +148,13 @@ public final class GlassDialog {
             GlassPanelView panel = new GlassPanelView(ctx);
             panel.setCornerRadiusPx(radiusPx);
             int s = surface();
-            // 玻璃捕获生效（31+）时 tint 只做最低可读衬底（与阅读器菜单栏
-            // 同一常量口径）；无捕获（<31）时 tint 即旧卡面全 alpha
+            // 玻璃捕获生效（31+）时 tint 只留极淡着色（v2.2.2 视觉标杆
+            // 校准：DIALOG_MIN_BACKING_ALPHA≈8%，向全局 tint=0 政策靠拢，
+            // 不再借阅读器栏的 0xA6——真机实证 65% 衬底把玻璃采样盖成
+            // 实心白卡；文字对比度改由面板 30dp 强模糊保证）；无捕获
+            // （<31）时 tint 即旧卡面全 alpha
             int tintAlpha = panel.hasGlassCapture()
-                    ? GlassHelper.READER_BAR_MIN_BACKING_ALPHA
+                    ? GlassHelper.DIALOG_MIN_BACKING_ALPHA
                     : (Design.dark ? 0xE8 : 0xF0);
             int strokeColor;
             float strokeWidth;
@@ -227,7 +230,12 @@ public final class GlassDialog {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams rowLp = matchWrap();
-                rowLp.topMargin = Dimen.dp(ctx, 14);
+                // v2.2.2：面板高度收紧——带列表项的弹窗（单选/菜单）里按钮行
+                // 与末项之间原 14dp 边距叠上末项行自身的下半行空白，视觉上
+                // 空一大截（真机反馈）；有列表时收紧到 8dp，按钮行紧跟内容。
+                // 无列表的确认/信息框保持 14dp 呼吸感。注：面板高度经模拟器
+                // dump 逐项核账与内容总和一致，无测量膨胀，此处只收边距。
+                rowLp.topMargin = Dimen.dp(ctx, items != null ? 8 : 14);
                 card.addView(row, rowLp);
                 if (negativeText != null) {
                     row.addView(button(handle, negativeText, secondary(), false, negativeListener));

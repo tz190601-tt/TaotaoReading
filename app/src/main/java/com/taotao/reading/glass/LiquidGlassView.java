@@ -31,7 +31,7 @@ public class LiquidGlassView extends View {
 
     private View backdropSource;
     private float cornerRadiusPx;
-    private final float blurRadiusPx;
+    private float blurRadiusPx;
     private final float refractionHeightPx;
     private final float refractionAmountPx;
     private boolean effectDirty = true;
@@ -61,6 +61,21 @@ public class LiquidGlassView extends View {
 
     public void setBackdropSource(View source) {
         this.backdropSource = source;
+        invalidate();
+    }
+
+    /**
+     * 覆盖模糊半径（v2.2.2）：默认 20dp 与底栏/菜单栏定版观感对齐；
+     * 弹窗面板（GlassPanelView）按视觉标杆改用更强的 30dp——tint 压到
+     * 极淡后，文字对比度主要靠模糊强度把背后内容糊平来保证。
+     */
+    public void setBlurRadiusPx(float radiusPx) {
+        if (radiusPx == blurRadiusPx) {
+            return;
+        }
+        this.blurRadiusPx = radiusPx;
+        effectDirty = true;
+        applyEffectIfNeeded();
         invalidate();
     }
 

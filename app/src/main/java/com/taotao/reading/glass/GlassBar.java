@@ -258,6 +258,48 @@ public class GlassBar extends BlurView {
         ensureBacking();
     }
 
+    /**
+     * v2.2.2：尺寸由宿主内容子 View 决定，玻璃层不参与定尺寸（与
+     * GlassPanelView v2.2.1 的修法同构）。液态层/高光层/衬底层都是
+     * MATCH_PARENT，走 FrameLayout 默认测量会把 WRAP_CONTENT 的栏反向
+     * 撑成父容器全高——实测（模拟器 dump + tao 真机截图双证）：底栏被
+     * 撑到全屏高、栏内内容按 FrameLayout 默认顶部对齐跑到屏幕顶部
+     * （操作行压住状态栏与正文首行），且全屏高的衬底层把整个正文洗
+     * 成灰色。先量内容定下栏尺寸，再把三层玻璃按栏内尺寸精确量。
+     */
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int contentCount = 0;
+        int maxW = 0, maxH = 0;
+        for (int i = 0; i < getChildCount(); i++) {
+            View ch = getChildAt(i);
+            if (ch == liquidView || ch == highlightView || ch == backingView) {
+                continue;
+            }
+            if (ch.getVisibility() == GONE) {
+                continue;
+            }
+            measureChildWithMargins(ch, widthMeasureSpec, 0, heightMeasureSpec, 0);
+            contentCount++;
+            maxW = Math.max(maxW, ch.getMeasuredWidth());
+            maxH = Math.max(maxH, ch.getMeasuredHeight());
+        }
+        if (contentCount == 0) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            return;
+        }
+        int w = resolveSize(maxW + getPaddingLeft() + getPaddingRight(), widthMeasureSpec);
+        int h = resolveSize(maxH + getPaddingTop() + getPaddingBottom(), heightMeasureSpec);
+        setMeasuredDimension(w, h);
+        int innerW = MeasureSpec.makeMeasureSpec(
+                Math.max(0, w - getPaddingLeft() - getPaddingRight()), MeasureSpec.EXACTLY);
+        int innerH = MeasureSpec.makeMeasureSpec(
+                Math.max(0, h - getPaddingTop() - getPaddingBottom()), MeasureSpec.EXACTLY);
+        if (liquidView != null) liquidView.measure(innerW, innerH);
+        if (highlightView != null) highlightView.measure(innerW, innerH);
+        if (backingView != null) backingView.measure(innerW, innerH);
+    }
+
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);

@@ -61,6 +61,22 @@ public final class GlassHelper {
      */
     public static final int READER_BAR_MIN_BACKING_ALPHA = 0xA6;
 
+    /**
+     * v2.2.2 弹窗面板 tint alpha（约 8%，极淡）：仅 GlassDialog 的
+     * GlassPanelView 在玻璃捕获生效（31+）时用作 tint alpha。定标依据
+     * 是 tao 拍板的视觉标杆——HyperOS 播放卡式液态玻璃：面板几乎不填
+     * 实色、背后内容的颜色经强模糊后明显透出、文字直接浮在玻璃上。
+     * 故本常量向全局 {@link #GLASS_TINT_ALPHA}=0 政策靠拢，只留 8% 同
+     * 色系着色给面板一个最低限度的「面」的存在感；文字对比度不靠填
+     * 白，靠 GlassPanelView 的强模糊（30dp，见 GlassPanelView）把背后
+     * 内容糊成平缓色面后自然成立（浅背景深字、深背景浅字）。v2.2.1 曾
+     * 借用阅读器栏的 {@link #READER_BAR_MIN_BACKING_ALPHA}（0xA6≈65%），
+     * 真机实证就是实心白卡、玻璃全被盖死，故废弃。无玻璃捕获（&lt;31）
+     * 时不走此常量、仍用旧卡面全 alpha。想微调只改这一处；若真机在花
+     * 背景上仍不够读，先加大 GlassPanelView 的模糊半径，其次才动这里。
+     */
+    public static final int DIALOG_MIN_BACKING_ALPHA = 0x14;
+
     /** 阅读器菜单栏最低衬底色：基色与定版 tint 同系（浅 #FAFAFA / 深 #121212），alpha 取最低衬底下限。 */
     public static int readerBarBackingColor(boolean darkMode) {
         int base = darkMode ? TINT_DARK : TINT_LIGHT;
