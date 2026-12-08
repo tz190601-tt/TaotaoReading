@@ -70,6 +70,8 @@ public final class AnalyzeRule {
 
     /** 步骤尾部索引：{@code .N}（N 可为负）。 */
     private static final Pattern TRAILING_INDEX = Pattern.compile("^(.*)\\.(-?\\d+)$");
+    /** Legado 排除索引：option!0 = 选中 option 后排除第 0 个。 */
+    private static final Pattern TRAILING_EXCLUDE = Pattern.compile("^(.*)!(\\d+)$");
     /** 纯索引步骤（如 {@code @0}）。 */
     private static final Pattern PURE_INDEX = Pattern.compile("^-?\\d+$");
     /** 单个单词（标签名或属性名候选）。 */
@@ -1253,6 +1255,22 @@ public final class AnalyzeRule {
                 p.substring(at + 1).trim().toLowerCase(Locale.ROOT));
     }
 
+    /** 前缀最后一步是否为多命中属性提取器（href/src/data-* 等）。 */
+    private static boolean prefixEndsWithAttr(String rule) {
+        if (rule == null) {
+            return false;
+        }
+        String p = rule.trim();
+        int at = p.lastIndexOf('@');
+        if (at < 0) {
+            return false;
+        }
+        String last = p.substring(at + 1).trim();
+        String lower = last.toLowerCase(Locale.ROOT);
+        return SINGLE_WORD.matcher(last).matches()
+                && (KNOWN_ATTRS.contains(lower) || lower.startsWith("data-"));
+    }
+
     /**
      * JS 段前缀规则的字符串求值：前缀以文本提取器结尾时（如正文规则
      * {@code id.article@p@html}），把全部命中元素提取后以换行拼接为一个
@@ -1260,7 +1278,7 @@ public final class AnalyzeRule {
      * 其余形态与普通单值字符串求值一致（取首个非空）。
      */
     private static Object evalJsPrefixString(RuleContext ctx, Object base, String prefixRule) {
-        if (prefixEndsWithExtractor(prefixRule)) {
+        if (prefixEndsWithExtractor(prefixRule) || prefixEndsWithAttr(prefixRule)) {
             List<String> parts = evalPlainStrings(ctx, base, prefixRule);
             return String.join("\n", parts);
         }
@@ -1695,11 +1713,18 @@ public final class AnalyzeRule {
             }
             // 步骤尾部 .N 索引
             Integer index = null;
+            Integer excludeIndex = null;
             String selectorPart = step;
             Matcher m = TRAILING_INDEX.matcher(step);
             if (m.matches() && !m.group(1).isEmpty()) {
                 selectorPart = m.group(1);
                 index = parseIndex(m.group(2));
+            } else {
+                Matcher ex = TRAILING_EXCLUDE.matcher(step);
+                if (ex.matches() && !ex.group(1).isEmpty()) {
+                    selectorPart = ex.group(1);
+                    excludeIndex = parseIndex(ex.group(2));
+                }
             }
             String selector = css ? selectorPart : convertShorthand(selectorPart);
             List<Element> next = new ArrayList<>();
@@ -1715,6 +1740,9 @@ public final class AnalyzeRule {
             }
             if (index != null) {
                 next = pickIndex(next, index);
+            } else if (excludeIndex != null && excludeIndex >= 0
+                    && excludeIndex < next.size()) {
+                next.remove((int) excludeIndex);
             }
             current = next;
         }
