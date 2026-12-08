@@ -956,6 +956,11 @@ public final class SourceEngine {
         // 异常信息——真机截图即可看出手机实际收到的是空壳页/拦截页/正常页
         //（酸奶漫画类「目录为空」在云端复现不了，只能靠现场证据定性）。
         Http.Response lastResp = null;
+        // v2.2.9 取证补盲：WebView 直抓/兜底的结局摘要（成功时含最终
+        // 地址/渲染字节数/章节标记/开头；失败时是失败类别短码）。目录
+        // 最终为空时拼到异常尾部——v2.2.8 兜底失败抛原异常，真机截图
+        // 分不清「没触发/超时/拿到空页」，本版起一图定性。
+        String wvNote = null;
         RuleContext ctx = new RuleContext(src);
         // v2.0.1：与 search/explore 同口径设 JS 累计预算——目录上下文跨
         // 最多 20 页分页复用、每章字段又各带单次 10 秒预算，原先不设总预算
@@ -979,7 +984,9 @@ public final class SourceEngine {
                 if (firstPage && pageOpt.webView) {
                     // 选项声明 {"webView":true}：第一页直接用 WebView 抓取；
                     // WebView 失败则回落普通抓取，不让兜底通道成为新的故障点
-                    WebViewFetcher.Result wv = tryWebViewFetch(src, pageOpt);
+                    WebViewFetcher.Outcome wvo = tryWebViewFetch(src, pageOpt);
+                    wvNote = summarizeWebViewOutcome(wvo, WV_HEAD_CHARS);
+                    WebViewFetcher.Result wv = wvo == null ? null : wvo.result;
                     if (wv != null) {
                         viaWebView = true;
                         body = wv.html;
@@ -1020,7 +1027,9 @@ public final class SourceEngine {
                     // 结果（及分页游标）为准；失败/超时/仍为空则什么都不改：
                     // 继续原分页流程，最终仍为空时抛的还是原「目录为空」
                     // 异常（含 lastResp 的 v2.2.5 取证摘要，不被兜底改写）。
-                    WebViewFetcher.Result wv = tryWebViewFetch(src, pageOpt);
+                    WebViewFetcher.Outcome wvo = tryWebViewFetch(src, pageOpt);
+                    wvNote = summarizeWebViewOutcome(wvo, WV_HEAD_CHARS);
+                    WebViewFetcher.Result wv = wvo == null ? null : wvo.result;
                     if (wv != null) {
                         String wvBase = wv.finalUrl != null && !wv.finalUrl.isEmpty()
                                 ? wv.finalUrl : pageOpt.url;
@@ -1058,10 +1067,81 @@ public final class SourceEngine {
             out = rev;
         }
         if (out.isEmpty()) {
-            throw new Exception("书源[" + srcName(src) + "]目录为空: " + tocUrl
-                    + summarizeTocResponse(lastResp));
+            throw new Exception(buildEmptyTocMessage(
+                    srcName(src), tocUrl, lastResp, wvNote));
         }
         return out;
+    }
+
+    /** WebView 取证段里渲染 HTML 的开头摘录长度（字）。 */
+    private static final int WV_HEAD_CHARS = 80;
+    /** 「目录为空」异常总长上限：须小于 FriendlyError 的 400 字透传上限。 */
+    static final int EMPTY_TOC_MSG_MAX = 390;
+
+    /**
+     * WebView 结局取证段（v2.2.9，纯函数 JVM 可测）：outcome 为 null
+     * （兜底根本没跑）记「未触发」；失败记类别短码；成功记最终地址、
+     * 渲染字节数、是否含章节容器标记与开头摘录。
+     */
+    static String summarizeWebViewOutcome(WebViewFetcher.Outcome outcome, int headChars) {
+        if (outcome == null) {
+            return "｜WV:未触发";
+        }
+        if (outcome.result == null) {
+            return "｜WV:" + (outcome.failure == null ? "null" : outcome.failure);
+        }
+        String html = outcome.result.html == null ? "" : outcome.result.html;
+        int bytes = html.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        String head = html.length() > headChars ? html.substring(0, headChars) : html;
+        head = head.replace('\r', ' ').replace('\n', ' ');
+        String finalUrl = outcome.result.finalUrl == null ? "" : outcome.result.finalUrl;
+        return "｜WV:最终地址 " + finalUrl + "，渲染 " + bytes + " 字节，含章节标记 "
+                + (WebViewFetcher.containsTocMarker(html) ? "是" : "否")
+                + "，开头: " + head;
+    }
+
+    /**
+     * 「目录为空」异常全文拼装（v2.2.9，纯函数 JVM 可测）：书源名 +
+     * tocUrl + 普通抓取响应摘要 + WebView 取证段，总长压到
+     * {@link #EMPTY_TOC_MSG_MAX} 以内——超过 FriendlyError 的 400 字
+     * 透传上限整句会被吞成「操作失败」；压缩顺序是先缩普通摘要的
+     * 开头摘录、再缩 WV 段摘录，最后才硬截断。
+     */
+    static String buildEmptyTocMessage(String srcName, String tocUrl,
+                                       Http.Response resp, String wvNote) {
+        String prefix = "书源[" + srcName + "]目录为空: " + tocUrl;
+        String wv = wvNote == null ? "｜WV:未触发" : wvNote;
+        String msg = prefix + summarizeTocResponse(resp) + wv;
+        if (msg.length() <= EMPTY_TOC_MSG_MAX) {
+            return msg;
+        }
+        msg = prefix + summarizeTocResponse(resp, 60) + wv;
+        if (msg.length() <= EMPTY_TOC_MSG_MAX) {
+            return msg;
+        }
+        // 再压：tocUrl 的 Legado 选项 JSON 是全文最长块（dm5 桌面 UA
+        // 选项头 alone 约 160 字），截成「地址,{…}」保地址本体可辨认
+        if (tocUrl != null) {
+            int optIdx = tocUrl.indexOf(",{");
+            if (optIdx > 0) {
+                prefix = "书源[" + srcName + "]目录为空: "
+                        + tocUrl.substring(0, optIdx + 2) + "…}";
+                msg = prefix + summarizeTocResponse(resp, 60) + wv;
+                if (msg.length() <= EMPTY_TOC_MSG_MAX) {
+                    return msg;
+                }
+            }
+        }
+        // WV 段的开头摘录再缩：按「，开头: 」切开只保留前 30 字
+        int headIdx = wv.lastIndexOf("开头: ");
+        if (headIdx >= 0 && wv.length() > headIdx + 34) {
+            wv = wv.substring(0, headIdx + 34) + "…";
+            msg = prefix + summarizeTocResponse(resp, 60) + wv;
+        }
+        if (msg.length() <= EMPTY_TOC_MSG_MAX) {
+            return msg;
+        }
+        return msg.substring(0, EMPTY_TOC_MSG_MAX - 1) + "…";
     }
 
     /**
@@ -1108,21 +1188,23 @@ public final class SourceEngine {
     }
 
     /**
-     * 尝试 WebView 兜底抓取（v2.2.8）：任何失败（含 JVM/桩环境下的
-     * Android 运行时缺失）都收敛为 null，绝不让兜底通道的异常改写
-     * 调用方原有的结果与异常路径。
+     * 尝试 WebView 兜底抓取（v2.2.8；v2.2.9 改带回 Outcome）：任何
+     * 失败（含 JVM/桩环境下的 Android 运行时缺失）都收敛为带失败
+     * 类别的 Outcome，绝不让兜底通道的异常改写调用方原有的结果与
+     * 异常路径；opt 无效时返回 null（由取证拼装记为「未触发」）。
      */
-    private static WebViewFetcher.Result tryWebViewFetch(
+    private static WebViewFetcher.Outcome tryWebViewFetch(
             BookSource src, CharsetDecider.UrlOptions opt) {
         if (opt == null || opt.url == null || opt.url.isEmpty()) {
             return null;
         }
         try {
-            return WebViewFetcher.fetchHtml(opt.url, tocWebViewHeaders(src, opt),
+            return WebViewFetcher.fetchOutcome(opt.url, tocWebViewHeaders(src, opt),
                     WebViewFetcher.DEFAULT_TIMEOUT_MS);
         } catch (Throwable t) {
             log("fetchToc WebView 兜底异常（已回退原流程）: " + t);
-            return null;
+            return new WebViewFetcher.Outcome(null,
+                    "error:" + t.getClass().getSimpleName());
         }
     }
 
@@ -1132,12 +1214,17 @@ public final class SourceEngine {
      * （一次请求都没发出去）时返回固定占位文案，不抛异常。
      */
     static String summarizeTocResponse(Http.Response resp) {
+        return summarizeTocResponse(resp, 200);
+    }
+
+    /** 同上，开头摘录长度可调（v2.2.9：拼 WV 取证段时压缩总长用）。 */
+    static String summarizeTocResponse(Http.Response resp, int headChars) {
         if (resp == null) {
             return "（无响应记录）";
         }
         String body = resp.body == null ? "" : resp.body;
         int bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        String head = body.length() > 200 ? body.substring(0, 200) : body;
+        String head = body.length() > headChars ? body.substring(0, headChars) : body;
         head = head.replace('\r', ' ').replace('\n', ' ');
         String finalUrl = resp.finalUrl == null ? "" : resp.finalUrl;
         return "（HTTP " + resp.code + "，最终地址: " + finalUrl

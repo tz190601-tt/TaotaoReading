@@ -3,7 +3,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.2.8`（versionCode 52），主线分支 `main`
+- 当前版本：`2.2.9`（versionCode 53），主线分支 `main`
+- v2.2.9：WebView 兜底加强 + 三处引擎缺陷修复。①兜底改为轮询等待章节标记（最长 15 秒），失败取证拼入 WV 段（最终地址/渲染字节/含标记与否/摘录，全文长度受控防被友好报错吞掉）；②JS 前缀的 JSONPath 结果此前只取首命中，改多命中换行拼接（Legado 语义）；③图片标签提取时选项 JSON 的引号会同形截断地址，已修；④裸域名文本不再被当作 1 张图放行（改为报图片列表为空）。另：吉站正文断点已离线定性为上游旧接口下线（HTTP 410）、新接口图片列表为加密串须站点解码器在浏览器内解码，纯规则不可解，未当修复交付。JVM 自测 62 类全绿，harism fi/ 零改动。
 - v2.2.8：WebView 目录兜底。①目录第一页普通抓取解析 0 章时，用隐藏 WebView 重抓渲染后 HTML 再解析（应对目录靠 JS/AJAX 加载的站点）；②识别 Legado 的 webView URL 选项（webView=true 直接走 WebView、失败回落普通抓取）；③兜底失败或仍为空时抛原取证异常、不改文案。新增 Application 子类 AppContext 供 WebView 取上下文。JVM 自测 60 类全绿，harism fi/ 零改动。欠账：兜底的实网效果模拟器无网络未验，待真机。
 - v2.2.7：吉站漫画三缺陷修复 + gzip 加固。①源 header 为单引号对象字面量时严格 JSON 解析失败会整表丢弃 header，补宽松回退解析；②JSONPath 补递归下降 `..`、JSON 规则 `@put`、模板内 JSONPath（如 `{{$..id}}`）与 URL 前缀后内嵌 `@get:{...}`；③存量书的 tocUrl 为空或等于 bookUrl 时重新推导（旧版存量值永不自愈）；④HTTP 多成员 gzip 完整解压（gunzipAll）。JVM 自测 59 类全绿，harism fi/ 零改动。
 - v2.2.6：漫画图片防盗链修复 + 报错文案透传。①图片 CDN 防盗链实证（无 Referer 回 403、带章节页 Referer 回 200）：提取出的图片 URL 统一拼 Legado 选项后缀（URL 自带 headers > 书源 header > 补章节页地址作 Referer），阅读器、预取与整本下载同受益；②诊断类业务文案不再被友好报错的是长度上限整句吞掉（纯文本 ≤400 字透传、超长截断加省略号，技术碎屑仍拦截）。JVM 自测 57 类全绿，harism fi/ 零改动。欠账：图片修复的真机实网效果待验（个别 CDN 在 VM 被地域封锁）。

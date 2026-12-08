@@ -38,8 +38,16 @@ public final class WebViewFetcher {
 
     /** 默认整体超时（毫秒）：含页面加载与取 HTML。 */
     public static final int DEFAULT_TIMEOUT_MS = 20_000;
-    /** onPageFinished 后等页面 JS 收尾再取 HTML 的延迟（毫秒）。 */
-    private static final long SETTLE_DELAY_MS = 500L;
+    /** v2.2.9 轮询取 HTML 的间隔（毫秒）。 */
+    static final long POLL_INTERVAL_MS = 300L;
+    /** v2.2.9 轮询最短等待（毫秒）：长度稳定也要至少等这么久才收尾。 */
+    static final long POLL_MIN_WAIT_MS = 2_000L;
+    /** v2.2.9 轮询最长等待（毫秒）：到点用最后一次取到的 HTML 收尾。 */
+    static final long POLL_MAX_WAIT_MS = 15_000L;
+    /** 轮询决策：继续等。 */
+    static final int POLL_CONTINUE = 0;
+    /** 轮询决策：已拿到可用 HTML，收尾。 */
+    static final int POLL_STOP = 1;
 
     private WebViewFetcher() {
     }
@@ -56,6 +64,56 @@ public final class WebViewFetcher {
     }
 
     /**
+     * 带失败类别的抓取结果（v2.2.9）：{@link #fetchHtml} 失败只回 null，
+     * 调用方无从区分「没触发/超时/报错/拿到空页」，取证是盲的。本类把
+     * 失败原因类别一并带回：{@code failure} 为 null 表示成功（result
+     * 非空）；否则为短码：{@code timeout} / {@code null}（渲染结果为空）
+     * / {@code nocontext} / {@code error:<主帧错误码或异常类名>}。
+     */
+    public static final class Outcome {
+        public final Result result;
+        public final String failure;
+
+        Outcome(Result result, String failure) {
+            this.result = result;
+            this.failure = failure;
+        }
+    }
+
+    /**
+     * 渲染后 HTML 是否含目录容器标记（v2.2.9，纯函数 JVM 可测）。
+     * 标记取 TOC 页面常见的章节列表容器特征（dm5 系的
+     * {@code chapterlistload} / {@code detail-list-select}）；这是
+     * 「列表已到达 DOM」的通用启发式，只用于决定轮询是否可提前收尾，
+     * 不参与解析本身。
+     */
+    public static boolean containsTocMarker(String html) {
+        if (html == null) {
+            return false;
+        }
+        return html.contains("chapterlistload") || html.contains("detail-list-select");
+    }
+
+    /**
+     * 轮询收尾决策（v2.2.9，纯函数 JVM 可测）：
+     * 出现章节容器标记立即收尾；否则页面长度连续稳定（stableRounds
+     * 为相邻两次取样长度相同的累计轮数）且已等满最短等待才收尾；
+     * 到最长等待强制收尾。其余继续等。
+     */
+    static int pollDecision(boolean markerFound, int stableRounds, long elapsedMs) {
+        if (markerFound) {
+            return POLL_STOP;
+        }
+        if (elapsedMs >= POLL_MAX_WAIT_MS) {
+            return POLL_STOP;
+        }
+        if (elapsedMs >= POLL_MIN_WAIT_MS && stableRounds >= 2) {
+            return POLL_STOP;
+        }
+        return POLL_CONTINUE;
+    }
+
+    /**
      * 同步抓取（后台线程调用）。headers 中的 User-Agent 用作 WebView UA，
      * 其余头（UA 与 Cookie 除外，见内注）经 loadUrl 的附加头传入。
      *
@@ -64,6 +122,17 @@ public final class WebViewFetcher {
      * @throws IllegalStateException 在主线程调用时（编程错误，不静默）
      */
     public static Result fetchHtml(String url, Map<String, String> headers, int timeoutMs) {
+        Outcome o = fetchOutcome(url, headers, timeoutMs);
+        return o == null ? null : o.result;
+    }
+
+    /**
+     * 同步抓取并带回失败类别（v2.2.9）。契约同 {@link #fetchHtml}，
+     * 只是失败时不再只给 null：返回的 {@link Outcome} 里 failure 是
+     * 短码（见 Outcome 说明），供调用方拼取证摘要。url 为空返回 null。
+     */
+    public static Outcome fetchOutcome(String url, Map<String, String> headers,
+                                       int timeoutMs) {
         if (url == null || url.trim().isEmpty()) {
             return null;
         }
@@ -74,21 +143,24 @@ public final class WebViewFetcher {
         Context ctx = AppContext.get();
         if (ctx == null) {
             SourceEngine.log("WebViewFetcher: 无 ApplicationContext，跳过兜底");
-            return null;
+            return new Outcome(null, "nocontext");
         }
         final int waitMs = timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
         final Map<String, String> hdrs = headers == null
                 ? new LinkedHashMap<String, String>() : new LinkedHashMap<>(headers);
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<Result> resultRef = new AtomicReference<>();
+        final AtomicReference<String> failureRef = new AtomicReference<>();
         final AtomicReference<WebView> viewRef = new AtomicReference<>();
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
                 try {
-                    startLoad(ctx, url.trim(), hdrs, viewRef, resultRef, latch);
+                    startLoad(ctx, url.trim(), hdrs, viewRef, resultRef, failureRef, latch);
                 } catch (Throwable t) {
                     SourceEngine.log("WebViewFetcher 创建失败: " + t);
+                    failureRef.compareAndSet(null,
+                            "error:" + t.getClass().getSimpleName());
                     latch.countDown();
                 }
             }
@@ -113,7 +185,14 @@ public final class WebViewFetcher {
             });
         }
         Result r = resultRef.get();
-        return done && r != null && r.html != null && !r.html.isEmpty() ? r : null;
+        if (done && r != null && r.html != null && !r.html.isEmpty()) {
+            return new Outcome(r, null);
+        }
+        String failure = failureRef.get();
+        if (failure == null) {
+            failure = done ? "null" : "timeout";
+        }
+        return new Outcome(null, failure);
     }
 
     /** 主线程执行：建不可见 WebView 并开始加载。 */
@@ -121,6 +200,7 @@ public final class WebViewFetcher {
                                   Map<String, String> headers,
                                   final AtomicReference<WebView> viewRef,
                                   final AtomicReference<Result> resultRef,
+                                  final AtomicReference<String> failureRef,
                                   final CountDownLatch latch) {
         final WebView wv = new WebView(ctx);
         viewRef.set(wv);
@@ -155,9 +235,29 @@ public final class WebViewFetcher {
             extra.put(k, e.getValue());
         }
         wv.setWebViewClient(new WebViewClient() {
+            // v2.2.9：onPageFinished 后改为轮询取 HTML——固定延迟 500ms
+            // 对 JS/AJAX 后加载章节列表的页面太短（v2.2.8 真机仍空的
+            // 首要嫌疑）。轮询到出现章节容器标记、或长度稳定且等满最短
+            // 等待、或到最长等待为止（决策见 pollDecision）。
+            private final java.util.concurrent.atomic.AtomicBoolean polling =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            private final long[] pollStartMs = {0L};
+            private final int[] lastLen = {-1};
+            private final int[] stableRounds = {0};
+            private final String[] lastHtml = {null};
+            private final String[] lastUrl = {null};
+
             @Override
             public void onPageFinished(WebView view, String finishedUrl) {
-                // 延迟取 HTML：等页面 JS 把目录 DOM 补齐（SPA/延迟注入）
+                if (!polling.compareAndSet(false, true)) {
+                    return; // 重定向多次回调只启一轮轮询
+                }
+                pollStartMs[0] = System.currentTimeMillis();
+                lastUrl[0] = finishedUrl;
+                schedulePoll(view);
+            }
+
+            private void schedulePoll(final WebView view) {
                 new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -167,19 +267,41 @@ public final class WebViewFetcher {
                                     value -> {
                                         String html = decodeJsString(value);
                                         if (html != null && !html.isEmpty()) {
+                                            lastHtml[0] = html;
                                             String fu = view.getUrl();
-                                            resultRef.set(new Result(html,
-                                                    fu == null || fu.isEmpty()
-                                                            ? finishedUrl : fu));
+                                            if (fu != null && !fu.isEmpty()) {
+                                                lastUrl[0] = fu;
+                                            }
+                                            if (html.length() == lastLen[0]) {
+                                                stableRounds[0]++;
+                                            } else {
+                                                lastLen[0] = html.length();
+                                                stableRounds[0] = 0;
+                                            }
                                         }
-                                        latch.countDown();
+                                        long elapsed = System.currentTimeMillis()
+                                                - pollStartMs[0];
+                                        int decision = pollDecision(
+                                                containsTocMarker(lastHtml[0]),
+                                                stableRounds[0], elapsed);
+                                        if (decision == POLL_STOP) {
+                                            if (lastHtml[0] != null) {
+                                                resultRef.set(new Result(
+                                                        lastHtml[0], lastUrl[0]));
+                                            }
+                                            latch.countDown();
+                                        } else {
+                                            schedulePoll(view);
+                                        }
                                     });
                         } catch (Throwable t) {
                             SourceEngine.log("WebViewFetcher 取 HTML 失败: " + t);
+                            failureRef.compareAndSet(null,
+                                    "error:" + t.getClass().getSimpleName());
                             latch.countDown();
                         }
                     }
-                }, SETTLE_DELAY_MS);
+                }, POLL_INTERVAL_MS);
             }
 
             @Override
@@ -189,7 +311,12 @@ public final class WebViewFetcher {
                     SourceEngine.log("WebViewFetcher 主帧错误: "
                             + (error == null ? "?" : error.getDescription())
                             + " url=" + request.getUrl());
-                    latch.countDown();
+                    if (!polling.get()) {
+                        // 页面还没加载完就主帧失败：直接收尾，别等满超时
+                        failureRef.compareAndSet(null, "error:"
+                                + (error == null ? "?" : error.getErrorCode()));
+                        latch.countDown();
+                    }
                 }
             }
         });

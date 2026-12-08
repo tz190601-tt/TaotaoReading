@@ -1264,6 +1264,15 @@ public final class AnalyzeRule {
             List<String> parts = evalPlainStrings(ctx, base, prefixRule);
             return String.join("\n", parts);
         }
+        if (isJsonRule(prefixRule)) {
+            // v2.2.9：JSONPath 前缀同理须全量拼接——Legado 里多命中
+            // 结果以换行拼成一个字符串交给 <js> 的 result，吉站漫画
+            // 正文规则正是 result.split("\n") 逐行拼 CDN 前缀；此前
+            // 走 evalPlainString 只取首个命中，JS 永远只拿到第一张图
+            // 的路径（旧接口存活时表现为每章只有 1 图）。
+            List<String> parts = evalPlainStrings(ctx, base, prefixRule);
+            return String.join("\n", parts);
+        }
         return evalPlainString(ctx, base, prefixRule);
     }
 

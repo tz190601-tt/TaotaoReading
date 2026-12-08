@@ -91,20 +91,23 @@ public final class ComicPages {
                 String url = imgUrlFromTag(m.group());
                 if (url != null && !url.isEmpty()) {
                     String abs = resolveUrl(baseUrl, url);
-                    if (!abs.isEmpty() && seen.add(abs)) {
+                    if (!abs.isEmpty() && !isBareOrigin(abs) && seen.add(abs)) {
                         out.add(abs);
                     }
                 }
             }
-            if (!out.isEmpty()) {
-                return out;
-            }
+            // v2.2.9：文本已呈 <img> 形态时以标签提取为准——即使全被
+            // 裸域名过滤滤空也不再下钻绝对地址扫描，否则会把 img
+            // 选项 JSON 里的 Referer 地址误收成「图片」（实证：吉站
+            // 410 响应经 <js> 拼出的伪图标签，Referer 是目录接口
+            // 地址，被误收后阅读页会拿接口地址当图加载）。
+            return out;
         }
         // JSON/纯文本形态：直接抓全部绝对 URL（漫画接口的常见返回）
         Matcher um = ABSOLUTE_URL.matcher(text);
         while (um.find()) {
             String u = um.group();
-            if (seen.add(u)) {
+            if (!isBareOrigin(u) && seen.add(u)) {
                 out.add(u);
             }
         }
@@ -141,18 +144,87 @@ public final class ComicPages {
             return null;
         }
         for (String attr : IMG_ATTRS) {
-            Pattern p = Pattern.compile("(?i)" + attr + "\\s*=\\s*\"([^\"]+)\"");
-            Matcher m = p.matcher(tag);
-            if (m.find()) {
-                return m.group(1).trim();
+            String v = attrValue(tag, attr, '"');
+            if (v != null) {
+                return v;
             }
-            Pattern p2 = Pattern.compile("(?i)" + attr + "\\s*=\\s*'([^']+)'");
-            Matcher m2 = p2.matcher(tag);
-            if (m2.find()) {
-                return m2.group(1).trim();
+            v = attrValue(tag, attr, '\'');
+            if (v != null) {
+                return v;
             }
         }
         return null;
+    }
+
+    /**
+     * 取属性值（v2.2.9）：Legado 漫画源的 {@code <js>} 常把带选项后缀的
+     * 地址直接拼进 {@code <img src="地址,{"headers":{...}}">}——选项
+     * JSON 里的引号与属性引号同形，普通 {@code [^"]+} 正则会在第一个
+     * 内层引号处把地址截断成 {@code 地址,{（实证：吉站漫画）。故手动
+     * 扫描：值里出现 {@code ,{} 选项时按大括号配平取到选项结束，
+     * 其余情况仍取到同形引号为止。
+     */
+    private static String attrValue(String tag, String attr, char quote) {
+        Matcher m = Pattern.compile("(?i)" + attr + "\\s*=\\s*" + quote).matcher(tag);
+        if (!m.find()) {
+            return null;
+        }
+        int start = m.end();
+        int optIdx = tag.indexOf(",{", start);
+        int endQuote = tag.indexOf(quote, start);
+        if (optIdx >= 0 && (endQuote < 0 || optIdx < endQuote)) {
+            // 选项 JSON 配平扫描：取到与 ,{ 对应的 } 为止
+            int depth = 0;
+            for (int i = optIdx + 1; i < tag.length(); i++) {
+                char c = tag.charAt(i);
+                if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return tag.substring(start, i + 1).trim();
+                    }
+                }
+            }
+            return null; // 选项未配平：宁缺勿滥，不返回截断地址
+        }
+        if (endQuote < 0) {
+            return null;
+        }
+        String v = tag.substring(start, endQuote).trim();
+        return v.isEmpty() ? null : v;
+    }
+
+    /**
+     * 是否「裸域名」地址（v2.2.9）：scheme 之后无任何路径分隔符、或
+     * 只有根斜杠。章节图片地址必有真实路径；裸域名多是规则在空
+     * 结果上被 {@code <js>} 拼出的伪图（如前缀为空时拼出的 CDN
+     * 域名本身），放行只会得到一张永远加载失败的假图片占位。
+     */
+    static boolean isBareOrigin(String url) {
+        if (url == null) {
+            return true;
+        }
+        String u = url.trim();
+        int optIdx = u.indexOf(",{");
+        if (optIdx > 0) {
+            u = u.substring(0, optIdx);
+        }
+        int scheme = u.indexOf("://");
+        if (scheme < 0) {
+            return false; // 相对地址不按此判
+        }
+        String rest = u.substring(scheme + 3);
+        int slash = rest.indexOf('/');
+        if (slash < 0) {
+            return true;
+        }
+        String path = rest.substring(slash);
+        int q = path.indexOf('?');
+        if (q >= 0) {
+            path = path.substring(0, q);
+        }
+        return path.length() <= 1;
     }
 
     /**
