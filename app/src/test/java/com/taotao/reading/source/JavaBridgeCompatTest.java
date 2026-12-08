@@ -74,59 +74,72 @@ public final class JavaBridgeCompatTest {
 
         // 3) 真实页面：包子目录（原规则全链，含 t2s 前缀 + 后缀选择器）
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
-        String detailHtml = new String(Files.readAllBytes(dir.resolve("baozi-naruto.html")),
-                StandardCharsets.UTF_8);
-        Document detailDoc = Jsoup.parse(detailHtml, ctx.baseUrl);
-        List<TocItem> toc = new ArrayList<>();
-        Method parseToc = SourceEngine.class.getDeclaredMethod("parseTocPage",
-                RuleContext.class, Object.class, String.class, String.class,
-                String.class, String.class, String.class, List.class);
-        parseToc.setAccessible(true);
-        parseToc.invoke(null, ctx, detailDoc, ctx.baseUrl,
-                BAOZI_TOC_LIST, BAOZI_TOC_NAME, BAOZI_TOC_URL, "", toc);
-        System.out.println("包子目录章节数 = " + toc.size());
-        check("包子原规则目录出 360 章", toc.size() == 360);
-        check("包子首章名/址非空", !toc.isEmpty()
-                && toc.get(0).title != null && !toc.get(0).title.isEmpty()
-                && toc.get(0).url.contains("huoyingrenzhe-anbenqishi"));
-        System.out.println("首章: " + (toc.isEmpty() ? "<空>" : toc.get(0).title + " -> " + toc.get(0).url));
+        Path detailPath = dir.resolve("baozi-naruto.html");
+        if (Files.isRegularFile(detailPath)) {
+            String detailHtml = new String(Files.readAllBytes(detailPath),
+                    StandardCharsets.UTF_8);
+            Document detailDoc = Jsoup.parse(detailHtml, ctx.baseUrl);
+            List<TocItem> toc = new ArrayList<>();
+            Method parseToc = SourceEngine.class.getDeclaredMethod("parseTocPage",
+                    RuleContext.class, Object.class, String.class, String.class,
+                    String.class, String.class, String.class, List.class);
+            parseToc.setAccessible(true);
+            parseToc.invoke(null, ctx, detailDoc, ctx.baseUrl,
+                    BAOZI_TOC_LIST, BAOZI_TOC_NAME, BAOZI_TOC_URL, "", toc);
+            System.out.println("包子目录章节数 = " + toc.size());
+            check("包子原规则目录出 360 章", toc.size() == 360);
+            check("包子首章名/址非空", !toc.isEmpty()
+                    && toc.get(0).title != null && !toc.get(0).title.isEmpty()
+                    && toc.get(0).url.contains("huoyingrenzhe-anbenqishi"));
+            System.out.println("首章: " + (toc.isEmpty()
+                    ? "<空>" : toc.get(0).title + " -> " + toc.get(0).url));
 
-        // 4) JS getString / getElement（详情页标题）
-        RuleContext ctx2 = new RuleContext(src);
-        ctx2.baseUrl = ctx.baseUrl;
-        r = ctx2.js().eval("java.getString('class.comics-detail__title@text')", detailDoc);
-        check("JS java.getString 取标题", r != null && String.valueOf(r).contains("火影"));
-        r = ctx2.js().eval("var e = java.getElement('class.comics-detail__title'); e ? e.text() : ''",
-                detailDoc);
-        check("JS java.getElement 取标题元素", r != null && String.valueOf(r).contains("火影"));
+            // 4) JS getString / getElement（详情页标题）
+            RuleContext ctx2 = new RuleContext(src);
+            ctx2.baseUrl = ctx.baseUrl;
+            r = ctx2.js().eval("java.getString('class.comics-detail__title@text')", detailDoc);
+            check("JS java.getString 取标题", r != null && String.valueOf(r).contains("火影"));
+            r = ctx2.js().eval(
+                    "var e = java.getElement('class.comics-detail__title'); e ? e.text() : ''",
+                    detailDoc);
+            check("JS java.getElement 取标题元素", r != null && String.valueOf(r).contains("火影"));
+        } else {
+            System.out.println("[SKIP] 真实数据不存在: " + detailPath);
+        }
 
         // 5) 真实章节页：包子正文（原规则全链，含 getElements + Array.from + attr）
-        String chapterHtml = new String(Files.readAllBytes(dir.resolve("baozi-chapter1.html")),
-                StandardCharsets.UTF_8);
-        String chapterBase = "https://cn.bzmanga.com/comic/chapter/huoyingrenzhe-anbenqishi/0_0.html";
-        RuleContext ctx3 = new RuleContext(src);
-        ctx3.baseUrl = chapterBase;
-        Document chapterDoc = Jsoup.parse(chapterHtml, chapterBase);
-        r = ctx3.js().eval(
-                "var n = java.getElements('class.comic-contain@amp-img');"
-                        + " [n.length, n.size(), Array.from(n).length].join(',')",
-                chapterDoc);
-        check("JS getElements 三种形态一致(>0)", r != null
-                && String.valueOf(r).matches("^(\\d+),\\1,\\1$")
-                && !String.valueOf(r).startsWith("0,"));
-        System.out.println("getElements 计数(length,size,Array.from) = " + r);
-
         Method extract = SourceEngine.class.getDeclaredMethod("extractComicImages",
                 RuleContext.class, String.class, String.class, String.class);
         extract.setAccessible(true);
-        RuleContext ctx4 = new RuleContext(src);
-        ctx4.baseUrl = chapterBase;
-        @SuppressWarnings("unchecked")
-        List<String> images = (List<String>) extract.invoke(
-                null, ctx4, chapterHtml, chapterBase, BAOZI_CONTENT);
-        System.out.println("包子正文图片数 = " + images.size());
-        check("包子原规则正文出图(>0)", !images.isEmpty());
-        check("包子首图为 http 地址", !images.isEmpty() && images.get(0).startsWith("http"));
+        Path chapterPath = dir.resolve("baozi-chapter1.html");
+        if (Files.isRegularFile(chapterPath)) {
+            String chapterHtml = new String(Files.readAllBytes(chapterPath),
+                    StandardCharsets.UTF_8);
+            String chapterBase =
+                    "https://cn.bzmanga.com/comic/chapter/huoyingrenzhe-anbenqishi/0_0.html";
+            RuleContext ctx3 = new RuleContext(src);
+            ctx3.baseUrl = chapterBase;
+            Document chapterDoc = Jsoup.parse(chapterHtml, chapterBase);
+            r = ctx3.js().eval(
+                    "var n = java.getElements('class.comic-contain@amp-img');"
+                            + " [n.length, n.size(), Array.from(n).length].join(',')",
+                    chapterDoc);
+            check("JS getElements 三种形态一致(>0)", r != null
+                    && String.valueOf(r).matches("^(\\d+),\\1,\\1$")
+                    && !String.valueOf(r).startsWith("0,"));
+            System.out.println("getElements 计数(length,size,Array.from) = " + r);
+
+            RuleContext ctx4 = new RuleContext(src);
+            ctx4.baseUrl = chapterBase;
+            @SuppressWarnings("unchecked")
+            List<String> images = (List<String>) extract.invoke(
+                    null, ctx4, chapterHtml, chapterBase, BAOZI_CONTENT);
+            System.out.println("包子正文图片数 = " + images.size());
+            check("包子原规则正文出图(>0)", !images.isEmpty());
+            check("包子首图为 http 地址", !images.isEmpty() && images.get(0).startsWith("http"));
+        } else {
+            System.out.println("[SKIP] 真实数据不存在: " + chapterPath);
+        }
 
         // 6) getStringList（JSON 基底，快看/漫蛙同构）
         RuleContext ctx5 = new RuleContext(src);

@@ -123,6 +123,16 @@ if ($gradleVersionCode -ne $manifestVersionCode -or $gradleVersionName -ne $mani
     Fail "Gradle 与 Manifest 版本不一致"
 }
 
+$resRoot = Join-Path $projectRoot "app\src\main\res"
+if (Get-ChildItem -LiteralPath $resRoot -Recurse -File -Filter "ic_launcher_foreground.xml" |
+        Select-Object -First 1) {
+    Fail "图标守卫失败：存在矢量 ic_launcher_foreground.xml，定稿要求位图前景"
+}
+$iconPngs = @(Get-ChildItem -LiteralPath $resRoot -Recurse -File -Filter "ic_launcher*.png")
+if ($iconPngs.Count -ne 15) {
+    Fail "图标守卫失败：期望 15 个 ic_launcher PNG，实际 $($iconPngs.Count) 个"
+}
+
 $cacheDir = Join-Path $projectRoot ".build\cache"
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 $dependencies = @(
