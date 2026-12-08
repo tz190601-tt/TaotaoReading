@@ -26,6 +26,22 @@ function Get-ProjectVersion([string]$file, [string]$attribute) {
     return $match.Groups[1].Value
 }
 
+function Read-PropertiesFile([string]$path) {
+    $result = @{}
+    if (-not (Test-Path -LiteralPath $path)) {
+        return $result
+    }
+    foreach ($line in Get-Content -LiteralPath $path) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed -or $trimmed.StartsWith("#") -or -not $trimmed.Contains("=")) {
+            continue
+        }
+        $parts = $trimmed.Split("=", 2)
+        $result[$parts[0].Trim()] = $parts[1].Trim()
+    }
+    return $result
+}
+
 function Write-ArgFile([string]$path, [string[]]$arguments) {
     $lines = foreach ($argument in $arguments) {
         '"' + $argument.Replace("\", "/").Replace('"', '\"') + '"'
@@ -338,20 +354,43 @@ if (-not $SkipBuild) {
         Fail "APK 对齐失败"
     }
 
-    $signingDir = Join-Path $env:LOCALAPPDATA "TaotaoReading"
-    New-Item -ItemType Directory -Force -Path $signingDir | Out-Null
-    $keystore = Join-Path $signingDir "taotao-debug.keystore"
-    if (-not (Test-Path -LiteralPath $keystore)) {
-        & $keytool.Source -genkeypair -keystore $keystore -storepass android `
-            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 `
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-        if ($LASTEXITCODE -ne 0) {
-            Fail "创建调试签名失败"
-        }
-    }
+    $localProperties = Read-PropertiesFile (Join-Path $projectRoot "local.properties")
+    $releaseStore = $localProperties["taotao.storeFile"]
+    $releaseStorePassword = $localProperties["taotao.storePassword"]
+    $releaseKeyAlias = $localProperties["taotao.keyAlias"]
+    $releaseKeyPassword = $localProperties["taotao.keyPassword"]
+    $hasReleaseSigning = $releaseStore -and $releaseStorePassword `
+        -and $releaseKeyAlias -and $releaseKeyPassword
     $apk = Join-Path $projectRoot "TaotaoReading.apk"
-    & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $keystore `
-        --ks-pass pass:android --key-pass pass:android --out $apk $alignedApk
+    if ($hasReleaseSigning) {
+        if (-not (Test-Path -LiteralPath $releaseStore)) {
+            Fail "发布密钥不存在：$releaseStore"
+        }
+        $env:TAOTAO_STORE_PASSWORD = $releaseStorePassword
+        $env:TAOTAO_KEY_PASSWORD = $releaseKeyPassword
+        try {
+            & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $releaseStore `
+                --ks-pass env:TAOTAO_STORE_PASSWORD --ks-key-alias $releaseKeyAlias `
+                --key-pass env:TAOTAO_KEY_PASSWORD --out $apk $alignedApk
+        } finally {
+            Remove-Item Env:TAOTAO_STORE_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:TAOTAO_KEY_PASSWORD -ErrorAction SilentlyContinue
+        }
+    } else {
+        $signingDir = Join-Path $env:LOCALAPPDATA "TaotaoReading"
+        New-Item -ItemType Directory -Force -Path $signingDir | Out-Null
+        $keystore = Join-Path $signingDir "taotao-debug.keystore"
+        if (-not (Test-Path -LiteralPath $keystore)) {
+            & $keytool.Source -genkeypair -keystore $keystore -storepass android `
+                -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 `
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            if ($LASTEXITCODE -ne 0) {
+                Fail "创建调试签名失败"
+            }
+        }
+        & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $keystore `
+            --ks-pass pass:android --key-pass pass:android --out $apk $alignedApk
+    }
     if ($LASTEXITCODE -ne 0) {
         Fail "APK 签名失败"
     }

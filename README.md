@@ -5,7 +5,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.2`（versionCode 56），主线分支 `main`
+- 当前版本：`2.3.3`（versionCode 57），主线分支 `main`
+- v2.3.3：独立发布签名、模拟器性能基线与首批热路径优化。①建立新的 4096 位 RSA 长期发布身份，密钥与密码仅保存在仓库外，Gradle 从被忽略的 `local.properties` 读取；Gradle 与 Windows 手工构建都优先使用该身份。②主界面四个 Tab 改为首次访问时创建，冷启动不再同时构建书架、发现、书源、我的四套页面和数据查询。③GL 卷页移除每页图的二次幂扩图复制：API 26+ 的 CLAMP_TO_EDGE、无 mipmap 场景直接上传 NPOT 纹理，1080×2400 页图不再产生约 32MB/张的临时扩图。④版本升至 `2.3.3/57`，Debug 构建与 CI 保持可用。旧 Muse 安装需要卸载后全新安装，密钥管理见 `docs/SIGNING.md`。
 - v2.3.2：构建基线修复版。①恢复 15 个五档位图图标 PNG（原定稿二进制从未进入 Git），按「极简浪花页角」方向用 `tools/generate_launcher_icons.ps1` 确定性重绘，保留自适应图标与透明 safe-zone 前景；②修正 `app/build.gradle` 落后于 Manifest 的 `2.2.4/48`，统一为 `2.3.2/56`；③ Windows 构建补执行 15 PNG + 无矢量前景守卫，POSIX 统一入口从失效的 `v160` 改为当前 `v232`；④`JavaBridgeCompatTest` 在真实包子页面夹具缺失时按项目约定明确 SKIP，不再因 `NoSuchFileException` 误判功能失败；⑤README 自测数从旧的 41 修正为 64。验证：64 类 JVM 自测全绿，手工 APK 构建成功，aapt2 回读版本 `2.3.2/56`，APK v2/v3 签名通过。真机视觉与安装覆盖仍待设备验证。
 - v2.3.1：JS 桥补齐 + 目录浮层滚动 + 漫画栏玻璃统一。①`JsEngine` 的 java 桥补齐 Legado 的 t2s/s2t（OpenCC 单字字典表：t2s 2965 条、s2t 2712 条，无词组消歧）、getElements/getElement/getString/getStringList/setContent，此前调用抛错被吞成 null；全包扫描共 22 条源用到这些方法、此前静默失效，包子漫画主源已用原始规则离线全链实证（目录 360 章、正文 50 图）；`extractComicImages` 一处判空 NPE 一并修复。②目录浮层滑不动：`GlassDialog.items()` 无滚动容器、长目录被撑出屏，改限高 60% 的 ScrollView 统一包裹，模拟器实证滚动生效。③漫画阅读器顶/底栏与文字阅读器统一走 `GlassBar` 同一装配入口与参数（此前漫画线独立复制装配、双边漂移）。④包子正文图清晰度调查结案：源图实测 970px 宽（站方布局上限），CDN 无大图变体，糊源于源图本身、未改规则。JVM 自测 64 类全绿，harism fi/ 零改动。欠账：备用包子等 20 条受影响源未逐条离线复验（VM 被站方拦截），玻璃真容与目录滚动手感待真机。
 - v2.3.0：`class.` 简写多类名解析修复。`AnalyzeRule.convertShorthand` 自 v2.1.0 起把带空格的多类名（如 `class.stui-content__playlist clearfix`）原样拼成后代选择器、恒解析 0 条；改按空白拆分逐个拼点为复合类选择器（Legado 语义）。离线同页同规则对照实证：肉肉漫画 0→335 章、禁漫大王2 0→349 章、漫小肆 0→90 章；受影响面为旧漫画包中 10 条用多类名写法的源（stui/Maccms 模板家族）。JVM 自测 63 类全绿，harism fi/ 零改动。欠账：实证源只验到目录环，正文图片环待真机。
@@ -148,3 +149,4 @@ teststubs/                    # 自测专用的最小 Android 功能桩，不进
 - `docs/opensource-research.md`：开源方案调研
 - `docs/coolapk-glass-research.md`：液态玻璃材质调研与参数定版
 - `AUDIT.md`：v1.3.0 全项目审查报告与待拍板事项（仓库根目录）
+- `docs/PERFORMANCE.md`：模拟器冷启动、阅读器内存与本地冒烟基线

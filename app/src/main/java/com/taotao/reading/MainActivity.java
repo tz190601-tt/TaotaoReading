@@ -49,7 +49,10 @@ public class MainActivity extends Activity {
     public static final int REQ_IMPORT_SOURCE = 1002;
 
     private PageView[] pages;
+    private FrameLayout[] pageSlots;
     private int currentPage = -1;
+    private int lastTopInset;
+    private int lastBottomSpace;
     private GlassTabBar tabBar;
     private BookshelfPage bookshelfPage;
     private SourcesPage sourcesPage;
@@ -172,14 +175,12 @@ public class MainActivity extends Activity {
         root.addView(contentTarget, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        bookshelfPage = new BookshelfPage(this);
-        DiscoverPage discoverPage = new DiscoverPage(this);
-        sourcesPage = new SourcesPage(this);
-        MinePage minePage = new MinePage(this);
-        pages = new PageView[]{bookshelfPage, discoverPage, sourcesPage, minePage};
-        for (PageView p : pages) {
-            p.setVisibility(View.GONE);
-            pageContainer.addView(p, new FrameLayout.LayoutParams(
+        // 四个 Tab 按首次访问创建：冷启动只承担当前页的构建与数据查询。
+        pages = new PageView[4];
+        pageSlots = new FrameLayout[4];
+        for (int i = 0; i < pageSlots.length; i++) {
+            pageSlots[i] = new FrameLayout(this);
+            pageContainer.addView(pageSlots[i], new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
 
@@ -224,7 +225,11 @@ public class MainActivity extends Activity {
                 lp.bottomMargin = wantBottom;
                 tabBar.setLayoutParams(lp);
             }
-            for (PageView p : pages) p.onInsetsChanged(top, tabReserve + bottom);
+            lastTopInset = top;
+            lastBottomSpace = tabReserve + bottom;
+            for (PageView p : pages) {
+                if (p != null) p.onInsetsChanged(lastTopInset, lastBottomSpace);
+            }
             return insets;
         });
         root.requestApplyInsets();
@@ -260,8 +265,9 @@ public class MainActivity extends Activity {
 
     public void showPage(int index) {
         if (index < 0 || index >= pages.length) return;
+        PageView next = ensurePage(index);
         if (index == currentPage) {
-            pages[index].onShown();
+            next.onShown();
             return;
         }
         if (currentPage >= 0) {
@@ -275,13 +281,42 @@ public class MainActivity extends Activity {
                 old.setAlpha(1f);
             }).start();
         }
-        PageView next = pages[index];
         next.setVisibility(View.VISIBLE);
         next.setAlpha(0f);
         next.animate().alpha(1f).setDuration(180).start();
         currentPage = index;
         if (tabBar != null && tabBar.getSelected() != index) tabBar.setSelected(index, true);
         next.onShown();
+    }
+
+    private PageView ensurePage(int index) {
+        PageView existing = pages[index];
+        if (existing != null) return existing;
+        PageView page;
+        switch (index) {
+            case 0:
+                bookshelfPage = new BookshelfPage(this);
+                page = bookshelfPage;
+                break;
+            case 1:
+                page = new DiscoverPage(this);
+                break;
+            case 2:
+                sourcesPage = new SourcesPage(this);
+                page = sourcesPage;
+                break;
+            case 3:
+                page = new MinePage(this);
+                break;
+            default:
+                throw new IllegalArgumentException("Invalid page index: " + index);
+        }
+        page.setVisibility(View.GONE);
+        page.onInsetsChanged(lastTopInset, lastBottomSpace);
+        pageSlots[index].addView(page, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        pages[index] = page;
+        return page;
     }
 
     /** 供书架页搜索入口跳转到发现页。 */
@@ -299,7 +334,7 @@ public class MainActivity extends Activity {
             recreate();
             return;
         }
-        if (pages != null && currentPage >= 0) pages[currentPage].onShown();
+        if (pages != null && currentPage >= 0) ensurePage(currentPage).onShown();
     }
 
     @Override

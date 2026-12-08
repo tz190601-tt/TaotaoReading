@@ -1,0 +1,59 @@
+# 性能与本地验收基线
+
+## 环境
+
+- Android Emulator API 37，x86_64，AEHD 硬件加速
+- 1080×2400，420 dpi，2 GB RAM，SwiftShader 渲染
+- Release APK，`2.3.3 / 57`，独立发布签名
+- 本地 TXT：`testdata/test-novel.txt`，5 页
+
+该环境适合比较回归方向和内存趋势，不代表真实手机的绝对帧率。
+
+## 冷启动
+
+五次 `am start -W -S` 的 TotalTime：
+
+| 版本 | 结果（ms） | 均值 |
+|---|---:|---:|
+| 优化前 | 4425, 4352, 2889, 3031, 3524 | 3644 |
+| 四 Tab 懒加载后 | 2961, 2784, 2979, 2963, 3026 | 2943 |
+
+主界面 PSS 约从 24.7 MB 降至 22.5 MB。优化内容：
+
+- 启动时只创建当前书架页。
+- 发现、书源、我的在第一次切换时创建，并立即补发已收到的 insets。
+
+## 阅读器与 GL 卷页
+
+- 进入本地阅读器后，PSS 约从 63.3 MB 降至 39.9 MB；TTS 控制条改为按需创建后进一步降至约 36.9 MB。
+- 连续翻页 20 次后的 PSS 约从 87.7 MB 降至 71.7 MB。
+- 继续双向翻页 40 次后约 88.5 MB，未出现 OOM 或崩溃；该数值作为后续 GL 纹理治理基线。
+
+优化内容：
+
+- 1080×2400 页图不再复制到 2048×4096 的二次幂 Bitmap；直接使用满足 CLAMP_TO_EDGE、无 mipmap 条件的 NPOT 纹理。
+- TTS 玻璃控制栏与按钮只在首次朗读时创建。
+
+## 功能冒烟
+
+- 本地 TXT 导入成功，5 页分页与连续翻页可用。
+- 书架、发现、书源、我的四个 Tab 可依次首次创建并显示。
+- `testdata/legado-comic-sources.json` 导入成功：33 个漫画源，32 个启用。
+- 搜索可返回结果并进入详情页。
+
+## 已知外部源断点
+
+- MoomooDairy 条目进入漫画阅读器后图片链加载失败。
+- 漫畫狗书 `One Day` 详情成功，但目录页返回 HTTP 200 空壳，应用报“目录为空”。
+- 两项均属于下一阶段书源/漫画源兼容专项，需要按真实页面、请求头和 WebView 兜底逐源定位，不能仅凭搜索结果判源可用。
+
+## 复测命令
+
+```powershell
+.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleRelease
+adb install -r app\build\outputs\apk\release\app-release.apk
+adb shell am start -W -S -n com.taotao.reading/.MainActivity
+adb shell dumpsys meminfo com.taotao.reading
+```
+
+SurfaceView 在无窗口 SwiftShader 模拟器中可能无法截到 GL 内容；以 `uiautomator dump` 的文本/页码和 logcat 崩溃检查交叉验证。

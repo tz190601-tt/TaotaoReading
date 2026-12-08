@@ -17,7 +17,6 @@
 package fi.harism.curl;
 
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.RectF;
 
@@ -59,46 +58,14 @@ public class CurlPage {
 	}
 
 	/**
-	 * Calculates the next highest power of two for a given integer.
-	 */
-	private int getNextHighestPO2(int n) {
-		n -= 1;
-		n = n | (n >> 1);
-		n = n | (n >> 2);
-		n = n | (n >> 4);
-		n = n | (n >> 8);
-		n = n | (n >> 16);
-		n = n | (n >> 32);
-		return n + 1;
-	}
-
-	/**
-	 * Generates nearest power of two sized Bitmap for give Bitmap. Returns this
-	 * new Bitmap using default return statement + original texture coordinates
-	 * are stored into RectF.
+	 * Returns the source bitmap directly. TaoTaoReading minSdk is 26 and all
+	 * texture consumers use CLAMP_TO_EDGE without mipmaps, the OpenGL ES 2.0
+	 * NPOT restrictions are satisfied. Avoiding a power-of-two copy removes a
+	 * transient 32 MB allocation for a 1080x2400 page on this project.
 	 */
 	private Bitmap getTexture(Bitmap bitmap, RectF textureRect) {
-		// Bitmap original size.
-		int w = bitmap.getWidth();
-		int h = bitmap.getHeight();
-		// Bitmap size expanded to next power of two. This is done due to
-		// the requirement on many devices, texture width and height should
-		// be power of two.
-		int newW = getNextHighestPO2(w);
-		int newH = getNextHighestPO2(h);
-
-		// TODO: Is there another way to create a bigger Bitmap and copy
-		// original Bitmap to it more efficiently? Immutable bitmap anyone?
-		Bitmap bitmapTex = Bitmap.createBitmap(newW, newH, bitmap.getConfig());
-		Canvas c = new Canvas(bitmapTex);
-		c.drawBitmap(bitmap, 0, 0, null);
-
-		// Calculate final texture coordinates.
-		float texX = (float) w / newW;
-		float texY = (float) h / newH;
-		textureRect.set(0f, 0f, texX, texY);
-
-		return bitmapTex;
+		textureRect.set(0f, 0f, 1f, 1f);
+		return bitmap;
 	}
 
 	/**
@@ -135,12 +102,12 @@ public class CurlPage {
 	 * Recycles and frees underlying Bitmaps.
 	 */
 	public void recycle() {
-		if (mTextureFront != null) {
+		if (mTextureFront != null && !mTextureFront.isRecycled()) {
 			mTextureFront.recycle();
 		}
 		mTextureFront = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);
 		mTextureFront.eraseColor(mColorFront);
-		if (mTextureBack != null) {
+		if (mTextureBack != null && !mTextureBack.isRecycled()) {
 			mTextureBack.recycle();
 		}
 		mTextureBack = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);

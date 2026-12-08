@@ -91,6 +91,7 @@ public class ReaderActivity extends Activity {
 
     private BlurTarget blurTarget;
     private ReaderView readerView;
+    private FrameLayout rootView;
 
     // ---- GL 卷页（v1.5.0，harism/android-pagecurl）：仿真模式专用 ----
     // ReaderView 仍是分页/进度状态源；GlCurlView 只承担绘制与手势，
@@ -227,6 +228,8 @@ public class ReaderActivity extends Activity {
         contentCache = new ContentCache(this);
         downloadedStore = new DownloadedStore(this);
         settings = ReaderSettings.load(this);
+        ttsRateIdx = Math.max(0, Math.min(TTS_RATES.length - 1,
+                Prefs.getInt(this, "tts_rate_idx", 1)));
         book = bookDao.get(bookId);
         if (book == null) { Widgets.toast(this, "书籍不存在"); finish(); return; }
 
@@ -260,6 +263,7 @@ public class ReaderActivity extends Activity {
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
 
         // 内容层：BlurTarget 包住 ReaderView，供玻璃栏采样
         blurTarget = new BlurTarget(this);
@@ -396,38 +400,6 @@ public class ReaderActivity extends Activity {
         bp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
         root.addView(bottomBar, bp);
 
-        // 朗读控制条：位置/边距仿 bottomBar，朗读时替代菜单栏显示
-        ttsBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark()); // v2.3.1 统一装配 // v2.2.1 同上（朗读条同为阅读器菜单栏）
-        LinearLayout ttsIn = new LinearLayout(this);
-        ttsIn.setOrientation(LinearLayout.VERTICAL);
-        ttsIn.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);
-        ttsTitleTv = label("", 12);
-        ttsTitleTv.setTextColor(secondaryColor());
-        ttsTitleTv.setSingleLine(true);
-        ttsTitleTv.setEllipsize(TextUtils.TruncateAt.END);
-        ttsIn.addView(ttsTitleTv, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout ttsRow = new LinearLayout(this);
-        ttsRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView ttsPrevB = btn("上一段");
-        ttsPauseBtn = btn("暂停");
-        TextView ttsNextB = btn("下一段");
-        ttsRateIdx = Math.max(0, Math.min(TTS_RATES.length - 1, Prefs.getInt(this, "tts_rate_idx", 1)));
-        ttsRateBtn = btn(rateLabel(TTS_RATES[ttsRateIdx]));
-        TextView ttsCloseB = btn("关闭");
-        ttsPrevB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (ttsPlayer != null) ttsPlayer.prev(); } });
-        ttsNextB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (ttsPlayer != null) ttsPlayer.next(); } });
-        ttsPauseBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleTtsPause(); } });
-        ttsRateBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cycleTtsRate(); } });
-        ttsCloseB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { stopReading(); } });
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        ttsRow.addView(ttsPrevB, tlp); ttsRow.addView(ttsPauseBtn, tlp); ttsRow.addView(ttsNextB, tlp); ttsRow.addView(ttsRateBtn, tlp); ttsRow.addView(ttsCloseB, tlp);
-        ttsIn.addView(ttsRow);
-        ttsBar.addView(ttsIn, new FrameLayout.LayoutParams(-1, -2));
-        FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        tbp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
-        ttsBar.setVisibility(View.GONE);
-        root.addView(ttsBar, tbp);
-
         // 加载/错误层
         loadingBar = new ProgressBar(this);
         loadingBar.setVisibility(View.GONE);
@@ -475,6 +447,43 @@ public class ReaderActivity extends Activity {
             return insets;
         });
         root.requestApplyInsets();
+    }
+
+    /** 朗读控制条按需创建：不朗读的阅读会话不承担额外 GlassBar 与模糊层开销。 */
+    private void ensureTtsBar() {
+        if (ttsBar != null || rootView == null) return;
+        ttsBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark());
+        LinearLayout ttsIn = new LinearLayout(this);
+        ttsIn.setOrientation(LinearLayout.VERTICAL);
+        ttsIn.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);
+        ttsTitleTv = label("", 12);
+        ttsTitleTv.setTextColor(secondaryColor());
+        ttsTitleTv.setSingleLine(true);
+        ttsTitleTv.setEllipsize(TextUtils.TruncateAt.END);
+        ttsIn.addView(ttsTitleTv, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout ttsRow = new LinearLayout(this);
+        ttsRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView ttsPrevB = btn("上一段");
+        ttsPauseBtn = btn("暂停");
+        TextView ttsNextB = btn("下一段");
+        ttsRateBtn = btn(rateLabel(TTS_RATES[ttsRateIdx]));
+        TextView ttsCloseB = btn("关闭");
+        ttsPrevB.setOnClickListener(v -> { if (ttsPlayer != null) ttsPlayer.prev(); });
+        ttsNextB.setOnClickListener(v -> { if (ttsPlayer != null) ttsPlayer.next(); });
+        ttsPauseBtn.setOnClickListener(v -> toggleTtsPause());
+        ttsRateBtn.setOnClickListener(v -> cycleTtsRate());
+        ttsCloseB.setOnClickListener(v -> stopReading());
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        ttsRow.addView(ttsPrevB, tlp);
+        ttsRow.addView(ttsPauseBtn, tlp);
+        ttsRow.addView(ttsNextB, tlp);
+        ttsRow.addView(ttsRateBtn, tlp);
+        ttsRow.addView(ttsCloseB, tlp);
+        ttsIn.addView(ttsRow);
+        ttsBar.addView(ttsIn, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        tbp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
+        rootView.addView(ttsBar, tbp);
     }
 
     // ---------- 沉浸/菜单 ----------
@@ -983,6 +992,7 @@ public class ReaderActivity extends Activity {
         }
         int from = Math.max(0, Math.min(fromIndex, ttsSegments.size() - 1));
         ttsActive = true;
+        ensureTtsBar();
         // 隐藏菜单栏，显示朗读控制条
         if (menuVisible) setMenuVisible(false);
         if (topBar != null) topBar.setVisibility(View.GONE);
