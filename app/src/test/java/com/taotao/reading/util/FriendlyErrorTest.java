@@ -51,6 +51,39 @@ public class FriendlyErrorTest {
         checkEq("引擎包装后的友好文案保留", "书源[快书网]发现加载失败: 网站证书异常，无法建立安全连接",
                 FriendlyError.of(new Exception("书源[快书网]发现加载失败: 网站证书异常，无法建立安全连接")));
 
+        // ---- v2.2.6：超长纯文本业务文案（目录为空取证摘要）透传/截断 ----
+        String tocSummary = "书源[酸奶漫画]目录为空: https://m.1kkk.com/manhua444/"
+                + "（HTTP 200，最终地址: https://m.1kkk.com/manhua444/，响应 87248 字节，"
+                + "开头: <!DOCTYPE html> <html lang=\"en\"> <head> "
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0,"
+                + " maximum-scale=1.0, user-scalable=0\"> "
+                + "<meta name=\"format-detection\" content=\"te…）";
+        check("取证摘要超过 isClean 的 90 字上限（前置条件）", tocSummary.length() > 90);
+        checkEq("取证摘要原样透传不被通用文案吞掉", tocSummary,
+                FriendlyError.of(new Exception(tocSummary)));
+
+        StringBuilder sb = new StringBuilder("书源[测试源]目录为空: 章节列表已抓取但解析结果为空，");
+        while (sb.length() <= FriendlyError.MAX_BUSINESS_LEN + 50) {
+            sb.append("页面结构与预期不一致，");
+        }
+        String longBiz = sb.toString();
+        String truncated = FriendlyError.of(new Exception(longBiz));
+        check("超长业务文案截断保留而非整句替换",
+                truncated.length() == FriendlyError.MAX_BUSINESS_LEN + 1
+                        && truncated.endsWith("…")
+                        && truncated.startsWith("书源[测试源]目录为空"));
+
+        String longWithClass = longBiz + "底层为 java.lang.IllegalStateException 引起";
+        checkEq("超长文案含异常类名仍被兜底替换", "操作失败，请稍后重试",
+                FriendlyError.of(new Exception(longWithClass)));
+        String longWithQuery = "书源[测试源]加载失败: 请求地址 https://example.com/list?page=2&size=20"
+                + " 返回内容为空，" + longBiz;
+        checkEq("超长文案含 URL 参数串仍被兜底替换", "操作失败，请稍后重试",
+                FriendlyError.of(new Exception(longWithQuery)));
+        String longWithStack = longBiz + "\n at fetchToc(SourceEngine.java:975)\n后续重试仍失败";
+        checkEq("超长文案含堆栈行仍被兜底替换", "操作失败，请稍后重试",
+                FriendlyError.of(new Exception(longWithStack)));
+
         // ---- 原始技术碎屑不得透出 ----
         String junk = FriendlyError.of(new RuntimeException(
                 "java.security.cert.CertPathValidatorException: Trust anchor for certification path not found."));

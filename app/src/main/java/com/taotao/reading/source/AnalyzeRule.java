@@ -406,16 +406,29 @@ public final class AnalyzeRule {
             return "";
         }
         String r = rule.trim();
-        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+        if (!isAtomicJs(r) && !isXPathRule(r)) {
+            // @put 对 JSON 规则同样生效（吉站漫画 chapterList 即
+            // $..chapters[*]@put:{...}）：此前 JSON 规则被整段排除在
+            // @put/@get 预处理之外，@put 不执行、JSONPath 还被 @put
+            // 后缀污染，目录恒为空。@get 前缀仍只认非 JSON 规则。
             r = extractPuts(ctx, base, r);
-            GetRef g = splitGet(r);
-            if (g != null) {
-                Object stored = ctx.vars.get(g.key);
-                String value = stored == null ? "" : JsEngine.stringify(stored);
-                if (g.right.isEmpty()) {
-                    return value;
+            if (!isJsonRule(r)) {
+                if (hasInlineGet(r)) {
+                    // URL 字面量中段的 @get:{key}：内嵌替换为变量值
+                    // （Legado 文档语义，如 ...?m=@get:{bid}&c={{$..id}}），
+                    // 不是链式取变量——链式处理会把 URL 前段整段吞掉
+                    r = replaceInlineGets(ctx, r);
+                } else {
+                    GetRef g = splitGet(r);
+                    if (g != null) {
+                        Object stored = ctx.vars.get(g.key);
+                        String value = stored == null ? "" : JsEngine.stringify(stored);
+                        if (g.right.isEmpty()) {
+                            return value;
+                        }
+                        return evalSingleString(ctx, value, g.right);
+                    }
                 }
-                return evalSingleString(ctx, value, g.right);
             }
         }
         // 整段 {{...}} 表达式：求值结果即为字符串结果
@@ -425,6 +438,11 @@ public final class AnalyzeRule {
             if (e.startsWith("@@")) {
                 // {{@@规则}}：内层按规则求值（同 substituteTemplates 的嵌规则处理）
                 return evalSingleString(ctx, base, e);
+            }
+            if (isJsonRule(e)) {
+                // {{$..id}}：模板内嵌 JSONPath（Legado 语义，吉站漫画
+                // chapterUrl 的 {{$..id}} 即此形态），走 JSON 求值而非 JS
+                return evalPlainString(ctx, base, e);
             }
             return JsEngine.stringify(ctx.js().evalExpr(wholeExpr, base));
         }
@@ -492,15 +510,22 @@ public final class AnalyzeRule {
             return out;
         }
         String r = rule.trim();
-        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+        if (!isAtomicJs(r) && !isXPathRule(r)) {
+            // @put 对 JSON 规则同样生效（见 evalSingleString 处注释）
             r = extractPuts(ctx, base, r);
-            GetRef g = splitGet(r);
-            if (g != null) {
-                Object stored = ctx.vars.get(g.key);
-                if (g.right.isEmpty()) {
-                    return jsToElements(stored);
+            if (!isJsonRule(r)) {
+                if (hasInlineGet(r)) {
+                    r = replaceInlineGets(ctx, r);
+                } else {
+                    GetRef g = splitGet(r);
+                    if (g != null) {
+                        Object stored = ctx.vars.get(g.key);
+                        if (g.right.isEmpty()) {
+                            return jsToElements(stored);
+                        }
+                        return evalSingleElements(ctx, stored, g.right);
+                    }
                 }
-                return evalSingleElements(ctx, stored, g.right);
             }
         }
         String wholeExpr = wholeTemplateExpr(r);
@@ -508,6 +533,9 @@ public final class AnalyzeRule {
             String e = wholeExpr.trim();
             if (e.startsWith("@@")) {
                 return evalSingleElements(ctx, base, e);
+            }
+            if (isJsonRule(e)) {
+                return evalPlainElements(ctx, base, e);
             }
             return jsToElements(ctx.js().evalExpr(wholeExpr, base));
         }
@@ -574,19 +602,30 @@ public final class AnalyzeRule {
             return out;
         }
         String r = rule.trim();
-        if (!isAtomicJs(r) && !isXPathRule(r) && !isJsonRule(r)) {
+        if (!isAtomicJs(r) && !isXPathRule(r)) {
+            // @put 对 JSON 规则同样生效（见 evalSingleString 处注释）
             r = extractPuts(ctx, base, r);
-            GetRef g = splitGet(r);
-            if (g != null) {
-                Object stored = ctx.vars.get(g.key);
-                if (g.right.isEmpty()) {
-                    return jsToStrings(stored);
+            if (!isJsonRule(r)) {
+                if (hasInlineGet(r)) {
+                    r = replaceInlineGets(ctx, r);
+                } else {
+                    GetRef g = splitGet(r);
+                    if (g != null) {
+                        Object stored = ctx.vars.get(g.key);
+                        if (g.right.isEmpty()) {
+                            return jsToStrings(stored);
+                        }
+                        return evalSingleStrings(ctx, stored, g.right);
+                    }
                 }
-                return evalSingleStrings(ctx, stored, g.right);
             }
         }
         String wholeExpr = wholeTemplateExpr(r);
         if (wholeExpr != null) {
+            String e = wholeExpr.trim();
+            if (isJsonRule(e)) {
+                return evalPlainStrings(ctx, base, e);
+            }
             return jsToStrings(ctx.js().evalExpr(wholeExpr, base));
         }
         JsParts js = splitJs(r);
@@ -801,6 +840,42 @@ public final class AnalyzeRule {
         g.key = unquote(rule.substring(braceStart + 1, end).trim());
         g.right = rule.substring(end + 1).trim();
         return g;
+    }
+
+    /**
+     * 规则中段的 {@code @get:{key}} 是否属于「字面量内嵌替换」：@get 不在
+     * 开头、且其前段含 {@code ://}（URL 字面量）时，按 Legado 文档语义把
+     * {@code @get:{key}} 直接替换为变量值；选择器链中段的 @get 仍走
+     * {@link #splitGet} 的链式语义，不受影响。
+     */
+    private static boolean hasInlineGet(String rule) {
+        int idx = rule.indexOf("@get:{");
+        return idx > 0 && rule.substring(0, idx).contains("://");
+    }
+
+    /** 把规则中全部 {@code @get:{key}} 替换为变量值的字符串形式（无此变量替换为空串）。 */
+    private static String replaceInlineGets(RuleContext ctx, String rule) {
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        while (i < rule.length()) {
+            int idx = rule.indexOf("@get:{", i);
+            if (idx < 0) {
+                sb.append(rule.substring(i));
+                break;
+            }
+            int braceStart = idx + 5;
+            int end = matchBrace(rule, braceStart);
+            if (end < 0) {
+                sb.append(rule.substring(i));
+                break;
+            }
+            sb.append(rule, i, idx);
+            String key = unquote(rule.substring(braceStart + 1, end).trim());
+            Object stored = ctx.vars.get(key);
+            sb.append(stored == null ? "" : JsEngine.stringify(stored));
+            i = end + 1;
+        }
+        return sb.toString();
     }
 
     /** 从 open（'{' 下标）找配对的 '}' 下标，引号内不计深度；找不到返回 -1。 */
@@ -1252,6 +1327,11 @@ public final class AnalyzeRule {
                 // （如「🔔 更新时间：{{@@…}}」）只剩字面标签、值全空
                 // （v1.0.7 修复：笔趣阁132《活着》详情简介为空）。
                 sb.append(evalSingleString(ctx, base, expr.trim()));
+            } else if (isJsonRule(expr.trim())) {
+                // 模板内嵌 JSONPath：{{$..id}}（吉站漫画 chapterUrl）——
+                // $ 开头的表达式按 JSONPath 对 base 求值，取首个标量
+                List<Object> nodes = evalJsonPath(base, expr.trim());
+                sb.append(nodes.isEmpty() ? "" : scalarString(nodes.get(0)));
             } else {
                 Object value = null;
                 try {
@@ -1741,28 +1821,46 @@ public final class AnalyzeRule {
         }
         List<Object> current = new ArrayList<>();
         current.add(root);
+        boolean recurse = false;
         for (Object token : tokenizeJsonPath(path)) {
+            if (token == RECURSE) {
+                // `..` 递归下降标记：作用于紧随其后的一个 token
+                recurse = true;
+                continue;
+            }
             List<Object> next = new ArrayList<>();
             if (token instanceof String) {
                 String name = (String) token;
                 for (Object node : current) {
-                    applyJsonName(node, name, next);
+                    if (recurse) {
+                        collectRecursiveName(node, name, next);
+                    } else {
+                        applyJsonName(node, name, next);
+                    }
                 }
             } else if (token instanceof Integer) {
                 int idx = (Integer) token;
+                List<Object> lists = new ArrayList<>();
                 for (Object node : current) {
-                    if (node instanceof List) {
-                        List<?> list = (List<?>) node;
-                        int i = idx < 0 ? list.size() + idx : idx;
-                        if (i >= 0 && i < list.size() && list.get(i) != null) {
-                            next.add(list.get(i));
-                        }
+                    if (recurse) {
+                        collectLists(node, lists);
+                    } else if (node instanceof List) {
+                        lists.add(node);
+                    }
+                }
+                for (Object ln : lists) {
+                    List<?> list = (List<?>) ln;
+                    int i = idx < 0 ? list.size() + idx : idx;
+                    if (i >= 0 && i < list.size() && list.get(i) != null) {
+                        next.add(list.get(i));
                     }
                 }
             } else {
                 // 通配 *
                 for (Object node : current) {
-                    if (node instanceof List) {
+                    if (recurse) {
+                        collectRecursiveValues(node, next);
+                    } else if (node instanceof List) {
                         for (Object item : (List<?>) node) {
                             if (item != null) {
                                 next.add(item);
@@ -1777,6 +1875,7 @@ public final class AnalyzeRule {
                     }
                 }
             }
+            recurse = false;
             current = next;
             if (current.isEmpty()) {
                 break;
@@ -1784,6 +1883,62 @@ public final class AnalyzeRule {
         }
         out.addAll(current);
         return out;
+    }
+
+    /**
+     * 递归下降取字段（JSONPath {@code ..name}）：先序遍历节点及其全部后代，
+     * 凡 Map 含该 key 就收其值（吉站漫画 {@code $..chapters[*]}、
+     * {@code $..title}、{@code {{$..id}}} 依赖此语义；此前 {@code ..} 被当作
+     * 单个 {@code .}，深层字段永远找不到）。
+     */
+    private static void collectRecursiveName(Object node, String name, List<Object> out) {
+        if (node instanceof Map) {
+            Map<?, ?> map = (Map<?, ?>) node;
+            Object v = map.get(name);
+            if (v != null) {
+                out.add(v);
+            }
+            for (Object child : map.values()) {
+                collectRecursiveName(child, name, out);
+            }
+        } else if (node instanceof List) {
+            for (Object child : (List<?>) node) {
+                collectRecursiveName(child, name, out);
+            }
+        }
+    }
+
+    /** 递归下降通配（{@code ..*}）：收集全部后代值（不含节点自身）。 */
+    private static void collectRecursiveValues(Object node, List<Object> out) {
+        if (node instanceof Map) {
+            for (Object v : ((Map<?, ?>) node).values()) {
+                if (v != null) {
+                    out.add(v);
+                    collectRecursiveValues(v, out);
+                }
+            }
+        } else if (node instanceof List) {
+            for (Object v : (List<?>) node) {
+                if (v != null) {
+                    out.add(v);
+                    collectRecursiveValues(v, out);
+                }
+            }
+        }
+    }
+
+    /** 收集节点自身及全部后代中的 List 节点（供 {@code ..[n]} 用）。 */
+    private static void collectLists(Object node, List<Object> out) {
+        if (node instanceof List) {
+            out.add(node);
+            for (Object child : (List<?>) node) {
+                collectLists(child, out);
+            }
+        } else if (node instanceof Map) {
+            for (Object child : ((Map<?, ?>) node).values()) {
+                collectLists(child, out);
+            }
+        }
     }
 
     private static void applyJsonName(Object node, String name, List<Object> next) {
@@ -1816,7 +1971,12 @@ public final class AnalyzeRule {
         while (i < n) {
             char c = path.charAt(i);
             if (c == '.') {
-                i++;
+                if (i + 1 < n && path.charAt(i + 1) == '.') {
+                    tokens.add(RECURSE);
+                    i += 2;
+                } else {
+                    i++;
+                }
             } else if (c == '[') {
                 int end = path.indexOf(']', i);
                 if (end < 0) {
@@ -1853,6 +2013,9 @@ public final class AnalyzeRule {
 
     /** 通配 token 哨兵。 */
     private static final Object WILDCARD = new Object();
+
+    /** 递归下降（{@code ..}）token 哨兵。 */
+    private static final Object RECURSE = new Object();
 
     /** JSON 节点转字符串：标量直转，Number 去掉无意义的 .0，Map 返回空，List 取首个标量。 */
     private static String scalarString(Object node) {

@@ -594,6 +594,15 @@ public class ReaderActivity extends Activity {
         if (row == null || row.rawJson == null) throw new Exception("书源不存在");
         BookSource src = BookSource.parse(row.rawJson);
         String tocUrl = book.tocUrl != null ? book.tocUrl : book.bookUrl;
+        // 存量 tocUrl 若其实是详情页地址（源把 tocUrl 藏在详情页规则里），
+        // 重新推导，避免拿详情页当目录页解析出空目录且永不自愈
+        SearchBook sb = new SearchBook();
+        sb.name = book.name;
+        sb.author = book.author;
+        sb.bookUrl = book.bookUrl;
+        sb.tocUrl = tocUrl;
+        sb.sourceUrl = book.sourceUrl;
+        tocUrl = SourceEngine.resolveTocUrl(src, sb, tocUrl);
         List<TocItem> items = SourceEngine.fetchToc(src, tocUrl);
         List<Chapter> out = new ArrayList<Chapter>();
         if (items != null) for (int i = 0; i < items.size(); i++) {

@@ -883,6 +883,47 @@ public final class SourceEngine {
     // ------------------------------------------------------------------
 
     /**
+     * 给阅读器/下载用的 tocUrl 复核：存量 tocUrl 为空、或与 bookUrl 相同
+     * （即书架里存的其实是详情页地址），且书源在 ruleBookInfo 里声明了
+     * tocUrl 规则时，重新抓详情推导真实 tocUrl。吉站漫画这类「tocUrl 藏在
+     * 详情页 JS 里」的源，一旦入架时推导没跑成（旧版本引擎 bug 等），
+     * 存量值永远等于详情页地址，阅读器拿详情页当目录页解析必然为空，
+     * 且不会自愈——详情页本身（BookDetailActivity）每次都会重新推导，
+     * 阅读器/下载此前却直用存量值。推导失败回退原值，不让复核成为新故障点。
+     */
+    public static String resolveTocUrl(BookSource src, SearchBook book, String storedTocUrl) {
+        if (!needsTocDerive(src, book == null ? null : book.bookUrl, storedTocUrl)) {
+            return storedTocUrl;
+        }
+        try {
+            BookDetail d = fetchDetail(src, book);
+            if (d != null && d.tocUrl != null && !d.tocUrl.trim().isEmpty()) {
+                return d.tocUrl;
+            }
+        } catch (Exception ignored) {
+            // 推导失败回退存量值
+        }
+        return storedTocUrl;
+    }
+
+    /** 纯判定：当前存量 tocUrl 是否需要重新推导（见 {@link #resolveTocUrl}）。 */
+    static boolean needsTocDerive(BookSource src, String bookUrl, String storedTocUrl) {
+        if (src == null || src.ruleBookInfo == null) {
+            return false;
+        }
+        String rule = src.ruleBookInfo.get("tocUrl");
+        if (rule == null || rule.trim().isEmpty()) {
+            return false;
+        }
+        String toc = storedTocUrl == null ? "" : storedTocUrl.trim();
+        if (toc.isEmpty()) {
+            return true;
+        }
+        String bu = bookUrl == null ? "" : bookUrl.trim();
+        return !bu.isEmpty() && toc.equals(bu);
+    }
+
+    /**
      * 抓取目录。chapterList 以 '-' 开头表示倒序（最后整体 reverse），
      * '+' 开头去掉即可。nextTocUrl 非空时循环抓取合并，最多 20 页。
      */
@@ -1550,7 +1591,12 @@ public final class SourceEngine {
         return Http.get(spec.url, spec.headers, spec.timeoutMs, spec.charset, spec.cookieKey);
     }
 
-    /** 解析书源 header（JSON 字符串）为请求头 map；非法时返回空 map。 */
+    /**
+     * 解析书源 header 为请求头 map。先按严格 JSON 解析；失败时回退到宽松
+     * 解析（单引号 JS 对象字面量）——吉站漫画等源的 header 写的是
+     * {@code {'User-Agent':'...', ...}}，严格 JSON 直接抛错会把整组请求头
+     * 静默丢光，API 随即回 Cloudflare 挑战页。两路都失败才返回已解析部分。
+     */
     static Map<String, String> parseHeader(String headerJson) {
         Map<String, String> out = new LinkedHashMap<>();
         if (headerJson == null || headerJson.trim().isEmpty()) {
@@ -1558,10 +1604,91 @@ public final class SourceEngine {
         }
         try {
             out.putAll(flattenStringMap(Json.asObject(Json.parse(headerJson))));
+            return out;
         } catch (RuntimeException ignored) {
-            // header 不是合法 JSON 对象则忽略
+            // 不是严格 JSON：走宽松回退
         }
+        parseHeaderLenient(headerJson, out);
         return out;
+    }
+
+    /**
+     * 宽松解析扁平对象字面量：键/值可单引号或双引号，值也可是不带引号的
+     * 标量；支持反斜杠转义。只取能成对读出的条目，读坏一处不拖累其余。
+     */
+    private static void parseHeaderLenient(String text, Map<String, String> out) {
+        int i = 0;
+        int n = text.length();
+        while (i < n) {
+            // 找下一个引号（键的起点）
+            while (i < n && text.charAt(i) != '\'' && text.charAt(i) != '"') {
+                i++;
+            }
+            if (i >= n) {
+                return;
+            }
+            StringBuilder key = new StringBuilder();
+            i = readQuoted(text, i, key);
+            if (i < 0) {
+                return;
+            }
+            // 跳过空白与冒号
+            while (i < n && (Character.isWhitespace(text.charAt(i)) || text.charAt(i) == ':')) {
+                i++;
+            }
+            if (i >= n) {
+                return;
+            }
+            String value;
+            char c = text.charAt(i);
+            if (c == '\'' || c == '"') {
+                StringBuilder val = new StringBuilder();
+                i = readQuoted(text, i, val);
+                if (i < 0) {
+                    return;
+                }
+                value = val.toString();
+            } else {
+                int j = i;
+                while (j < n && text.charAt(j) != ',' && text.charAt(j) != '}') {
+                    j++;
+                }
+                value = text.substring(i, j).trim();
+                i = j;
+            }
+            if (key.length() > 0) {
+                out.put(key.toString(), value);
+            }
+        }
+    }
+
+    /** 从引号处开始读一个带引号的字符串（处理 \' \" \\ \n \t 转义），返回闭引号后的下标，失败返回 -1。 */
+    private static int readQuoted(String text, int start, StringBuilder out) {
+        char quote = text.charAt(start);
+        int i = start + 1;
+        int n = text.length();
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c == '\\' && i + 1 < n) {
+                char e = text.charAt(i + 1);
+                if (e == 'n') {
+                    out.append('\n');
+                } else if (e == 't') {
+                    out.append('\t');
+                } else if (e == 'r') {
+                    out.append('\r');
+                } else {
+                    out.append(e);
+                }
+                i += 2;
+            } else if (c == quote) {
+                return i + 1;
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return -1;
     }
 
     private static Map<String, String> flattenStringMap(Map<String, Object> map) {

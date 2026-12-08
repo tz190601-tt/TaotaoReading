@@ -170,6 +170,14 @@ public final class BookDownloader {
             List<Chapter> chapters = bookDao.chapters(book.id);
             if (chapters == null || chapters.isEmpty()) {
                 String tocUrl = book.tocUrl != null ? book.tocUrl : book.bookUrl;
+                // 存量 tocUrl 若其实是详情页地址，先重新推导（同阅读器口径）
+                SearchBook sb = new SearchBook();
+                sb.name = book.name;
+                sb.author = book.author;
+                sb.bookUrl = book.bookUrl;
+                sb.tocUrl = tocUrl;
+                sb.sourceUrl = book.sourceUrl;
+                tocUrl = SourceEngine.resolveTocUrl(src, sb, tocUrl);
                 List<TocItem> items = SourceEngine.fetchToc(src, tocUrl);
                 chapters = new ArrayList<Chapter>();
                 if (items != null) {

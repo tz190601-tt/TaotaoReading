@@ -16,7 +16,9 @@ import java.util.regex.Pattern;
  * <p>翻译顺序：先沿 cause 链找网络类异常（证书 / SSL / 超时 / 解析 /
  * 拒绝 / 重置 / 其他 IO）→ 对应人话；找不到时，若顶层消息本身是干净的
  * 中文业务文案（如引擎自抛的「书源[X]目录为空: …」）则原样保留；
- * 否则退回通用文案。</p>
+ * 再退一步：超长但仍是纯文本业务文案的（如 v2.2.5 目录为空的取证摘要，
+ * 状态码+最终地址+字节数+开头 200 字，必然超过 {@link #isClean} 的
+ * 90 字上限）截断保留而不是整句替换（v2.2.6）；其余退回通用文案。</p>
  */
 public final class FriendlyError {
 
@@ -30,6 +32,13 @@ public final class FriendlyError {
     private static final Pattern OPENSSL_JUNK = Pattern.compile("error:[0-9a-fA-F]{6,}:");
     /** 十六进制句柄（如 ssl=0xb4000078）。 */
     private static final Pattern HEX_HANDLE = Pattern.compile("0x[0-9a-fA-F]{6,}");
+    /** URL 查询参数串（如 ?id=12&token=ab），属原始请求碎屑而非业务文案。 */
+    private static final Pattern QUERY_PARAMS = Pattern.compile("\\?\\S*=");
+    /** 堆栈行（如换行后 at com.foo.Bar.baz(Bar.java:12)）。 */
+    private static final Pattern STACK_LINE = Pattern.compile("\\n\\s*at\\s+[\\w.$]+\\(");
+
+    /** 纯文本业务文案的放行长度上限：须容纳目录为空取证摘要的完整形态。 */
+    static final int MAX_BUSINESS_LEN = 400;
 
     /** 把任意异常翻译为简短人话；e 为 null 返回「未知错误」。 */
     public static String of(Throwable e) {
@@ -58,6 +67,10 @@ public final class FriendlyError {
         String m = e.getMessage();
         if (isClean(m)) {
             return m.trim();
+        }
+        String biz = businessText(m);
+        if (biz != null) {
+            return biz;
         }
         return "操作失败，请稍后重试";
     }
@@ -109,9 +122,18 @@ public final class FriendlyError {
         return null;
     }
 
+    /** 是否含原始技术碎屑：异常类名 / OpenSSL 错误码 / 十六进制句柄等。 */
+    private static boolean hasJunk(String t) {
+        if (t.contains("Exception") || t.contains("Error:")) {
+            return true;
+        }
+        return CLASS_NAME_LIKE.matcher(t).find()
+                || OPENSSL_JUNK.matcher(t).find()
+                || HEX_HANDLE.matcher(t).find();
+    }
+
     /**
-     * 顶层消息是否「干净」：足够短、不含异常类名 / OpenSSL 错误码 /
-     * 十六进制句柄等原始技术碎屑。引擎自抛的中文业务文案属此类。
+     * 顶层消息是否「干净」：足够短、不含技术碎屑。引擎自抛的中文业务文案属此类。
      */
     static boolean isClean(String m) {
         if (m == null) {
@@ -121,11 +143,27 @@ public final class FriendlyError {
         if (t.isEmpty() || t.length() > 90) {
             return false;
         }
-        if (t.contains("Exception") || t.contains("Error:")) {
-            return false;
+        return !hasJunk(t);
+    }
+
+    /**
+     * 超长纯文本业务文案的放行（v2.2.6）：{@link #isClean} 只因长度被拒、
+     * 但通篇不含技术碎屑、不含 URL 查询参数串、不含堆栈行时，视为已成型
+     * 的业务文案（如目录为空取证摘要），截断到 {@link #MAX_BUSINESS_LEN}
+     * 字加省略号后保留；不合资格返回 null，调用方退回通用文案。
+     */
+    static String businessText(String m) {
+        if (m == null) {
+            return null;
         }
-        return !CLASS_NAME_LIKE.matcher(t).find()
-                && !OPENSSL_JUNK.matcher(t).find()
-                && !HEX_HANDLE.matcher(t).find();
+        String t = m.trim();
+        if (t.isEmpty() || hasJunk(t)) {
+            return null;
+        }
+        if (QUERY_PARAMS.matcher(t).find() || STACK_LINE.matcher(t).find()) {
+            return null;
+        }
+        return t.length() > MAX_BUSINESS_LEN
+                ? t.substring(0, MAX_BUSINESS_LEN) + "…" : t;
     }
 }

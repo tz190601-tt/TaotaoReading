@@ -11,7 +11,8 @@ import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.GZIPInputStream;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
@@ -351,9 +352,8 @@ public final class Http {
                 return new byte[0];
             }
             String encoding = conn.getContentEncoding();
-            if (encoding != null && encoding.toLowerCase(Locale.ROOT).contains("gzip")) {
-                in = new GZIPInputStream(in);
-            }
+            boolean gzip = encoding != null
+                    && encoding.toLowerCase(Locale.ROOT).contains("gzip");
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
@@ -368,7 +368,13 @@ public final class Http {
                 }
                 baos.write(buf, 0, n);
             }
-            return baos.toByteArray();
+            if (!gzip) {
+                return baos.toByteArray();
+            }
+            // gzip：整段读全后再统一解压——多成员 gzip（服务端分段 flush 时
+            // 产生，浏览器/curl 都会读全成员）用单个 GZIPInputStream 只读得到
+            // 第一个成员，后段正文会静默丢失，故走 gunzipAll 逐成员解。
+            return gunzipAll(baos.toByteArray(), deadlineMs);
         } finally {
             if (in != null) {
                 try {
@@ -378,6 +384,112 @@ public final class Http {
                 }
             }
         }
+    }
+
+    /**
+     * 解压 gzip 响应体，读全全部串联成员（包内可见以便 JVM 自测）。
+     *
+     * <p>gzip 格式允许把多段独立成员串联成一个响应（IIS/ASP.NET 分段
+     * flush 时会出现），浏览器与 curl 都按全成员解压；
+     * {@code GZIPInputStream} 只解第一个成员就报 EOF，后段正文静默丢失。
+     * 这里逐成员用裸 {@link Inflater} 解压，靠 {@code getRemaining()}
+     * 精确定位成员边界（含 8 字节 CRC/ISIZE 尾）。数据不以 gzip 魔数
+     * 开头时抛 IOException（与旧行为一致，不把坏数据当正文）；
+     * 成员中途截断时保留已解出的部分，让上层解析尽力而为。
+     */
+    static byte[] gunzipAll(byte[] data, long deadlineMs) throws IOException {
+        if (data == null || data.length == 0) {
+            return new byte[0];
+        }
+        if (data.length < 2
+                || (data[0] & 0xFF) != 0x1F || (data[1] & 0xFF) != 0x8B) {
+            throw new IOException("响应声称 gzip 但无 gzip 魔数");
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int pos = 0;
+        while (pos + 1 < data.length
+                && (data[pos] & 0xFF) == 0x1F && (data[pos + 1] & 0xFF) == 0x8B) {
+            int headerLen = gzipHeaderLength(data, pos);
+            if (headerLen < 0) {
+                break;
+            }
+            Inflater inf = new Inflater(true);
+            inf.setInput(data, pos + headerLen, data.length - pos - headerLen);
+            try {
+                while (!inf.finished()) {
+                    int n;
+                    try {
+                        n = inf.inflate(buf);
+                    } catch (DataFormatException e) {
+                        throw new IOException("gzip 成员数据损坏", e);
+                    }
+                    if (n == 0) {
+                        // 需要更多输入（成员被截断）或字典：保留已解出部分收尾
+                        break;
+                    }
+                    out.write(buf, 0, n);
+                    if (out.size() > MAX_BODY_BYTES) {
+                        throw new IOException("响应体超过上限 " + MAX_BODY_BYTES + " 字节");
+                    }
+                    if (System.currentTimeMillis() > deadlineMs) {
+                        throw new IOException("响应读取总时长超时");
+                    }
+                }
+                int consumed = (data.length - pos - headerLen) - inf.getRemaining();
+                pos = pos + headerLen + consumed + 8; // +8：CRC32 + ISIZE 尾
+            } finally {
+                inf.end();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    /** 计算 gzip 成员头长度（定长 10 字节 + FEXTRA/FNAME/FCOMMENT/FHCRC 可选段），损坏返回 -1。 */
+    private static int gzipHeaderLength(byte[] data, int off) {
+        if (off + 10 > data.length) {
+            return -1;
+        }
+        if (data[off + 2] != 8) { // CM=deflate
+            return -1;
+        }
+        int flg = data[off + 3] & 0xFF;
+        int p = off + 10;
+        if ((flg & 0x04) != 0) { // FEXTRA
+            if (p + 2 > data.length) {
+                return -1;
+            }
+            int xlen = (data[p] & 0xFF) | ((data[p + 1] & 0xFF) << 8);
+            p += 2 + xlen;
+            if (p > data.length) {
+                return -1;
+            }
+        }
+        if ((flg & 0x08) != 0) { // FNAME
+            while (p < data.length && data[p] != 0) {
+                p++;
+            }
+            p++;
+            if (p > data.length) {
+                return -1;
+            }
+        }
+        if ((flg & 0x10) != 0) { // FCOMMENT
+            while (p < data.length && data[p] != 0) {
+                p++;
+            }
+            p++;
+            if (p > data.length) {
+                return -1;
+            }
+        }
+        if ((flg & 0x02) != 0) { // FHCRC
+            p += 2;
+            if (p > data.length) {
+                return -1;
+            }
+        }
+        return p - off;
     }
 
     /**
