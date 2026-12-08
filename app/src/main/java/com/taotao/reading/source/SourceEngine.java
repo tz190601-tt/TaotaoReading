@@ -89,8 +89,19 @@ public final class SourceEngine {
         headers.putAll(opt.headers);
         Http.Response resp;
         try {
-            resp = Http.get(opt.url, headers, TIMEOUT_MS, opt.charset,
-                    src == null ? null : src.bookSourceUrl);
+            // v2.2.4 诊断修复：选项里的 method/body 此前被丢弃、一律发 GET，
+            // 与搜索链 doRequest 的口径不一致；带 POST 选项的详情/目录 URL
+            // （Legado 常见写法）在本链永远拿不到数据，现同口径分发。
+            if (opt.body != null
+                    || (opt.method != null && !"GET".equalsIgnoreCase(opt.method))) {
+                resp = Http.request(opt.url,
+                        opt.method == null ? "POST" : opt.method,
+                        headers, opt.body, opt.charset, TIMEOUT_MS,
+                        src == null ? null : src.bookSourceUrl);
+            } else {
+                resp = Http.get(opt.url, headers, TIMEOUT_MS, opt.charset,
+                        src == null ? null : src.bookSourceUrl);
+            }
         } catch (IOException e) {
             throw e;
         }

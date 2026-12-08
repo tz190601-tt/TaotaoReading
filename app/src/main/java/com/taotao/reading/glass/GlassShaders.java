@@ -32,6 +32,24 @@
  *    the zero-length case with a vertical fallback gradient whose
  *    |dot(grad, lightNormal)| equals the neighbouring rows' value, making
  *    the field continuous. All other shader code remains verbatim.
+ *  - v2.2.4 deviation (only in the highlight shader's intensity): the
+ *    verbatim Kyant model intensity = pow(abs(dot(grad, lightNormal)), falloff)
+ *    collapses to exactly 0 wherever the SDF gradient is perpendicular to
+ *    the 45-degree light. In a rounded corner the gradient is radial and
+ *    constant along rays from the corner centre, so that zero is not a
+ *    point but a full ray, and the low-intensity cone between the corner
+ *    centre and the arc reads as a discrete black triangular wedge
+ *    (real-device verified in dark mode on the TR/BL corners of dialogs
+ *    and on both caps of the tab bar — exactly the corners whose diagonal
+ *    is perpendicular to the light; TL/BR, whose diagonals are not, stay
+ *    clean). In dark mode the highlight (white, alpha 0.5) is the glass
+ *    surface's dominant visible fill, so the dropout falls to the
+ *    near-black backdrop. The port therefore wraps the dot product
+ *    (half-Lambert style): intensity = 0.5 + 0.5 * pow(abs(d), falloff),
+ *    which keeps the directional sheen but bounds intensity to [0.5, 1]
+ *    with no zero ray and no discrete wedge. The refraction shader is
+ *    unaffected (its gradient only steers the sampling direction; the
+ *    displacement magnitude comes from the SDF itself).
  */
 package com.taotao.reading.glass;
 
@@ -107,7 +125,8 @@ public final class GlassShaders {
             "    return content.eval(refractedCoord);\n" +
             "}";
 
-    // ---- Verbatim from Kyant Shaders.kt: DefaultHighlightShaderString ----
+    // ---- From Kyant Shaders.kt: DefaultHighlightShaderString ----
+    // (intensity line carries the v2.2.4 wrap-lighting deviation noted above)
     public static final String HIGHLIGHT_AGSL =
             "uniform float2 size;\n" +
             "uniform float4 cornerRadii;\n" +
@@ -126,7 +145,7 @@ public final class GlassShaders {
             "    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);\n" +
             "    float2 normal = float2(cos(angle), sin(angle));\n" +
             "    float d = dot(grad, normal);\n" +
-            "    float intensity = pow(abs(d), falloff);\n" +
+            "    float intensity = 0.5 + 0.5 * pow(abs(d), falloff);\n" +
             "    return color * intensity;\n" +
             "}";
 }

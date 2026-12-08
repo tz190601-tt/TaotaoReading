@@ -316,6 +316,9 @@ public final class JsEngine {
     /** 每次求值前刷新易变绑定（result / baseUrl / book / source / chapter / key / page）。 */
     private void bindCommon(Context cx, Object result) {
         Object jsResult = toJs(cx, result);
+        if (result instanceof org.jsoup.nodes.Document) {
+            jsResult = wrapDocumentResult(cx, (org.jsoup.nodes.Document) result, jsResult);
+        }
         ScriptableObject.putProperty(scope, "result", jsResult);
         // 大量书源的 @js 脚本假定 r 就是当前结果（如繁简转换脚本
         // @js:=r.replace(...) / r=r.replace(...)），预绑定 r=result 别名
@@ -357,6 +360,49 @@ public final class JsEngine {
 
     private static void putStr(NativeObject obj, String name, String value) {
         obj.put(name, obj, value == null ? "" : value);
+    }
+
+    /**
+     * 整页 Document 的 result 双语义包装（v2.2.4 诊断修复）。
+     *
+     * <p>整页 JS 规则对 result 有两种互斥预期，真实书源都在用：
+     * 字符串语义（Legado 系：{@code result.match(/data-mid=.../)} 取 ID、
+     * {@code result.match(/eval.../)} 解包图片表——吉站漫画 tocUrl、
+     * dm5 系漫画正文）与 jsoup 语义（{@code result.select('.name').text()}
+     * ——本书源引擎既有约定，见 SourceEngineTest）。此前只给后者：
+     * result 是 Document 的 Java 包装，没有 match → 前者 JS 异常被吞、
+     * tocUrl/正文静默为空。
+     *
+     * <p>包装法：以页面 HTML 建 JS String 对象（match/replace/split/
+     * indexOf 等 String 原型方法天然可用），再把常用 jsoup 查询方法
+     * 作为自有属性委托回 Document（select/selectFirst/getElementsByTag/
+     * getElementsByClass/getElementById/text/html/outerHtml/attr/body）。
+     * 逐项 Element 的 result 不在此列（字段级脚本走 Java 对象原路）。
+     * 包装失败时退回原 Document 包装，不让绑定本身成为新故障点。
+     */
+    private Object wrapDocumentResult(Context cx, org.jsoup.nodes.Document doc,
+                                      Object docJs) {
+        try {
+            ScriptableObject.putProperty(scope, "__resultDoc", docJs);
+            ScriptableObject.putProperty(scope, "__resultHtml", doc.html());
+            Object wrapped = cx.evaluateString(scope,
+                    "(function(){ var s = new String(__resultHtml);"
+                            + " s.select = function(q){ return __resultDoc.select(q); };"
+                            + " s.selectFirst = function(q){ return __resultDoc.selectFirst(q); };"
+                            + " s.getElementsByTag = function(t){ return __resultDoc.getElementsByTag(t); };"
+                            + " s.getElementsByClass = function(c){ return __resultDoc.getElementsByClass(c); };"
+                            + " s.getElementById = function(i){ return __resultDoc.getElementById(i); };"
+                            + " s.text = function(){ return __resultDoc.text(); };"
+                            + " s.html = function(){ return __resultDoc.html(); };"
+                            + " s.outerHtml = function(){ return __resultDoc.outerHtml(); };"
+                            + " s.attr = function(n){ return __resultDoc.attr(n); };"
+                            + " s.body = function(){ return __resultDoc.body(); };"
+                            + " return s; })()",
+                    "resultWrap", 1, null);
+            return wrapped != null ? wrapped : docJs;
+        } catch (Throwable t) {
+            return docJs;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -535,7 +581,16 @@ public final class JsEngine {
             return out;
         }
 
-        /** GET 请求并返回响应体（Legado java.ajax）。 */
+        /**
+         * 发请求并返回响应体（Legado java.ajax）。
+         *
+         * <p>v2.2.4 诊断修复：Legado 的 ajax 支持 URL 选项后缀
+         * {@code url,{"method":"POST","body":"...","headers":{...},"charset":"..."}}
+         * （书源常用 {@code java.ajax(api + ',' + JSON.stringify(opts))} 调
+         * JSON 接口）。此前实现把整串当普通 URL 发 GET，POST 接口永远拿不到
+         * 数据（酷酷追漫正文实测中招）。现与 fetchPage 同口径先经
+         * {@link CharsetDecider#parseUrlOptions} 拆选项再分发。
+         */
         public String ajax(String url) {
             if (url == null || url.isEmpty()) {
                 return "";
@@ -545,7 +600,19 @@ public final class JsEngine {
                 return "";
             }
             try {
-                Http.Response resp = Http.get(absUrl(url), sourceHeaders(), timeout, null, cookieKey());
+                CharsetDecider.UrlOptions opt =
+                        CharsetDecider.parseUrlOptions(absUrl(url));
+                Map<String, String> headers = sourceHeaders();
+                headers.putAll(opt.headers);
+                Http.Response resp;
+                if (opt.body != null
+                        || (opt.method != null && !"GET".equalsIgnoreCase(opt.method))) {
+                    resp = Http.request(opt.url,
+                            opt.method == null ? "POST" : opt.method,
+                            headers, opt.body, opt.charset, timeout, cookieKey());
+                } else {
+                    resp = Http.get(opt.url, headers, timeout, opt.charset, cookieKey());
+                }
                 return resp.body == null ? "" : resp.body;
             } catch (Exception e) {
                 return "";
