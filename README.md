@@ -3,7 +3,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.2.9`（versionCode 53），主线分支 `main`
+- 当前版本：`2.3.0`（versionCode 54），主线分支 `main`
+- v2.3.0：`class.` 简写多类名解析修复。`AnalyzeRule.convertShorthand` 自 v2.1.0 起把带空格的多类名（如 `class.stui-content__playlist clearfix`）原样拼成后代选择器、恒解析 0 条；改按空白拆分逐个拼点为复合类选择器（Legado 语义）。离线同页同规则对照实证：肉肉漫画 0→335 章、禁漫大王2 0→349 章、漫小肆 0→90 章；受影响面为旧漫画包中 10 条用多类名写法的源（stui/Maccms 模板家族）。JVM 自测 63 类全绿，harism fi/ 零改动。欠账：实证源只验到目录环，正文图片环待真机。
 - v2.2.9：WebView 兜底加强 + 三处引擎缺陷修复。①兜底改为轮询等待章节标记（最长 15 秒），失败取证拼入 WV 段（最终地址/渲染字节/含标记与否/摘录，全文长度受控防被友好报错吞掉）；②JS 前缀的 JSONPath 结果此前只取首命中，改多命中换行拼接（Legado 语义）；③图片标签提取时选项 JSON 的引号会同形截断地址，已修；④裸域名文本不再被当作 1 张图放行（改为报图片列表为空）。另：吉站正文断点已离线定性为上游旧接口下线（HTTP 410）、新接口图片列表为加密串须站点解码器在浏览器内解码，纯规则不可解，未当修复交付。JVM 自测 62 类全绿，harism fi/ 零改动。
 - v2.2.8：WebView 目录兜底。①目录第一页普通抓取解析 0 章时，用隐藏 WebView 重抓渲染后 HTML 再解析（应对目录靠 JS/AJAX 加载的站点）；②识别 Legado 的 webView URL 选项（webView=true 直接走 WebView、失败回落普通抓取）；③兜底失败或仍为空时抛原取证异常、不改文案。新增 Application 子类 AppContext 供 WebView 取上下文。JVM 自测 60 类全绿，harism fi/ 零改动。欠账：兜底的实网效果模拟器无网络未验，待真机。
 - v2.2.7：吉站漫画三缺陷修复 + gzip 加固。①源 header 为单引号对象字面量时严格 JSON 解析失败会整表丢弃 header，补宽松回退解析；②JSONPath 补递归下降 `..`、JSON 规则 `@put`、模板内 JSONPath（如 `{{$..id}}`）与 URL 前缀后内嵌 `@get:{...}`；③存量书的 tocUrl 为空或等于 bookUrl 时重新推导（旧版存量值永不自愈）；④HTTP 多成员 gzip 完整解压（gunzipAll）。JVM 自测 59 类全绿，harism fi/ 零改动。

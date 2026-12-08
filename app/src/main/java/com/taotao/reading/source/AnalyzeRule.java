@@ -1745,7 +1745,28 @@ public final class AnalyzeRule {
     /** 默认简写转 CSS 选择器：class.x→.x、id.x→#x、tag.x→x、纯单词→标签名，其余原样。 */
     private static String convertShorthand(String step) {
         if (step.startsWith("class.")) {
-            return "." + step.substring(6);
+            // Legado 语义：class. 后的内容照抄 HTML 的 class 属性值，多类名以
+            // 空格分隔、同挂在一个元素上（如 class.stui-content__playlist
+            // clearfix），须转成 .a.b 复合类选择器。旧实现原样拼成 ".a b"，
+            // 被 jsoup 当后代选择器（找 <b> 标签）恒落空——用 stui/Maccms 等
+            // 模板的书源目录/搜索/正文恒为空（v2.3.0 修复；尾部 .N 索引已在
+            // evalSteps 里先行剥离，不受影响）。已带 ./ # 前缀的 token 原样保留。
+            String rest = step.substring(6).trim();
+            if (rest.isEmpty()) {
+                return step;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String tok : rest.split("\\s+")) {
+                if (tok.isEmpty()) {
+                    continue;
+                }
+                if (tok.charAt(0) == '.' || tok.charAt(0) == '#') {
+                    sb.append(tok);
+                } else {
+                    sb.append('.').append(tok);
+                }
+            }
+            return sb.toString();
         }
         if (step.startsWith("id.")) {
             return "#" + step.substring(3);
