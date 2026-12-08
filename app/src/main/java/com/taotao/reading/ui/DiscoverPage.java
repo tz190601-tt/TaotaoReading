@@ -651,6 +651,7 @@ public class DiscoverPage extends PageView {
                         // v1.1.3（C 组）：流式排序——每批并入立即按相关性+
                         // 登录层级重排再刷新，精确匹配到达即置顶，不等收尾
                         SearchRanker.sortForSearch(results, keyword, tierLookup);
+                        partitionComicsLast();
                         adapter.notifyDataSetChanged();
                     }
                     if (finished >= sources.size()) {
@@ -705,6 +706,7 @@ public class DiscoverPage extends PageView {
             // v1.1.3：改走 sortForSearch 全量键（相关性 → 登录层级 →
             // 精确档频次 / 包含档名长），与流式排序口径一致。
             SearchRanker.sortForSearch(results, searchKeyword, searchTierLookup);
+            partitionComicsLast();
             adapter.notifyDataSetChanged();
         }
         if (results.isEmpty()) {
@@ -724,6 +726,38 @@ public class DiscoverPage extends PageView {
             }
             statusText.setText(sb.toString());
         }
+    }
+
+    /**
+     * 类型分流（v2.1.0）：漫画源（bookSourceType=2）的结果稳定排到文字
+     * 结果之后，两类不混排；组内相对顺序保持排序结果不变（稳定分区）。
+     */
+    private void partitionComicsLast() {
+        boolean hasComic = false;
+        boolean hasText = false;
+        for (SearchBook b : results) {
+            if (b.sourceType == 2) {
+                hasComic = true;
+            } else {
+                hasText = true;
+            }
+        }
+        if (!hasComic || !hasText) {
+            return;
+        }
+        List<SearchBook> ordered = new ArrayList<>(results.size());
+        for (SearchBook b : results) {
+            if (b.sourceType != 2) {
+                ordered.add(b);
+            }
+        }
+        for (SearchBook b : results) {
+            if (b.sourceType == 2) {
+                ordered.add(b);
+            }
+        }
+        results.clear();
+        results.addAll(ordered);
     }
 
     private void openDetail(SearchBook b) {
@@ -773,6 +807,11 @@ public class DiscoverPage extends PageView {
                 name.setMaxLines(1);
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setTag("name");
+                // v2.1.0：漫画角标（type=2 结果才显示），与书名同行起头处独立一行小标签
+                TextView tag = Widgets.text(ctx, "漫画", Design.TEXT_META, Design.accent, true);
+                tag.setTag("tag");
+                tag.setVisibility(View.GONE);
+                texts.addView(tag);
                 meta = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
                 meta.setMaxLines(1);
                 meta.setEllipsize(TextUtils.TruncateAt.END);
@@ -799,6 +838,10 @@ public class DiscoverPage extends PageView {
             }
             SearchBook b = results.get(position);
             CoverView cover = (CoverView) row.findViewWithTag("cover");
+            TextView tag = (TextView) row.findViewWithTag("tag");
+            if (tag != null) {
+                tag.setVisibility(b.sourceType == 2 ? View.VISIBLE : View.GONE);
+            }
             com.taotao.reading.data.Book tmp = new com.taotao.reading.data.Book();
             tmp.name = b.name;
             tmp.author = b.author;

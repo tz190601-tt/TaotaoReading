@@ -185,9 +185,8 @@ public class BookshelfPage extends PageView {
 
     private void openReader(Book b) {
         if (b == null) return;
-        Intent i = new Intent(getContext(), ReaderActivity.class);
-        i.putExtra("bookId", b.id);
-        getContext().startActivity(i);
+        // v2.1.0：统一走 ReaderRouter 分流（漫画书进漫画阅读器）
+        ReaderRouter.open(getContext(), b);
     }
 
     private void showBookMenu(Book b) {

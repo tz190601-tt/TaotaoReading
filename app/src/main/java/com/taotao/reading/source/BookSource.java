@@ -20,6 +20,17 @@ public class BookSource {
     public String bookSourceUrl = "";
     /** 书源名称。 */
     public String bookSourceName = "";
+    /**
+     * 书源类型（Legado bookSourceType）：0=文本、1=音频、2=图片（漫画）、3=文件。
+     * v2.1.0 起解析保存：type=2 的源走漫画链路（正文产物为图片 URL 列表，
+     * 打开书籍进 ComicReaderActivity）。缺失/非法一律按 0 处理。
+     */
+    public int bookSourceType = 0;
+
+    /** 是否漫画（图片）书源。 */
+    public boolean isComic() {
+        return bookSourceType == 2;
+    }
     /** 书源分组。 */
     public String bookSourceGroup = "";
     /** 搜索 URL 模板，可带 {@code ,{选项JSON}} 后缀。 */
@@ -125,6 +136,16 @@ public class BookSource {
         BookSource src = new BookSource();
         src.bookSourceUrl = Json.getString(map, "bookSourceUrl", "");
         src.bookSourceName = Json.getString(map, "bookSourceName", "");
+        Object typeVal = map.get("bookSourceType");
+        if (typeVal instanceof Number) {
+            src.bookSourceType = ((Number) typeVal).intValue();
+        } else if (typeVal instanceof String) {
+            try {
+                src.bookSourceType = Integer.parseInt(((String) typeVal).trim());
+            } catch (NumberFormatException ignored) {
+                src.bookSourceType = 0;
+            }
+        }
         src.bookSourceGroup = Json.getString(map, "bookSourceGroup", "");
         src.searchUrl = Json.getString(map, "searchUrl", "");
         src.exploreUrl = Json.getString(map, "exploreUrl", "");

@@ -14,6 +14,8 @@ public class SearchBook {
     /** 来源书源标识与名称。 */
     public String sourceUrl = "";
     public String sourceName = "";
+    /** 来源书源类型（Legado bookSourceType，2=漫画）；由引擎按书源回填，供发现页分组与标记。 */
+    public int sourceType = 0;
     /** 目录页 URL（搜索阶段一般为空，详情阶段回填）。 */
     public String tocUrl = "";
 

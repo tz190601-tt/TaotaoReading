@@ -183,6 +183,7 @@ public final class SourceEngine {
                 book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
                 book.sourceUrl = src.bookSourceUrl;
                 book.sourceName = src.bookSourceName;
+                book.sourceType = src.bookSourceType;
                 cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
                     continue;
@@ -770,6 +771,7 @@ public final class SourceEngine {
                 book.kind = AnalyzeRule.getString(ctx, item, rule.get("kind"));
                 book.sourceUrl = src.bookSourceUrl;
                 book.sourceName = src.bookSourceName;
+                book.sourceType = src.bookSourceType;
                 cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
                     continue;
@@ -1045,6 +1047,137 @@ public final class SourceEngine {
             throw new Exception("书源[" + srcName(src) + "]正文为空: " + chapterUrl);
         }
         return text;
+    }
+
+    /**
+     * 抓取漫画章节的图片 URL 列表（v2.1.0，bookSourceType=2 专用）。
+     * 与 {@link #fetchContent} 同构：同一 content 规则、同一 nextContentUrl
+     * 分页拼接，只是产物从纯文本换成图片清单——HTML 路径收元素内全部
+     * {@code <img>}（懒加载属性优先），字符串产物（JSON 接口/JS 拼串）
+     * 走 {@link ComicPages#extractUrlsFromText} 统一提取。清单为空抛异常。
+     * 返回的每项是已解析的绝对地址，可带 Legado {@code ,{选项JSON}} 后缀
+     * （图片加载器请求时解析其中的 headers）。
+     */
+    public static List<String> fetchComicImages(BookSource src, String chapterUrl)
+            throws Exception {
+        if (src == null) {
+            throw new Exception("书源为空，无法抓取漫画");
+        }
+        Map<String, String> rule = src.ruleContent;
+        String contentRule = rule == null ? null : rule.get("content");
+        if (contentRule == null || contentRule.trim().isEmpty()) {
+            throw new Exception("书源[" + srcName(src) + "]缺少正文规则 content");
+        }
+        String nextRule = rule.get("nextContentUrl");
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Set<String> visited = new HashSet<>();
+        String current = chapterUrl;
+        int pages = 0;
+        RuleContext ctx = new RuleContext(src);
+        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
+        ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
+        try {
+            while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
+                if (!visited.add(current)) {
+                    break;
+                }
+                pages++;
+                Http.Response resp = fetchPage(src, current, "漫画页");
+                String body = resp.body == null ? "" : resp.body;
+                String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                        ? resp.finalUrl : current;
+                ctx.baseUrl = baseUrl;
+                ctx.chapterUrl = current;
+                for (String u : extractComicImages(ctx, body, baseUrl, contentRule)) {
+                    if (seen.add(u)) {
+                        out.add(u);
+                    }
+                }
+                String next = "";
+                if (nextRule != null && !nextRule.trim().isEmpty()) {
+                    Object root = prepareRoot(body, baseUrl, nextRule);
+                    if (root != null) {
+                        next = resolve(baseUrl, AnalyzeRule.getString(ctx, root, nextRule));
+                    }
+                }
+                current = next;
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]漫画抓取失败: " + FriendlyError.of(e), e);
+        } catch (Exception e) {
+            e.printStackTrace();
+            throw new Exception("书源[" + srcName(src) + "]漫画解析失败: " + FriendlyError.of(e), e);
+        }
+        if (out.isEmpty()) {
+            throw new Exception("书源[" + srcName(src) + "]漫画图片列表为空: " + chapterUrl);
+        }
+        return out;
+    }
+
+    /** 单页漫画图片提取：JSON 路径取字符串再统一提取；HTML 路径收元素内 img。 */
+    private static List<String> extractComicImages(RuleContext ctx, String body,
+                                                   String baseUrl, String contentRule) {
+        boolean jsonRule = AnalyzeRule.isJsonRule(contentRule.trim());
+        if (jsonRule || looksLikeJson(body)) {
+            try {
+                Object data = Json.parse(body);
+                String s = AnalyzeRule.getString(ctx, data, contentRule);
+                if (!s.isEmpty()) {
+                    return ComicPages.extractUrlsFromText(s, baseUrl);
+                }
+                if (jsonRule) {
+                    return new ArrayList<>();
+                }
+            } catch (RuntimeException ignored) {
+                if (jsonRule) {
+                    return new ArrayList<>();
+                }
+            }
+        }
+        Document doc = Jsoup.parse(body, baseUrl);
+        List<Object> elements = AnalyzeRule.getElements(ctx, doc, contentRule);
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        boolean anyElement = false;
+        for (Object o : elements) {
+            if (!(o instanceof Element)) {
+                continue;
+            }
+            anyElement = true;
+            Element el = (Element) o;
+            List<Element> imgs = new ArrayList<>();
+            if ("img".equalsIgnoreCase(el.tagName())) {
+                imgs.add(el);
+            }
+            imgs.addAll(el.getElementsByTag("img"));
+            for (Element img : imgs) {
+                String u = firstNonEmpty(img.absUrl("data-src"), img.absUrl("data-original"),
+                        img.absUrl("src"));
+                if (u.isEmpty()) {
+                    u = ComicPages.resolveUrl(baseUrl, firstNonEmpty(
+                            img.attr("data-src"), img.attr("data-original"), img.attr("src")));
+                }
+                if (!u.isEmpty() && seen.add(u)) {
+                    out.add(u);
+                }
+            }
+            if (imgs.isEmpty()) {
+                // 元素里没有 img：可能规则直接把 URL 放在元素文本/HTML 里
+                for (String u : ComicPages.extractUrlsFromText(el.html(), baseUrl)) {
+                    if (seen.add(u)) {
+                        out.add(u);
+                    }
+                }
+            }
+        }
+        if (anyElement && !out.isEmpty()) {
+            return out;
+        }
+        // 兜底：规则直接给出字符串（JS/正则/文本提取）
+        return ComicPages.extractUrlsFromText(
+                AnalyzeRule.getString(ctx, doc, contentRule), baseUrl);
     }
 
     /**

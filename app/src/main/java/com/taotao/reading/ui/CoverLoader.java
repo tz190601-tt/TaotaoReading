@@ -68,7 +68,14 @@ public final class CoverLoader {
     }
 
     /** 直接以字节流下载并解码图片（Http 工具面向文本，故图片单独处理）。 */
-    private static Bitmap downloadBitmap(String url) {
+    private static Bitmap downloadBitmap(String rawUrl) {
+        // v2.1.0：封面 URL 同样可能带 Legado ,{选项JSON} 后缀（漫画源封面
+        // 常靠 Referer 防盗链）——先解析选项，真 URL 请求、headers 透传，
+        // 与正文图片加载器 ComicImageLoader 同口径
+        com.taotao.reading.source.CharsetDecider.UrlOptions opt =
+                com.taotao.reading.source.CharsetDecider.parseUrlOptions(
+                        rawUrl == null ? "" : rawUrl);
+        String url = opt.url;
         // 本地文件封面（如 EPUB 导入落盘的封面）：直接解码文件，不走网络
         if (url != null && url.startsWith("file://")) {
             try {
@@ -87,6 +94,11 @@ public final class CoverLoader {
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+            for (java.util.Map.Entry<String, String> e : opt.headers.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
+                }
+            }
             conn.setInstanceFollowRedirects(true);
             if (conn.getResponseCode() / 100 != 2) return null;
             // 两遍解码：第一遍只量尺寸，第二遍按采样率解码（网络流不可复读，
@@ -100,9 +112,9 @@ public final class CoverLoader {
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             if (bounds.outWidth <= 0) return null;
-            BitmapFactory.Options opt = new BitmapFactory.Options();
-            opt.inSampleSize = sampleFor(bounds.outWidth);
-            return BitmapFactory.decodeByteArray(data, 0, data.length, opt);
+            BitmapFactory.Options decOpt = new BitmapFactory.Options();
+            decOpt.inSampleSize = sampleFor(bounds.outWidth);
+            return BitmapFactory.decodeByteArray(data, 0, data.length, decOpt);
         } catch (Exception e) {
             return null;
         } finally {

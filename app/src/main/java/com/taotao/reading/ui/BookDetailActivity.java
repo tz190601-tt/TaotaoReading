@@ -497,9 +497,8 @@ public class BookDetailActivity extends Activity {
     }
 
     private void openReader(long bookId) {
-        Intent i = new Intent(this, ReaderActivity.class);
-        i.putExtra("bookId", bookId);
-        startActivity(i);
+        // v2.1.0：统一走 ReaderRouter 分流（漫画书进漫画阅读器）
+        ReaderRouter.open(this, bookId);
     }
 
     // ---------- 整本下载 ----------

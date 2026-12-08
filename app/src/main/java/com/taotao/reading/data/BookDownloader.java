@@ -163,6 +163,9 @@ public final class BookDownloader {
                 return;
             }
             BookSource src = BookSource.parse(row.rawJson);
+            // v2.1.0：漫画书（type=2）下载走图片分支：清单文本 + 图片落盘，
+            // 不做文字口径的多源交叉校验与污染计分（对 URL 清单无意义）
+            final boolean comic = src.isComic();
 
             List<Chapter> chapters = bookDao.chapters(book.id);
             if (chapters == null || chapters.isEmpty()) {
@@ -198,7 +201,7 @@ public final class BookDownloader {
             // v1.6.0：交叉校验准备（开关关或无待下章节时跳过，行为同旧版）；
             // 解析失败整体静默回退纯主源下载
             List<BackupChannel> backups = new ArrayList<BackupChannel>();
-            if (!queue.isEmpty()
+            if (!comic && !queue.isEmpty()
                     && Prefs.getBool(ctx, PREF_KEY_CROSS_CHECK, true)) {
                 backups = prepareBackups(ctx, book, src, chapters);
             }
@@ -217,6 +220,9 @@ public final class BookDownloader {
                 Chapter ch = chapters.get(idx);
                 boolean ok = false;
                 try {
+                    if (comic) {
+                        ok = downloadComicChapter(ctx, cache, store, src, book.id, idx, ch);
+                    } else {
                     // 主源正文：缓存优先、其次网络（与旧版同口径）；
                     // 抓取异常不直接判失败——交叉校验开启时备用源还能兜底
                     String mainTxt = ch.url == null ? null : cache.get(ch.url);
@@ -289,6 +295,7 @@ public final class BookDownloader {
                             mainOnly++;
                         }
                     }
+                    } // else（文字章节路径）结束
                 } catch (Exception e) {
                     ok = false;
                 }
@@ -338,6 +345,51 @@ public final class BookDownloader {
             if (l != null) {
                 App.onMain(() -> l.onFinished(book.id, r));
             }
+        }
+    }
+
+    /**
+     * 漫画章节下载（v2.1.0）：抓图片清单 → 清单文本存入 DownloadedStore
+     * （与正文缓存同一语义借用：content 存「每行一个图片 URL」，见
+     * ComicPages 类注释）→ 图片逐张落盘到 ComicImageLoader 磁盘缓存。
+     * 成功口径：清单落库且至少一张图落盘；个别图失败不整章判死
+     * （在线打开时加载器会再重试），取消时已落盘部分保留。
+     */
+    private boolean downloadComicChapter(Context ctx, ContentCache cache,
+                                         DownloadedStore store, BookSource src,
+                                         long bookId, int idx, Chapter ch) {
+        try {
+            String listText = ch.url == null ? null : cache.get(ch.url);
+            List<String> urls = com.taotao.reading.source.ComicPages.splitImages(listText);
+            if (urls.isEmpty()) {
+                if (ch.url == null || ch.url.isEmpty()) {
+                    return false;
+                }
+                urls = SourceEngine.fetchComicImages(src, ch.url);
+                listText = com.taotao.reading.source.ComicPages.joinImages(urls);
+                if (!listText.isEmpty()) {
+                    cache.put(ch.url, listText);
+                }
+            }
+            if (urls.isEmpty() || listText == null || listText.isEmpty()) {
+                return false;
+            }
+            if (!store.put(bookId, idx, ch.url, listText)) {
+                return false;
+            }
+            int got = 0;
+            for (String u : urls) {
+                if (cancelRequested) {
+                    break;
+                }
+                if (ComicImageLoader.downloadToCache(ctx, u)) {
+                    got++;
+                }
+                gapSleep();
+            }
+            return got > 0;
+        } catch (Exception e) {
+            return false;
         }
     }
 
