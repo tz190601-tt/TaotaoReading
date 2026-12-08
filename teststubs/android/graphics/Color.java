@@ -26,6 +26,17 @@ public final class Color {
         return (0xFF << 24) | (red << 16) | (green << 8) | blue;
     }
 
+    // v2.2.0：Api33Effects 的高光 shader 接线用到 Color.valueOf——本桩
+    // 不保存浮点分量（自测从不执行该路径），仅为编译期签名存在而补，
+    // 返回的实例不得用于任何数值断言
+    public static Color valueOf(float red, float green, float blue, float alpha) {
+        return new Color();
+    }
+
+    public static Color valueOf(int color) {
+        return new Color();
+    }
+
     public static int argb(int alpha, int red, int green, int blue) {
         return (alpha << 24) | (red << 16) | (green << 8) | blue;
     }

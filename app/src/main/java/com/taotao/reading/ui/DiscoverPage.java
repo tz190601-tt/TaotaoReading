@@ -402,7 +402,9 @@ public class DiscoverPage extends PageView {
             // v2.0.0：分类入口改卡片行（卡面 + 行间留白），去掉通栏分隔线
             LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "");
             row.setBackground(Widgets.cardBg(ctx, Design.surface));
-            Widgets.rowValue(ctx, row, "");
+            // v2.2.0：漫画源的分类入口在行尾标「漫画」，与文字源入口区分，
+            // 避免用户点进漫画分类却以为是文字书列表
+            Widgets.rowValue(ctx, row, s.isComic() ? "漫画" : "");
             row.setOnClickListener(v -> onExploreSourceClicked(s));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -440,8 +442,9 @@ public class DiscoverPage extends PageView {
                 for (SourceEngine.ExploreKind k : kinds) titles.add(k.title);
                 final boolean[] chosen = {false};
                 // v2.0.0：分类选择改底部弹出面板（圆角顶 + 上滑），选项与回调不变
+                // v2.2.0：漫画源的面板标题明示「漫画分类」，与文字源分类区分
                 Dialog dialog = new GlassDialog.Builder(ctx)
-                        .title(source.bookSourceName + " · 分类")
+                        .title(source.bookSourceName + (source.isComic() ? " · 漫画分类" : " · 分类"))
                         .items(titles.toArray(new String[0]),
                                 which -> {
                                     chosen[0] = true;
@@ -769,6 +772,8 @@ public class DiscoverPage extends PageView {
         i.putExtra("coverUrl", b.coverUrl);
         i.putExtra("intro", b.intro);
         i.putExtra("lastChapter", b.lastChapter);
+        // v2.2.0：把类型带进详情页，漫画详情按话数语义展示
+        i.putExtra("sourceType", b.sourceType);
         getContext().startActivity(i);
     }
 
@@ -803,15 +808,26 @@ public class DiscoverPage extends PageView {
                 LinearLayout texts = new LinearLayout(ctx);
                 texts.setOrientation(LinearLayout.VERTICAL);
                 texts.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), 0, 0, 0);
+                // v2.2.0：书名行 = 书名 + 「漫画」胶囊徽标（同行右置），
+                // 不再像 v2.1.0 那样独占一行把卡片撑高；徽标造型走 Widgets
+                // 全 App 统一款，搜索与分类浏览共用本适配器、两处同步生效
+                LinearLayout nameRow = new LinearLayout(ctx);
+                nameRow.setOrientation(LinearLayout.HORIZONTAL);
+                nameRow.setGravity(Gravity.CENTER_VERTICAL);
                 name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
                 name.setMaxLines(1);
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setTag("name");
-                // v2.1.0：漫画角标（type=2 结果才显示），与书名同行起头处独立一行小标签
-                TextView tag = Widgets.text(ctx, "漫画", Design.TEXT_META, Design.accent, true);
+                nameRow.addView(name, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                TextView tag = Widgets.comicBadge(ctx);
                 tag.setTag("tag");
                 tag.setVisibility(View.GONE);
-                texts.addView(tag);
+                LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                tagLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+                nameRow.addView(tag, tagLp);
+                texts.addView(nameRow);
                 meta = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
                 meta.setMaxLines(1);
                 meta.setEllipsize(TextUtils.TruncateAt.END);
@@ -820,7 +836,6 @@ public class DiscoverPage extends PageView {
                 last.setMaxLines(1);
                 last.setEllipsize(TextUtils.TruncateAt.END);
                 last.setTag("last");
-                texts.addView(name);
                 LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 mlp2.topMargin = Dimen.dp(ctx, 2);
@@ -837,10 +852,21 @@ public class DiscoverPage extends PageView {
                 last = (TextView) row.findViewWithTag("last");
             }
             SearchBook b = results.get(position);
+            boolean comic = ComicLabels.isComicType(b.sourceType);
             CoverView cover = (CoverView) row.findViewWithTag("cover");
             TextView tag = (TextView) row.findViewWithTag("tag");
             if (tag != null) {
-                tag.setVisibility(b.sourceType == 2 ? View.VISIBLE : View.GONE);
+                tag.setVisibility(comic ? View.VISIBLE : View.GONE);
+            }
+            // v2.2.0：漫画封面放大一档（54x72 vs 文字 45x60）——漫画靠
+            // 封面认书，且竖版封面比例更接近原图，文字卡保持旧尺寸不抖动
+            android.view.ViewGroup.LayoutParams clp = cover.getLayoutParams();
+            int cw = Dimen.dp(ctx, comic ? 54 : 45);
+            int ch = Dimen.dp(ctx, comic ? 72 : 60);
+            if (clp.width != cw || clp.height != ch) {
+                clp.width = cw;
+                clp.height = ch;
+                cover.setLayoutParams(clp);
             }
             com.taotao.reading.data.Book tmp = new com.taotao.reading.data.Book();
             tmp.name = b.name;
@@ -855,7 +881,13 @@ public class DiscoverPage extends PageView {
                 m.append(b.sourceName);
             }
             meta.setText(m.toString());
-            last.setText(b.lastChapter == null || b.lastChapter.isEmpty() ? "" : "最新章节：" + b.lastChapter);
+            // 最新行：漫画叫「最新话」；拿不到最新话时用分类/标签兜底，
+            // 让漫画卡始终有话数侧的信息而不是空行
+            String lastText = ComicLabels.latestLine(comic, b.lastChapter);
+            if (lastText.isEmpty() && comic && b.kind != null && !b.kind.trim().isEmpty()) {
+                lastText = b.kind.trim();
+            }
+            last.setText(lastText);
             return row;
         }
     }

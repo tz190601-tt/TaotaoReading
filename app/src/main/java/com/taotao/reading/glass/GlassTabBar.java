@@ -72,6 +72,11 @@ public class GlassTabBar extends FrameLayout {
     }
 
     private final BlurView blurView;
+    // v2.2.0 液态玻璃层（仅 API 33+ 创建）：采样折射层 + AGSL 高光层，
+    // 位于 blurView 之上、描边层之下；未接管时 GONE，blurView 照常工作
+    private final LiquidGlassView liquidView;
+    private final LiquidHighlightView highlightView;
+    private boolean liquidActive;
     private final View borderView;
     private final FrameLayout contentLayer;
     private final View indicator;
@@ -151,6 +156,19 @@ public class GlassTabBar extends FrameLayout {
         blurView.setClipToOutline(true);
         addView(blurView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
+        // v2.2.0：液态玻璃两层（API 33+ 才创建，低版本恒为 null 走 BlurView）
+        if (GlassHelper.liquidSupported()) {
+            liquidView = new LiquidGlassView(context);
+            liquidView.setVisibility(GONE);
+            addView(liquidView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            highlightView = new LiquidHighlightView(context);
+            highlightView.setVisibility(GONE);
+            addView(highlightView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        } else {
+            liquidView = null;
+            highlightView = null;
+        }
+
         // 中层：高光 + 渐变描边覆盖层（不拦截触摸）
         borderView = new View(context);
         borderView.setClickable(false);
@@ -192,8 +210,45 @@ public class GlassTabBar extends FrameLayout {
         this.materialBlur = materialBlur;
         this.setupDone = true;
         facade = GlassHelper.setupBlur(blurView, target, darkMode, materialBlur);
+        updateLiquid(target);
         applyMaterial();
         refreshThemeColors();
+    }
+
+    /**
+     * v2.2.0：API 33+ 且模糊档时由液态层接管采样（blurView 隐藏，
+     * 其 facade 同步关模糊防双重绘制）；否则液态层隐藏、blurView 照常。
+     */
+    private void updateLiquid(BlurTarget target) {
+        boolean want = materialBlur && target != null && liquidView != null;
+        liquidActive = want;
+        if (liquidView == null) {
+            return;
+        }
+        if (want) {
+            liquidView.setBackdropSource(target);
+            float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
+            liquidView.setCornerRadiusPx(radius);
+            highlightView.setCornerRadiusPx(radius);
+            liquidView.setVisibility(VISIBLE);
+            highlightView.setVisibility(VISIBLE);
+            if (facade != null) {
+                try {
+                    facade.setBlurEnabled(false);
+                    facade.setOverlayColor(0x00000000);
+                } catch (Throwable ignored) {
+                    // controller 失效时忽略，液态层已接管采样
+                }
+            }
+        } else {
+            liquidView.setVisibility(GONE);
+            highlightView.setVisibility(GONE);
+        }
+    }
+
+    /** 当前是否由液态玻璃层接管采样（供验收/排查）。 */
+    public boolean isLiquidActive() {
+        return liquidActive;
     }
 
     /**
@@ -336,16 +391,30 @@ public class GlassTabBar extends FrameLayout {
 
     private void applyMaterial() {
         float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
-        if (materialBlur) {
+        if (liquidActive) {
+            // v2.2.0：液态层接管——blurView 隐藏且保持关模糊，圆角同步给两层
+            blurView.setVisibility(INVISIBLE);
             blurView.setBackground(null);
+            if (liquidView != null) {
+                liquidView.setCornerRadiusPx(radius);
+                highlightView.setCornerRadiusPx(radius);
+            }
         } else {
-            // 半透明档：BlurView 已被 setupBlur 关模糊，改用自绘玻璃背景呈现 tint
-            blurView.setBackground(GlassHelper.glassBackground(darkMode, radius));
+            blurView.setVisibility(VISIBLE);
+            if (materialBlur) {
+                blurView.setBackground(null);
+            } else {
+                // 半透明档：BlurView 已被 setupBlur 关模糊，改用自绘玻璃背景呈现 tint
+                blurView.setBackground(GlassHelper.glassBackground(darkMode, radius));
+            }
         }
         borderView.setBackground(GlassHelper.glassBorderOverlay(radius));
         if (facade != null) {
             try {
-                facade.setBlurEnabled(materialBlur);
+                facade.setBlurEnabled(materialBlur && !liquidActive);
+                if (liquidActive) {
+                    facade.setOverlayColor(0x00000000);
+                }
             } catch (Throwable ignored) {
                 // 忽略：外观由 background 兜底
             }

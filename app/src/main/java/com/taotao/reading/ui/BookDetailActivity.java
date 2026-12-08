@@ -44,6 +44,15 @@ public class BookDetailActivity extends Activity {
 
     private String sourceUrl, bookUrl, name, author, coverUrl, intro, lastChapter;
     private String tocUrl;
+    /**
+     * 是否漫画（v2.2.0）：先由发现页透传的 sourceType 定初值，
+     * fetchDetail 拿到书源后以 src.isComic() 为准修正——详情页的
+     * 话数语义、总话数与分类行都据此渲染。
+     */
+    private boolean comicBook;
+    private TextView typeLine;
+    private TextView lastChapterLine;
+    private TextView comicMetaLine;
     private TextView introText;
     private TextView addBtn;
     private TextView changeBtn;
@@ -70,6 +79,7 @@ public class BookDetailActivity extends Activity {
         coverUrl = nn(i.getStringExtra("coverUrl"));
         intro = nn(i.getStringExtra("intro"));
         lastChapter = nn(i.getStringExtra("lastChapter"));
+        comicBook = ComicLabels.isComicType(i.getIntExtra("sourceType", 0));
         tocUrl = bookUrl;
         bookDao = new BookDao(this);
 
@@ -158,7 +168,20 @@ public class BookDetailActivity extends Activity {
         nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         info.addView(nameTv);
         info.addView(infoLine("作者：" + (author.isEmpty() ? "佚名" : author)));
-        if (!lastChapter.isEmpty()) info.addView(infoLine("最新章节：" + lastChapter));
+        // v2.2.0：漫画详情按话数语义——「类型：漫画」行 + 最新行叫「最新话」；
+        // 类型行恒建、按 comicBook 控制可见性（fetchDetail 以书源为准
+        // 修正 comicBook 时同步切换），总话数/分类行回来后填充
+        typeLine = infoLine("类型：漫画");
+        typeLine.setVisibility(comicBook ? View.VISIBLE : View.GONE);
+        info.addView(typeLine);
+        String latest = ComicLabels.latestLine(comicBook, lastChapter);
+        if (!latest.isEmpty()) {
+            lastChapterLine = infoLine(latest);
+            info.addView(lastChapterLine);
+        }
+        comicMetaLine = infoLine("");
+        comicMetaLine.setVisibility(View.GONE);
+        info.addView(comicMetaLine);
         info.addView(infoLine("来源：在线书源"));
         dlStatus = infoLine("");
         dlStatus.setVisibility(View.GONE);
@@ -297,6 +320,24 @@ public class BookDetailActivity extends Activity {
             sb.sourceUrl = sourceUrl;
             try {
                 BookDetail d = SourceEngine.fetchDetail(src, sb);
+                // v2.2.0：漫画详情顺手补总话数与更新状态——在同一后台
+                // 任务里多拉一次目录数话数（仅漫画源，文字书零额外开销）；
+                // 更新状态没有独立字段，取详情的 kind（常含连载/完结与
+                // 题材标签）展示。目录拉取失败不影响详情主体，静默跳过。
+                final boolean comic = src.isComic();
+                int tocCount = -1;
+                if (comic) {
+                    try {
+                        String t = (d.tocUrl != null && !d.tocUrl.isEmpty()) ? d.tocUrl : tocUrl;
+                        java.util.List<com.taotao.reading.source.TocItem> toc =
+                                SourceEngine.fetchToc(src, t);
+                        tocCount = toc == null ? -1 : toc.size();
+                    } catch (Exception ignored) {
+                        tocCount = -1;
+                    }
+                }
+                final int fTocCount = tocCount;
+                final String fKind = d.kind == null ? "" : d.kind.trim();
                 App.onMain(() -> {
                     if (isFinishing()) return;
                     if (d.tocUrl != null && !d.tocUrl.isEmpty()) tocUrl = d.tocUrl;
@@ -305,6 +346,28 @@ public class BookDetailActivity extends Activity {
                         introText.setText(d.intro);
                     } else if (intro.isEmpty()) {
                         introText.setText("暂无简介");
+                    }
+                    if (comic && !comicBook) {
+                        // 透传类型与书源不一致时以书源为准修正展示
+                        comicBook = true;
+                        typeLine.setVisibility(View.VISIBLE);
+                        if (lastChapterLine != null) {
+                            lastChapterLine.setText(ComicLabels.latestLine(true, lastChapter));
+                        }
+                    }
+                    if (comic) {
+                        StringBuilder meta = new StringBuilder();
+                        if (fTocCount > 0) {
+                            meta.append("共 ").append(fTocCount).append(" 话");
+                        }
+                        if (!fKind.isEmpty()) {
+                            if (meta.length() > 0) meta.append(" · ");
+                            meta.append(fKind);
+                        }
+                        if (meta.length() > 0) {
+                            comicMetaLine.setText(meta.toString());
+                            comicMetaLine.setVisibility(View.VISIBLE);
+                        }
                     }
                 });
             } catch (Exception e) {
@@ -458,6 +521,7 @@ public class BookDetailActivity extends Activity {
             i.putExtra("coverUrl", nn(target.coverUrl));
             i.putExtra("intro", nn(target.intro));
             i.putExtra("lastChapter", nn(target.lastChapter));
+            i.putExtra("sourceType", target.sourceType);
             startActivity(i);
             finish();
             return;
@@ -540,12 +604,14 @@ public class BookDetailActivity extends Activity {
                     return;
                 }
                 dlStatus.setVisibility(View.VISIBLE);
+                // v2.2.0：计数单位随类型走（漫画=话、文字=章），与书架角标同口径
+                String unit = comicBook ? "话" : "章";
                 if (m.status == DownloadedStore.STATUS_COMPLETE) {
-                    dlStatus.setText("下载：已全部下载（共 " + m.total + " 章）");
+                    dlStatus.setText("下载：已全部下载（共 " + m.total + " " + unit + "）");
                 } else if (m.status == DownloadedStore.STATUS_DOWNLOADING) {
-                    dlStatus.setText("下载：下载中 " + m.done + " / " + m.total + " 章");
+                    dlStatus.setText("下载：下载中 " + m.done + " / " + m.total + " " + unit);
                 } else {
-                    dlStatus.setText("下载：已下载 " + m.done + " / " + m.total + " 章");
+                    dlStatus.setText("下载：已下载 " + m.done + " / " + m.total + " " + unit);
                 }
             });
         });

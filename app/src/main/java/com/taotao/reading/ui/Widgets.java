@@ -32,6 +32,22 @@ public final class Widgets {
         return t;
     }
 
+    /**
+     * 「漫画」胶囊徽标（v2.2.0）：发现结果卡、书源行、书架封面角标共用
+     * 同一造型——accent 实底 + 白字 + 全圆角，保证漫画在各页面一眼可辨、
+     * 视觉语言一致。默认 GONE 语义由调用方控制可见性。
+     */
+    public static TextView comicBadge(Context ctx) {
+        TextView t = text(ctx, "漫画", Design.TEXT_CAPTION, 0xFFFFFFFF, true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(roundedBg(Design.accent, Design.RADIUS_PILL, ctx));
+        int ph = Dimen.dp(ctx, 7);
+        int pv = Dimen.dp(ctx, 2);
+        t.setPadding(ph, pv, ph, pv);
+        t.setSingleLine(true);
+        return t;
+    }
+
     public static TextView pageTitle(Context ctx, String s) {
         TextView t = text(ctx, s, Design.TEXT_TITLE, Design.textPrimary, true);
         t.setPadding(0, Dimen.dp(ctx, Design.SPACE_XS), 0, Dimen.dp(ctx, Design.SPACE_XS));

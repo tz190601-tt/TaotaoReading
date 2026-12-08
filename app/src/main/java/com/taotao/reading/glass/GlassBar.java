@@ -32,6 +32,13 @@ public class GlassBar extends BlurView {
     private BlurViewFacade facade;
     private Drawable borderOverlay;
 
+    // v2.2.0 液态玻璃：API 33+ 且模糊档时，采样层由 LiquidGlassView
+    // （blur→AGSL 折射）+ LiquidHighlightView 接管，BlurView 本体关模糊
+    // 只作容器；API < 33 或半透明档时两层不存在/隐藏，走原 BlurView 路径。
+    private LiquidGlassView liquidView;
+    private LiquidHighlightView highlightView;
+    private boolean liquidActive;
+
     public GlassBar(Context context) {
         super(context);
         // 圆角轮廓：既给 BlurView 的模糊层裁剪形状，也给 elevation 投影定形
@@ -57,7 +64,53 @@ public class GlassBar extends BlurView {
         this.materialBlur = blur;
         this.setupDone = true;
         facade = GlassHelper.setupBlur(this, target, dark, blur);
+        updateLiquid(target);
         applyMaterial();
+    }
+
+    /**
+     * v2.2.0：按当前材质与机型决定采样层归属。液态接管时把两层插到
+     * 内容之下（index 0/1；宿主内容都是 setup 后才 addView，或重 setup
+     * 时按下标插入仍在内容下方），并让 BlurView 本体停摆（关模糊 +
+     * overlay 全透明，其 draw 在禁用态直接返回、不绘制任何东西）。
+     */
+    private void updateLiquid(BlurTarget target) {
+        boolean want = materialBlur && target != null && GlassHelper.liquidSupported();
+        if (want) {
+            if (liquidView == null) {
+                liquidView = new LiquidGlassView(getContext());
+                highlightView = new LiquidHighlightView(getContext());
+                addView(liquidView, 0, new LayoutParams(
+                        LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                addView(highlightView, 1, new LayoutParams(
+                        LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+            }
+            liquidView.setBackdropSource(target);
+            liquidView.setCornerRadiusPx(cornerRadiusPx);
+            highlightView.setCornerRadiusPx(cornerRadiusPx);
+            liquidView.setVisibility(VISIBLE);
+            highlightView.setVisibility(VISIBLE);
+            liquidActive = true;
+            if (facade != null) {
+                try {
+                    facade.setBlurEnabled(false);
+                    facade.setOverlayColor(0x00000000);
+                } catch (Throwable ignored) {
+                    // controller 失效时忽略，液态层已接管采样
+                }
+            }
+        } else {
+            liquidActive = false;
+            if (liquidView != null) {
+                liquidView.setVisibility(GONE);
+                highlightView.setVisibility(GONE);
+            }
+        }
+    }
+
+    /** 当前是否由液态玻璃层接管采样（供验收/排查）。 */
+    public boolean isLiquidActive() {
+        return liquidActive;
     }
 
     /** 设置圆角半径（像素）。顶栏贴边使用时传 0 即为直角。 */
@@ -68,6 +121,10 @@ public class GlassBar extends BlurView {
         }
         cornerRadiusPx = r;
         borderOverlay = GlassHelper.glassBorderOverlay(r);
+        if (liquidView != null) {
+            liquidView.setCornerRadiusPx(r);
+            highlightView.setCornerRadiusPx(r);
+        }
         invalidateOutline();
         applyMaterial(); // 半透明档的自绘背景圆角也要同步
         invalidate();
@@ -126,7 +183,12 @@ public class GlassBar extends BlurView {
         }
         if (facade != null) {
             try {
-                facade.setBlurEnabled(materialBlur);
+                // v2.2.0：液态接管时 BlurView 本体必须保持停摆，不能被
+                // applyMaterial 按 materialBlur 重新打开
+                facade.setBlurEnabled(materialBlur && !liquidActive);
+                if (liquidActive) {
+                    facade.setOverlayColor(0x00000000);
+                }
             } catch (Throwable ignored) {
                 // 忽略：外观由 background 兜底
             }

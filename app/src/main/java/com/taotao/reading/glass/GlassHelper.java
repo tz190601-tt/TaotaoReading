@@ -35,10 +35,30 @@ public final class GlassHelper {
     /** 定版模糊半径。 */
     public static final float BLUR_RADIUS = 20f;
 
-    /** 浅色 tint / overlay：#FAFAFA，alpha 40%。 */
+    /** 浅色 tint / overlay 基色：#FAFAFA（alpha 自 v2.2.0 起由 GLASS_TINT_ALPHA 统一接管）。 */
     public static final int TINT_LIGHT = 0x66FAFAFA;
-    /** 深色 tint / overlay：#121212，alpha 45%（0x73 ≈ 45%）。 */
+    /** 深色 tint / overlay 基色：#121212（同上）。 */
     public static final int TINT_DARK = 0x73121212;
+
+    /**
+     * v2.2.0「透明度拉满」定版：玻璃着色 alpha 恒为 0——玻璃面不叠任何
+     * 白/主题色着色，通透感只靠背景模糊 + AGSL 折射 + 高光描边支撑。
+     * 所有玻璃入口（BlurView overlay、GlassDrawable 填充、主题 customTint）
+     * 的 alpha 都被钳到这个值；RGB 保留，日后想微调只需改这一处常量
+     * （如改回 0x0A 即约 4% 的极弱着色）。
+     */
+    public static final int GLASS_TINT_ALPHA = 0;
+
+    /** 本机是否支持液态玻璃（API 33+ 的 RuntimeShader 链）。 */
+    public static boolean liquidSupported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
+    }
+
+    /** 把任意 tint 颜色的 alpha 钳到 GLASS_TINT_ALPHA，RGB 不变。 */
+    public static int withGlassAlpha(int color) {
+        return Color.argb(GLASS_TINT_ALPHA,
+                Color.red(color), Color.green(color), Color.blue(color));
+    }
 
     /** 描边宽度（dp）。 */
     public static final float BORDER_WIDTH_DP = 0.7f;
@@ -56,9 +76,13 @@ public final class GlassHelper {
     private GlassHelper() {
     }
 
-    /** 按明暗返回 overlay / tint 颜色：有主题覆盖时用覆盖值，否则定版值。 */
+    /**
+     * 按明暗返回 overlay / tint 颜色：有主题覆盖时用覆盖值，否则定版值；
+     * v2.2.0 起 alpha 一律钳到 {@link #GLASS_TINT_ALPHA}（透明度拉满），
+     * 主题 tint 只保留色相、浓度不再生效。
+     */
     public static int overlayColor(boolean darkMode) {
-        return customTint != 0 ? customTint : (darkMode ? TINT_DARK : TINT_LIGHT);
+        return withGlassAlpha(customTint != 0 ? customTint : (darkMode ? TINT_DARK : TINT_LIGHT));
     }
 
     /**
@@ -194,8 +218,8 @@ public final class GlassHelper {
             this.borderOnly = borderOnly;
             this.cornerRadiusPx = Math.max(0f, cornerRadiusPx);
             fillPaint.setStyle(Paint.Style.FILL);
-            fillPaint.setColor(customTint != 0 ? customTint
-                    : (darkMode ? TINT_DARK : TINT_LIGHT));
+            // v2.2.0：填充色走 overlayColor 统一钳 alpha（透明度拉满）
+            fillPaint.setColor(overlayColor(darkMode));
             borderPaint.setStyle(Paint.Style.STROKE);
             borderPaint.setStrokeWidth(Math.max(1f, systemDp(BORDER_WIDTH_DP)));
         }

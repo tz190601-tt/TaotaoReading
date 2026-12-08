@@ -39,9 +39,24 @@ public final class DownloadUi {
         final DownloadedStore store = new DownloadedStore(act);
         // v1.5.1：meta 是单行 DB 读，原实现在调用方线程（多为主线程点击）
         // 同步执行；挪 IO 线程查询，回主线程续走原有分支逻辑。
+        // v2.2.0：同趟顺带判漫画（查源 parse 类型），下载文案的计数单位
+        // 随类型走（漫画=话、文字=章），判定失败按文字处理不挡下载。
         App.io().execute(() -> {
             final DownloadedStore.Meta meta = store.meta(book.id);
-            App.onMain(() -> showWithMeta(act, book, store, meta, onChanged, colorsOrNull));
+            boolean comic = false;
+            try {
+                if (book.sourceUrl != null) {
+                    com.taotao.reading.data.SourceDao.SourceRow row =
+                            new com.taotao.reading.data.SourceDao(act).getByUrl(book.sourceUrl);
+                    if (row != null && row.rawJson != null) {
+                        comic = com.taotao.reading.source.BookSource.parse(row.rawJson).isComic();
+                    }
+                }
+            } catch (Exception ignored) {
+                comic = false;
+            }
+            final boolean fComic = comic;
+            App.onMain(() -> showWithMeta(act, book, store, meta, onChanged, colorsOrNull, fComic));
         });
     }
 
@@ -49,13 +64,15 @@ public final class DownloadUi {
     private static void showWithMeta(final Activity act, final Book book,
                                      final DownloadedStore store,
                                      final DownloadedStore.Meta meta,
-                                     final Runnable onChanged, final int[] colorsOrNull) {
+                                     final Runnable onChanged, final int[] colorsOrNull,
+                                     final boolean comic) {
+        final String unit = comic ? "话" : "章";
         if (act.isFinishing()) return;
         if (BookDownloader.get().isDownloading(book.id)) {
             int done = meta == null ? 0 : meta.done;
             int total = meta == null ? 0 : meta.total;
             Widgets.toast(act, total > 0
-                    ? "正在下载本书（已完成 " + done + "/" + total + " 章）"
+                    ? "正在下载本书（已完成 " + done + "/" + total + " " + unit + "）"
                     : "正在下载本书…");
             return;
         }
@@ -63,7 +80,7 @@ public final class DownloadUi {
             GlassDialog.Builder b = new GlassDialog.Builder(act)
                     .title("下载整本")
                     .message("《" + safeName(book) + "》已全部下载（共 " + meta.total
-                            + " 章），无网络也可阅读。")
+                            + " " + unit + "），无网络也可阅读。")
                     .negative("关闭", null)
                     .positiveDanger("删除下载", () -> {
                         App.io().execute(() -> {
@@ -80,12 +97,13 @@ public final class DownloadUi {
             b.show();
             return;
         }
-        startDownload(act, book, store, onChanged, colorsOrNull);
+        startDownload(act, book, store, onChanged, colorsOrNull, unit);
     }
 
     private static void startDownload(final Activity act, final Book book,
                                       final DownloadedStore store,
-                                      final Runnable onChanged, final int[] colorsOrNull) {
+                                      final Runnable onChanged, final int[] colorsOrNull,
+                                      final String unit) {
         // 进度内容：横向进度条 + 状态文案
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -123,8 +141,8 @@ public final class DownloadUi {
                 if (act.isFinishing() || !dialog.isShowing()) return;
                 if (total > 0) {
                     bar.setProgress(DownloadLogic.percent(total, done));
-                    status.setText("已下载 " + done + " / " + total + " 章"
-                            + (failedCount > 0 ? "（失败 " + failedCount + " 章）" : ""));
+                    status.setText("已下载 " + done + " / " + total + " " + unit
+                            + (failedCount > 0 ? "（失败 " + failedCount + " " + unit + "）" : ""));
                 }
             }
 
@@ -136,12 +154,12 @@ public final class DownloadUi {
                 if (r.error != null) {
                     Widgets.toast(act, r.error);
                 } else if (r.cancelled) {
-                    Widgets.toast(act, "已取消下载，已保存 " + r.done + " 章，下次可继续");
+                    Widgets.toast(act, "已取消下载，已保存 " + r.done + " " + unit + "，下次可继续");
                 } else if (r.failed == null || r.failed.isEmpty()) {
-                    Widgets.toast(act, "下载完成，共 " + r.total + " 章，可离线阅读"
+                    Widgets.toast(act, "下载完成，共 " + r.total + " " + unit + "，可离线阅读"
                             + crossSummary(r));
                 } else {
-                    String msg = "成功下载 " + r.done + " / " + r.total + " 章。\n"
+                    String msg = "成功下载 " + r.done + " / " + r.total + " " + unit + "。\n"
                             + DownloadLogic.failedSummary(r.failed)
                             + crossSummary(r);
                     GlassDialog.Builder ib = new GlassDialog.Builder(act)

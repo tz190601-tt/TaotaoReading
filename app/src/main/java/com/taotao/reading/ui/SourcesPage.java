@@ -56,6 +56,15 @@ public class SourcesPage extends PageView {
     /** reload 序号：连续 reload 时只认最后一次结果，防旧查询后到覆盖新状态。 */
     private int reloadSeq = 0;
     private final List<SourceDao.SourceRow> rows = new ArrayList<>();
+    /**
+     * 书源类型缓存（v2.2.0）：url → Legado bookSourceType。reload 的后台
+     * 线程里逐行 parse rawJson 算好（主线程 parse 在千级源规模下会冻屏，
+     * 与发现页搜索备源同口径），徽标与类型筛选都只读这张表。
+     */
+    private final Map<String, Integer> typeByUrl = new java.util.HashMap<>();
+    /** 类型筛选（v2.2.0）：0=全部、1=文字、2=漫画；只影响展示，不动启用状态与体检范围。 */
+    private int typeFilter = 0;
+    private TextView filterAllBtn, filterTextBtn, filterComicBtn;
     /** 展示列表：GroupHeader 与 SourceRow 混合，由 rebuildDisplay() 按 rows + 折叠状态重建。 */
     private final List<Object> display = new ArrayList<>();
     /**
@@ -113,6 +122,26 @@ public class SourcesPage extends PageView {
         buttons.addView(pasteBtn, b2);
         root.addView(buttons);
 
+        // v2.2.0 类型筛选行：全部 / 文字 / 漫画 三个胶囊 chip，单选切换；
+        // 漫画源导入后可单独筛出来核对数量与启用状态，不用在长列表里翻
+        LinearLayout filterRow = new LinearLayout(ctx);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
+        filterAllBtn = filterChip(ctx, "全部", 0);
+        filterTextBtn = filterChip(ctx, "文字", 1);
+        filterComicBtn = filterChip(ctx, "漫画", 2);
+        filterRow.addView(filterAllBtn);
+        LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        f2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        filterRow.addView(filterTextBtn, f2);
+        LinearLayout.LayoutParams f3 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        f3.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        filterRow.addView(filterComicBtn, f3);
+        root.addView(filterRow);
+        refreshFilterChips();
+
         // v1.9.0 书源体检入口：与导入按钮行同组织方式（横排 + 状态文案），
         // 体检中按钮变「取消体检」，进度写在右侧文案里（已检 X/共 Y）
         LinearLayout healthRow = new LinearLayout(ctx);
@@ -167,19 +196,72 @@ public class SourcesPage extends PageView {
         reload();
     }
 
+    /** 类型筛选 chip：点击切换筛选并重建展示列表（筛选状态不持久化，页面重建回「全部」）。 */
+    private TextView filterChip(Context ctx, String label, final int filter) {
+        TextView t = Widgets.text(ctx, label, Design.TEXT_SUB, Design.textSecondary, false);
+        t.setGravity(Gravity.CENTER);
+        int ph = Dimen.dp(ctx, 14);
+        int pv = Dimen.dp(ctx, 5);
+        t.setPadding(ph, pv, ph, pv);
+        t.setClickable(true);
+        t.setOnClickListener(v -> {
+            if (typeFilter == filter) return;
+            typeFilter = filter;
+            refreshFilterChips();
+            rebuildDisplay();
+            adapter.notifyDataSetChanged();
+        });
+        return t;
+    }
+
+    /** 按当前筛选刷新三个 chip 的选中造型（选中 = accent 实底白字）。 */
+    private void refreshFilterChips() {
+        if (filterAllBtn == null) return;
+        TextView[] chips = {filterAllBtn, filterTextBtn, filterComicBtn};
+        for (int i = 0; i < chips.length; i++) {
+            boolean selected = typeFilter == i;
+            chips[i].setBackground(Widgets.roundedBg(
+                    selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL, getContext()));
+            chips[i].setTextColor(selected ? 0xFFFFFFFF : Design.textSecondary);
+        }
+    }
+
+    /** 某行是否漫画源（只读 reload 时算好的类型表；未知按文字处理）。 */
+    private boolean isComicRow(SourceDao.SourceRow r) {
+        Integer t = typeByUrl.get(r.url);
+        return t != null && ComicLabels.isComicType(t);
+    }
+
     public void reload() {
         final int seq = ++reloadSeq;
         App.io().execute(() -> {
             List<SourceDao.SourceRow> all = sourceDao.listAll();
+            // v2.2.0：类型表在后台线程算（逐行 parse rawJson），主线程只读
+            Map<String, Integer> types = new java.util.HashMap<>();
+            int comics = 0;
+            for (SourceDao.SourceRow r : all) {
+                int t = 0;
+                try {
+                    if (r.rawJson != null && !r.rawJson.isEmpty()) {
+                        t = BookSource.parse(r.rawJson).bookSourceType;
+                    }
+                } catch (Exception ignored) {
+                    // rawJson 损坏按文字处理，与 parseRowSource 的兜底口径一致
+                }
+                types.put(r.url, t);
+                if (ComicLabels.isComicType(t)) comics++;
+            }
+            final int comicTotal = comics;
             App.onMain(() -> {
                 if (seq != reloadSeq || !isAttachedToWindow()) return; // 已有更新的 reload，旧结果丢弃
                 rows.clear();
                 rows.addAll(all);
+                typeByUrl.clear();
+                typeByUrl.putAll(types);
                 rebuildDisplay();
                 adapter.notifyDataSetChanged();
                 long enabled = all.stream().filter(r -> r.enabled).count();
-                countText.setText(all.isEmpty() ? "尚未导入书源"
-                        : "共 " + all.size() + " 个，已启用 " + enabled + " 个");
+                countText.setText(ComicLabels.sourceCountLine(all.size(), comicTotal, enabled));
                 if (!healthRunning.get()) {
                     healthStatus.setText(healthSummaryText(all));
                 }
@@ -336,9 +418,10 @@ public class SourcesPage extends PageView {
                     }
                     text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
                 }
-                int count = importJson(text);
+                int[] res = importJson(text);
                 App.onMain(() -> {
-                    Widgets.toast(ctx, count > 0 ? "成功导入 " + count + " 个书源" : "没有解析到有效书源");
+                    String line = ComicLabels.importResultLine(res[0], res[1]);
+                    Widgets.toast(ctx, !line.isEmpty() ? line : "没有解析到有效书源");
                     reload();
                 });
             } catch (Exception e) {
@@ -364,10 +447,11 @@ public class SourcesPage extends PageView {
                 .positive("导入", () -> {
                     String text = input.getText() == null ? "" : input.getText().toString();
                     App.io().execute(() -> {
-                        int count = importJson(text);
+                        int[] res = importJson(text);
                         App.onMain(() -> {
-                            Widgets.toast(ctx, count > 0
-                                    ? "成功导入 " + count + " 个书源" : "没有解析到有效书源，检查 JSON 格式");
+                            String line = ComicLabels.importResultLine(res[0], res[1]);
+                            Widgets.toast(ctx, !line.isEmpty()
+                                    ? line : "没有解析到有效书源，检查 JSON 格式");
                             reload();
                         });
                     });
@@ -375,17 +459,22 @@ public class SourcesPage extends PageView {
                 .show();
     }
 
-    /** 解析并入库，返回成功条数。坏条目跳过不影响整体。 */
-    private int importJson(String text) {
-        if (text == null || text.trim().isEmpty()) return 0;
+    /**
+     * 解析并入库，返回 {成功条数, 其中漫画源条数}。坏条目跳过不影响整体。
+     * v2.2.0：漫画源与文字源走同一条入库路径（upsertAll 整批事务），
+     * 类型只做统计不做区别对待——体检、搜索、发现对两类源一视同仁。
+     */
+    private int[] importJson(String text) {
+        if (text == null || text.trim().isEmpty()) return new int[]{0, 0};
         List<BookSource> sources;
         try {
             sources = BookSource.parseArray(text);
         } catch (Exception e) {
-            return 0;
+            return new int[]{0, 0};
         }
         // v1.5.1：整批一次事务提交（原逐条 upsert 各自 autocommit）
         List<SourceDao.SourceRow> rows = new ArrayList<SourceDao.SourceRow>();
+        int comics = 0;
         for (BookSource s : sources) {
             SourceDao.SourceRow row = new SourceDao.SourceRow();
             row.url = s.bookSourceUrl;
@@ -394,8 +483,11 @@ public class SourcesPage extends PageView {
             row.enabled = s.enabled;
             row.rawJson = s.rawJson;
             rows.add(row);
+            if (s.isComic()) comics++;
         }
-        return sourceDao.upsertAll(rows);
+        int saved = sourceDao.upsertAll(rows);
+        // 落库数与解析数不一致（极端情况下整批失败）时漫画数按落库口径封顶
+        return new int[]{saved, Math.min(comics, saved)};
     }
 
     private void confirmDelete(SourceDao.SourceRow row) {
@@ -484,6 +576,10 @@ public class SourcesPage extends PageView {
         display.clear();
         Map<String, List<SourceDao.SourceRow>> byGroup = new LinkedHashMap<>();
         for (SourceDao.SourceRow r : rows) {
+            // v2.2.0：类型筛选先行——被筛掉的行不进分组，组头计数随之
+            // 变成筛选后口径；rows 本身不动，体检/计数仍按全量
+            if (typeFilter == 1 && isComicRow(r)) continue;
+            if (typeFilter == 2 && !isComicRow(r)) continue;
             String g = groupNameOf(r);
             List<SourceDao.SourceRow> bucket = byGroup.get(g);
             if (bucket == null) {
@@ -535,6 +631,7 @@ public class SourcesPage extends PageView {
 
     private static final class SourceHolder {
         TextView name;
+        TextView badge;
         TextView url;
         Switch toggle;
         TextView loginBtn;
@@ -622,13 +719,26 @@ public class SourcesPage extends PageView {
                 holder = new SourceHolder();
                 LinearLayout texts = new LinearLayout(ctx);
                 texts.setOrientation(LinearLayout.VERTICAL);
+                // v2.2.0：名称行 = 名称 + 「漫画」徽标（type=2 才显示），
+                // 与发现结果卡同款造型，漫画源在管理页也一眼可辨
+                LinearLayout nameRow = new LinearLayout(ctx);
+                nameRow.setOrientation(LinearLayout.HORIZONTAL);
+                nameRow.setGravity(Gravity.CENTER_VERTICAL);
                 holder.name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
                 holder.name.setMaxLines(1);
                 holder.name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                nameRow.addView(holder.name, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                holder.badge = Widgets.comicBadge(ctx);
+                holder.badge.setVisibility(GONE);
+                LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                blp2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+                nameRow.addView(holder.badge, blp2);
+                texts.addView(nameRow);
                 holder.url = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
                 holder.url.setMaxLines(1);
                 holder.url.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                texts.addView(holder.name);
                 LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 ulp.topMargin = Dimen.dp(ctx, 2);
@@ -656,6 +766,7 @@ public class SourcesPage extends PageView {
                 row.setTag(holder);
             }
             holder.name.setText(r.name == null || r.name.isEmpty() ? "(未命名书源)" : r.name);
+            holder.badge.setVisibility(isComicRow(r) ? VISIBLE : GONE);
             // v1.9.0：有体检记录时 URL 行下追加一行健康标记（正常/慢/失效 + 耗时 + 检查时间）
             if (r.healthTime > 0) {
                 holder.url.setMaxLines(2);
