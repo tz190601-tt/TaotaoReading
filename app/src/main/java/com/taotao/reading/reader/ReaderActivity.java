@@ -323,9 +323,7 @@ public class ReaderActivity extends Activity {
         blurTarget.addView(glView, new FrameLayout.LayoutParams(-1, -1));
 
         // 顶栏
-        topBar = new GlassBar(this);
-        try { topBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
-        topBar.setReaderBackingEnabled(true); // v2.2.1 菜单栏最低可读衬底
+        topBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark()); // v2.3.1 统一装配 // v2.2.1 菜单栏最低可读衬底
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
         topIn.setGravity(Gravity.CENTER_VERTICAL);
@@ -349,9 +347,7 @@ public class ReaderActivity extends Activity {
         root.addView(topBar, tp);
 
         // 底栏
-        bottomBar = new GlassBar(this);
-        try { bottomBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
-        bottomBar.setReaderBackingEnabled(true); // v2.2.1 同上
+        bottomBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark()); // v2.3.1 统一装配 // v2.2.1 同上
         LinearLayout botIn = new LinearLayout(this);
         botIn.setOrientation(LinearLayout.VERTICAL);
         // 进度信息行：章节名左对齐、百分比右对齐，统一 12sp 次级色
@@ -401,9 +397,7 @@ public class ReaderActivity extends Activity {
         root.addView(bottomBar, bp);
 
         // 朗读控制条：位置/边距仿 bottomBar，朗读时替代菜单栏显示
-        ttsBar = new GlassBar(this);
-        try { ttsBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
-        ttsBar.setReaderBackingEnabled(true); // v2.2.1 同上（朗读条同为阅读器菜单栏）
+        ttsBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark()); // v2.3.1 统一装配 // v2.2.1 同上（朗读条同为阅读器菜单栏）
         LinearLayout ttsIn = new LinearLayout(this);
         ttsIn.setOrientation(LinearLayout.VERTICAL);
         ttsIn.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);

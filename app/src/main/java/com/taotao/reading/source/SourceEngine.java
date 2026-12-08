@@ -1429,7 +1429,10 @@ public final class SourceEngine {
             for (Element img : imgs) {
                 String u = firstNonEmpty(img.absUrl("data-src"), img.absUrl("data-original"),
                         img.absUrl("src"));
-                if (u.isEmpty()) {
+                // v2.3.1：firstNonEmpty 全空时返回 null（其契约），原先直接
+                // isEmpty() 在 amp-img 内嵌无 src 的 noscript img 上必 NPE，
+                // 整章图片提取被 catch 吞成空列表
+                if (u == null || u.isEmpty()) {
                     u = ComicPages.resolveUrl(baseUrl, firstNonEmpty(
                             img.attr("data-src"), img.attr("data-original"), img.attr("src")));
                 }

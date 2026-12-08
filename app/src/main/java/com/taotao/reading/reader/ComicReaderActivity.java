@@ -263,13 +263,8 @@ public class ComicReaderActivity extends Activity {
         pageBox.setVisibility(View.GONE);
         blurTarget.addView(pageBox, new FrameLayout.LayoutParams(-1, -1));
 
-        // 顶栏（玻璃，与文字阅读器同风格）
-        topBar = new GlassBar(this);
-        try {
-            topBar.setup(blurTarget, true, true);
-        } catch (Exception ignored) {
-        }
-        topBar.setReaderBackingEnabled(true); // v2.2.1 菜单栏最低可读衬底（漫画恒深色纸面）
+        // 顶栏：v2.3.1 起与文字阅读器共用 GlassBar.createReaderBar 统一装配（漫画纸面恒黑传 dark=true）
+        topBar = GlassBar.createReaderBar(this, blurTarget, true);
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
         topIn.setGravity(Gravity.CENTER_VERTICAL);
@@ -302,12 +297,7 @@ public class ComicReaderActivity extends Activity {
         root.addView(topBar, tp);
 
         // 底栏
-        bottomBar = new GlassBar(this);
-        try {
-            bottomBar.setup(blurTarget, true, true);
-        } catch (Exception ignored) {
-        }
-        bottomBar.setReaderBackingEnabled(true); // v2.2.1 同上
+        bottomBar = GlassBar.createReaderBar(this, blurTarget, true); // v2.3.1 同顶栏
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView prevB = btn("上一话");

@@ -1,5 +1,6 @@
 package com.taotao.reading.source;
 
+import com.taotao.reading.util.ChineseConvert;
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
@@ -164,6 +165,8 @@ public final class JsEngine {
         String script = normalizeScript(code);
         synchronized (this) {
             Context cx = FACTORY.enterContext();
+            Object prevResult = CURRENT_RESULT.get();
+            CURRENT_RESULT.set(result);
             try {
                 ensureScope(cx);
                 SCOPE_HOLDER.set(scope);
@@ -175,6 +178,11 @@ public final class JsEngine {
                 // JS 报错 / 超时：隔离处理，返回 null（调用方按空结果走）
                 return null;
             } finally {
+                if (prevResult == null) {
+                    CURRENT_RESULT.remove();
+                } else {
+                    CURRENT_RESULT.set(prevResult);
+                }
                 SCOPE_HOLDER.remove();
                 Context.exit();
             }
@@ -457,6 +465,14 @@ public final class JsEngine {
      * 由 eval 在进入时设置。仅在同步块内使用。
      */
     private static final ThreadLocal<Scriptable> SCOPE_HOLDER = new ThreadLocal<>();
+
+    /**
+     * 本次求值的原始 result（Java 形态，未做 JS 包装）：供 {@link JavaBridge}
+     * 的 getElements / getString 等「对当前 result 再按规则求值」的 Legado
+     * 桥方法取基底。JS 里对变量 {@code result} 的赋值不影响它（与 Legado
+     * AnalyzeRule 的 content 语义一致）；脚本可经 java.setContent 显式替换。
+     */
+    private static final ThreadLocal<Object> CURRENT_RESULT = new ThreadLocal<>();
 
     /** JS 返回值转回 Java：NativeObject→Map、NativeArray→List、Wrapper 解包。 */
     static Object fromJs(Object value) {
@@ -818,6 +834,192 @@ public final class JsEngine {
         /** 供少数书源用到的 encodeURI 变体别名。 */
         public String encodeUrl(String s) throws UnsupportedEncodingException {
             return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20");
+        }
+
+        // ---- 规则再求值与繁简转换（v2.3.1 新增，Legado AnalyzeRule 桥） ----
+
+        /**
+         * 对当前 result 按规则取元素列表（Legado java.getElements）。
+         *
+         * <p>此前未实现：调用抛 NoSuchMethod 被 JS 求值层吞成 null，
+         * 用它的源（包子漫画正文、笔趣阁121 目录等）静默全灭。
+         * 返回 JS 数组（元素为 jsoup Element 包装，可继续 .select/.attr），
+         * 并补挂 Java List 风格的 size()/get(i)/toArray()，兼容书源里
+         * {@code lis.length}、{@code Array.from(n)}、{@code imgs.size()}
+         * 三种真实调用形态。</p>
+         */
+        public Object getElements(String rule) {
+            Object base = CURRENT_RESULT.get();
+            if (base == null || rule == null || rule.trim().isEmpty()) {
+                return toJsList(new ArrayList<>());
+            }
+            return toJsList(AnalyzeRule.getElements(ctx, base, stripRuleAtPrefix(rule)));
+        }
+
+        /** 对当前 result 按规则取首个元素（Legado java.getElement），无结果返回 null。 */
+        public Object getElement(String rule) {
+            Object base = CURRENT_RESULT.get();
+            if (base == null || rule == null || rule.trim().isEmpty()) {
+                return null;
+            }
+            List<Object> elements = AnalyzeRule.getElements(ctx, base, stripRuleAtPrefix(rule));
+            if (elements.isEmpty()) {
+                return null;
+            }
+            Context cx = Context.getCurrentContext();
+            Scriptable scope = SCOPE_HOLDER.get();
+            return cx == null || scope == null ? elements.get(0) : toJs(cx, elements.get(0));
+        }
+
+        /** 对当前 result 按规则取字符串（Legado java.getString）。 */
+        public String getString(String rule) {
+            return getString(rule, false);
+        }
+
+        /**
+         * 对当前 result 按规则取字符串；isUrl=true 时结果按 baseUrl 补全为
+         * 绝对地址（Legado 同名重载，晋江文学等源在用）。
+         */
+        public String getString(String rule, boolean isUrl) {
+            Object base = CURRENT_RESULT.get();
+            if (base == null || rule == null || rule.trim().isEmpty()) {
+                return "";
+            }
+            String value = AnalyzeRule.getString(ctx, base, stripRuleAtPrefix(rule));
+            if (isUrl && !value.isEmpty()) {
+                value = absUrl(value);
+            }
+            return value;
+        }
+
+        /** 对当前 result 按规则取字符串列表（Legado java.getStringList），返回形态同 getElements。 */
+        public Object getStringList(String rule) {
+            Object base = CURRENT_RESULT.get();
+            if (base == null || rule == null || rule.trim().isEmpty()) {
+                return toJsList(new ArrayList<>());
+            }
+            String r = stripRuleAtPrefix(rule);
+            // Legado 语义：JSONPath 终点命中一个数组时（如快看漫画
+            // java.getStringList("$.data.images")，无 [*] 通配），列表应
+            // 展开为逐元素字符串；本引擎 getStrings 对数组节点只取首个
+            // 标量，故先经 getElements 识别「单节点且为 List」再展开。
+            // 其余形态（HTML 规则、通配路径）仍走 getStrings 原管线。
+            List<Object> nodes = AnalyzeRule.getElements(ctx, base, r);
+            if (nodes.size() == 1 && nodes.get(0) instanceof List) {
+                List<String> flat = new ArrayList<>();
+                for (Object item : (List<?>) nodes.get(0)) {
+                    String s = bridgeScalar(item);
+                    if (!s.isEmpty()) {
+                        flat.add(s);
+                    }
+                }
+                return toJsList(flat);
+            }
+            return toJsList(AnalyzeRule.getStrings(ctx, base, r));
+        }
+
+        /** getStringList 展开数组元素用的标量字符串化（Map/元素对象不产出文本）。 */
+        private static String bridgeScalar(Object value) {
+            if (value == null) {
+                return "";
+            }
+            if (value instanceof String) {
+                return (String) value;
+            }
+            if (value instanceof Number || value instanceof Boolean) {
+                return String.valueOf(value);
+            }
+            if (value instanceof Element) {
+                return ((Element) value).text();
+            }
+            return "";
+        }
+
+        /**
+         * Legado 的 getXxx 规则参数常见 {@code @@} 开头（如
+         * {@code java.getString('@@class.x@text')})：首个 @ 是转义标记，
+         * 剥掉一个后再交给规则引擎，避免被当成空链步。
+         */
+        private static String stripRuleAtPrefix(String rule) {
+            String r = rule.trim();
+            return r.startsWith("@@") ? r.substring(1) : r;
+        }
+
+        /** 把 Java 列表转成带 List 风格方法的 JS 数组（不在 JS 上下文中时原样返回）。 */
+        private Object toJsList(List<?> list) {
+            Context cx = Context.getCurrentContext();
+            Scriptable scope = SCOPE_HOLDER.get();
+            if (cx == null || scope == null) {
+                return list;
+            }
+            Object arr = toJs(cx, new ArrayList<>(list));
+            try {
+                ScriptableObject.putProperty(scope, "__bridgeList", arr);
+                cx.evaluateString(scope,
+                        "__bridgeList.size = function(){ return this.length; };"
+                                + "__bridgeList.get = function(i){ return this[i]; };"
+                                + "__bridgeList.toArray = function(){"
+                                + " var a = []; for (var i = 0; i < this.length; i++) { a.push(this[i]); }"
+                                + " return a; };",
+                        "bridgeList", 1, null);
+            } catch (Throwable ignored) {
+                // 补挂失败不影响数组本身可用
+            }
+            return arr;
+        }
+
+        /**
+         * 替换当前 result（Legado java.setContent）：后续 getElements /
+         * getString 以新内容为基底。字符串按原文保存，规则求值时由
+         * AnalyzeRule 按 HTML 解析。
+         */
+        public void setContent(Object content) {
+            CURRENT_RESULT.set(content);
+        }
+
+        /** setContent 重载：第二个参数为新基底的 baseUrl（Legado 同名形态）。 */
+        public void setContent(Object content, String baseUrl) {
+            CURRENT_RESULT.set(content);
+            if (baseUrl != null && !baseUrl.isEmpty()) {
+                ctx.baseUrl = baseUrl;
+            }
+        }
+
+        /**
+         * 繁体 → 简体（Legado java.t2s）。入参语义对齐 Legado：字符串
+         * 直接转换；result 为整页 Document/Element 时先取 outerHtml 再
+         * 转换（包子漫画 chapterList 的 {@code <js>java.t2s(result)</js>}
+         * 前缀正是此形态，返回值随后由后缀选择器对 HTML 字符串再求值）。
+         * 转换表覆盖范围见 {@link ChineseConvert} 类注释（逐字映射、
+         * 常用字覆盖，非 OpenCC 全量词组转换）。
+         */
+        public String t2s(Object input) {
+            return ChineseConvert.t2s(convertInputText(input));
+        }
+
+        /** 简体 → 繁体（Legado java.s2t），入参语义同 {@link #t2s(Object)}。 */
+        public String s2t(Object input) {
+            return ChineseConvert.s2t(convertInputText(input));
+        }
+
+        private static String convertInputText(Object input) {
+            if (input == null) {
+                return "";
+            }
+            if (input instanceof Element) {
+                return ((Element) input).outerHtml();
+            }
+            if (input instanceof CharSequence || input instanceof Number
+                    || input instanceof Boolean) {
+                return input.toString();
+            }
+            try {
+                // JS String 包装（整页 Document 的双语义包装）/ Java 对象
+                // 包装等：取其字符串值（Document 包装的字符串值即页面 HTML）
+                return Context.toString(input);
+            } catch (Throwable t) {
+                return String.valueOf(input);
+            }
         }
     }
 

@@ -49,6 +49,28 @@ public class GlassBar extends BlurView {
     private View backingView;
     private GradientDrawable backingDrawable;
 
+    /**
+     * 阅读器菜单栏统一装配（v2.3.1）：文字阅读器顶/底/TTS 栏与漫画阅读器
+     * 顶/底栏共用这一个入口——实时模糊 + 阅读器最低可读衬底
+     * （{@link GlassHelper#READER_BAR_MIN_BACKING_ALPHA}），视觉参数同源、
+     * 后续调参只改这一处。此前两边是逐行复制的装配代码（漫画阅读器
+     * v2.1.0 独立新写时照抄），每轮玻璃调参靠人工双边同步，易漏易漂移，
+     * tao 真机即反馈漫画栏观感与文字栏不一致。
+     *
+     * @param dark 衬底明暗：文字阅读器传 settings.isDark()，漫画阅读器
+     *             纸面恒黑传 true
+     */
+    public static GlassBar createReaderBar(Context context, BlurTarget target, boolean dark) {
+        GlassBar bar = new GlassBar(context);
+        try {
+            bar.setup(target, dark, true);
+        } catch (Exception ignored) {
+            // 模糊装配失败不拦阅读：bar 退化为透明容器，内容照常可用
+        }
+        bar.setReaderBackingEnabled(true);
+        return bar;
+    }
+
     public GlassBar(Context context) {
         super(context);
         // 圆角轮廓：既给 BlurView 的模糊层裁剪形状，也给 elevation 投影定形

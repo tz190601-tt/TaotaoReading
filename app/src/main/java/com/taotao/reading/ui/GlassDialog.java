@@ -211,17 +211,30 @@ public final class GlassDialog {
             if (items != null) {
                 LinearLayout list = new LinearLayout(ctx);
                 list.setOrientation(LinearLayout.VERTICAL);
+                for (int i = 0; i < items.length; i++) {
+                    list.addView(dividerView());
+                    list.addView(itemRow(handle, i));
+                }
+                // v2.3.1：列表必须可滚 + 限高。此前全部行直接平铺进卡片
+                // 的 LinearLayout（无任何滚动容器、高度无上限）：短菜单
+                // 看不出问题，长列表（如漫画目录 360 话）整卡被撑到屏外、
+                // 行够不着也滑不动（tao 真机实证：包子目录滑不到后面的
+                // 卷）。文字阅读器目录走 content(ListView) 自带滚动才没
+                // 中招。现统一把列表包进限高 ScrollView（上限为屏高
+                // 60%，给标题/按钮行留位），短列表高度仍按内容自适应。
+                int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+                MaxHeightScrollView listScroll =
+                        new MaxHeightScrollView(ctx, Math.round(screenH * 0.6f));
+                listScroll.addView(list, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT));
                 LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 // 整行可点：列表左右抵到卡片边缘，行内再用 20dp 内边距与标题对齐
                 listLp.leftMargin = -padH;
                 listLp.rightMargin = -padH;
                 listLp.topMargin = Dimen.dp(ctx, hasHeader ? 10 : 2);
-                card.addView(list, listLp);
-                for (int i = 0; i < items.length; i++) {
-                    list.addView(dividerView());
-                    list.addView(itemRow(handle, i));
-                }
+                card.addView(listScroll, listLp);
             }
 
             // ---------- 按钮行 ----------
@@ -382,6 +395,29 @@ public final class GlassDialog {
             if (handle != null) {
                 handle.dismissImmediately();
             }
+        }
+    }
+
+    /**
+     * 高度封顶的 ScrollView（与 reader.BoundedScrollView 同语义，弹窗包内
+     * 自带一份避免 ui→reader 反向依赖）：高度取内容高度与上限的较小值。
+     */
+    private static final class MaxHeightScrollView extends android.widget.ScrollView {
+        private final int maxHeightPx;
+
+        MaxHeightScrollView(Context context, int maxHeightPx) {
+            super(context);
+            this.maxHeightPx = maxHeightPx;
+            setFillViewport(false);
+            setVerticalScrollBarEnabled(true);
+            setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            int bounded = Math.min(getMeasuredHeight(), maxHeightPx);
+            setMeasuredDimension(getMeasuredWidth(), bounded);
         }
     }
 
