@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.drawable.ColorDrawable;
@@ -306,7 +305,7 @@ public class ReplaceRulesActivity extends Activity {
         box.addView(withTopMargin(patternEt, Design.HEADER_TOP));
         box.addView(withTopMargin(replacementEt, Design.HEADER_TOP));
 
-        final Dialog[] holder = new Dialog[1];
+        final GlassDialog.Handle[] holder = new GlassDialog.Handle[1];
         if (!isNew) {
             TextView del = Widgets.text(this, "删除这条规则", Design.TEXT_BODY, Design.danger, true);
             del.setGravity(Gravity.CENTER);
@@ -324,7 +323,7 @@ public class ReplaceRulesActivity extends Activity {
             });
         }
 
-        Dialog d = new GlassDialog.Builder(this)
+        GlassDialog.Handle d = new GlassDialog.Builder(this)
                 .title(isNew ? "添加规则" : "编辑规则")
                 .content(box)
                 .negative("取消", null)

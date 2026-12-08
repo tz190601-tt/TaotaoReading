@@ -72,14 +72,26 @@ public final class BuiltinCleanupRulesTest {
                 BuiltinCleanupRules.missingFrom(new ArrayList<ReplaceRule>()).size() == 6);
         check("null 集补 6 条", BuiltinCleanupRules.missingFrom(null).size() == 6);
 
-        // 情形 2：已有全部 6 条（同名）→ 补 0 条；禁用状态也算已有
+        // 情形 2：已有全部 6 条（同 name+pattern）→ 补 0 条；禁用状态也算已有
         List<ReplaceRule> full = new ArrayList<ReplaceRule>();
         for (ReplaceRule r : builtin) {
-            ReplaceRule copy = named(r.name);
+            ReplaceRule copy = new ReplaceRule();
+            copy.name = r.name;
+            copy.pattern = r.pattern;
+            copy.replacement = r.replacement;
             copy.enabled = false; // 用户已导入并禁用，仍不许重复播种/改状态
             full.add(copy);
         }
         check("全有（含禁用）补 0 条", BuiltinCleanupRules.missingFrom(full).isEmpty());
+
+        // v2.2.1 新口径：同名但 pattern 不同 → 不算已有，仍要补
+        // （主包 15 组重名规则靠 pattern 区分，判重必须带 pattern）
+        List<ReplaceRule> sameNameDiffPattern = new ArrayList<ReplaceRule>();
+        for (ReplaceRule r : builtin) {
+            sameNameDiffPattern.add(named(r.name));
+        }
+        check("同名不同 pattern 仍补 6 条",
+                BuiltinCleanupRules.missingFrom(sameNameDiffPattern).size() == 6);
 
         // 情形 3：已有 5 条（缺第 6 条星号乱码段——第二个规则包未导入的真实情形）→ 只补那 1 条
         List<ReplaceRule> five = new ArrayList<ReplaceRule>(full.subList(0, 5));

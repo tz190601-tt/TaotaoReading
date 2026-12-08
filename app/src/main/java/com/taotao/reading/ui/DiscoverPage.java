@@ -1,6 +1,5 @@
 package com.taotao.reading.ui;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.text.TextUtils;
@@ -443,7 +442,7 @@ public class DiscoverPage extends PageView {
                 final boolean[] chosen = {false};
                 // v2.0.0：分类选择改底部弹出面板（圆角顶 + 上滑），选项与回调不变
                 // v2.2.0：漫画源的面板标题明示「漫画分类」，与文字源分类区分
-                Dialog dialog = new GlassDialog.Builder(ctx)
+                GlassDialog.Handle dialog = new GlassDialog.Builder(ctx)
                         .title(source.bookSourceName + (source.isComic() ? " · 漫画分类" : " · 分类"))
                         .items(titles.toArray(new String[0]),
                                 which -> {

@@ -1,27 +1,40 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.DialogInterface;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
+import android.graphics.Rect;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowManager;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.taotao.reading.glass.GlassHelper;
+import com.taotao.reading.glass.GlassPanelView;
 import com.taotao.reading.util.Dimen;
 
 /**
- * 全 App 唯一弹窗入口：液态玻璃视觉（半透明卡面 + 描边 + 窗口背景模糊），
- * 所有确认框 / 提示框 / 菜单 / 单选 / 底部弹窗都走这里，不再直接用系统 AlertDialog。
+ * 全 App 唯一弹窗入口：所有确认框 / 提示框 / 菜单 / 单选 / 底部弹窗都走
+ * 这里，不再直接用系统 AlertDialog。
+ *
+ * <p>v2.2.1 起实现从独立 Dialog 窗口改为应用内浮层：半透明遮罩 + 玻璃
+ * 面板（{@link GlassPanelView}）直接加到宿主 Activity 的 DecorView 上，
+ * 面板本体与底栏共用液态玻璃（API 33+ 折射+高光、31–32 纯模糊、
+ * 更低版本半透明卡面），不再用系统 FLAG_BLUR_BEHIND 的「只有糊」。
+ * 对外 API 不变：Builder 链式配置 + {@link Handle} 的
+ * show/dismiss/isShowing/setOnDismissListener，与旧 Dialog 用法一一对应，
+ * 调用方只换了声明类型。点遮罩取消、返回键取消、进出场动画语义与旧版
+ * 一致；输入框弹窗在软键盘弹起时上面板随键盘上移（见 Handle 的
+ * IME 监听），保证输入框与按钮行可见可点。</p>
  */
 public final class GlassDialog {
 
@@ -126,16 +139,43 @@ public final class GlassDialog {
             return Color.argb(0x22, Color.red(p), Color.green(p), Color.blue(p));
         }
 
-        public Dialog build() {
-            final GlassDialogImpl dialog = new GlassDialogImpl(ctx, bottomSheet);
+        public Handle build() {
+            final Handle handle = new Handle(ctx, bottomSheet, cancelable);
             int padH = Dimen.dp(ctx, Design.DIALOG_PAD_H);
+            int radiusPx = Dimen.dp(ctx, Design.RADIUS_DIALOG);
 
-            // ---------- 卡片 ----------
+            // ---------- 玻璃面板 + 卡片内容 ----------
+            GlassPanelView panel = new GlassPanelView(ctx);
+            panel.setCornerRadiusPx(radiusPx);
+            int s = surface();
+            // 玻璃捕获生效（31+）时 tint 只做最低可读衬底（与阅读器菜单栏
+            // 同一常量口径）；无捕获（<31）时 tint 即旧卡面全 alpha
+            int tintAlpha = panel.hasGlassCapture()
+                    ? GlassHelper.READER_BAR_MIN_BACKING_ALPHA
+                    : (Design.dark ? 0xE8 : 0xF0);
+            int strokeColor;
+            float strokeWidth;
+            if (!hasColors && Design.cardStroke != 0) {
+                strokeColor = Design.cardStroke;
+                strokeWidth = Dimen.dp(ctx, 1f);
+            } else {
+                strokeColor = Design.dark ? 0x2EFFFFFF : 0x12000000;
+                strokeWidth = 1f;
+            }
+            panel.setTint(Color.argb(tintAlpha, Color.red(s), Color.green(s), Color.blue(s)),
+                    strokeColor, strokeWidth);
+            handle.panel = panel;
+
             LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(padH, Dimen.dp(ctx, Design.DIALOG_PAD_V), padH, Dimen.dp(ctx, Design.SPACE_PAGE));
-            card.setBackground(cardBackground());
-            dialog.card = card;
+            // 底部面板的面板本体向下多延一个圆角半径（圆角藏到屏外、只露
+            // 顶部两角），卡片底内距相应补回，保证内容不被屏边裁掉
+            int padBottom = Dimen.dp(ctx, Design.SPACE_PAGE) + (bottomSheet ? radiusPx : 0);
+            card.setPadding(padH, Dimen.dp(ctx, Design.DIALOG_PAD_V), padH, padBottom);
+            panel.addView(card, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT));
+            handle.card = card;
 
             boolean hasHeader = false;
             if (title != null) {
@@ -177,7 +217,7 @@ public final class GlassDialog {
                 card.addView(list, listLp);
                 for (int i = 0; i < items.length; i++) {
                     list.addView(dividerView());
-                    list.addView(itemRow(dialog, i));
+                    list.addView(itemRow(handle, i));
                 }
             }
 
@@ -190,11 +230,11 @@ public final class GlassDialog {
                 rowLp.topMargin = Dimen.dp(ctx, 14);
                 card.addView(row, rowLp);
                 if (negativeText != null) {
-                    row.addView(button(dialog, negativeText, secondary(), false, negativeListener));
+                    row.addView(button(handle, negativeText, secondary(), false, negativeListener));
                 }
                 if (positiveText != null) {
                     int color = positiveIsDanger ? Design.danger : accent();
-                    TextView b = button(dialog, positiveText, color, true, positiveListener);
+                    TextView b = button(handle, positiveText, color, true, positiveListener);
                     if (negativeText != null) {
                         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) b.getLayoutParams();
                         lp.leftMargin = Dimen.dp(ctx, 8);
@@ -203,26 +243,37 @@ public final class GlassDialog {
                 }
             }
 
-            dialog.setContentView(card);
-            dialog.setCancelable(cancelable);
-            dialog.setCanceledOnTouchOutside(cancelable);
-            setupWindow(dialog);
-            return dialog;
+            // ---------- 面板在遮罩层中的落位 ----------
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            FrameLayout.LayoutParams plp;
+            if (bottomSheet) {
+                plp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT);
+                plp.gravity = Gravity.BOTTOM;
+                plp.bottomMargin = -radiusPx; // 底部圆角藏到屏外，只露顶部两角
+            } else {
+                plp = new FrameLayout.LayoutParams(
+                        Math.min(Math.round(screenW * 0.88f), Dimen.dp(ctx, 360)),
+                        FrameLayout.LayoutParams.WRAP_CONTENT);
+                plp.gravity = Gravity.CENTER;
+            }
+            handle.panelLayoutParams = plp;
+            return handle;
         }
 
-        public Dialog show() {
-            Dialog d = build();
+        public Handle show() {
+            Handle h = build();
             // 宿主 Activity 正在销毁时不再弹出：异步回调晚到（如发现页分类拉取
-            // 完成后弹框）会抛 BadTokenException。返回未显示的 dialog，
-            // 调用方对返回值的使用仅限 dismiss/isShowing，未 show 也安全
-            if (ctx instanceof Activity) {
-                Activity a = (Activity) ctx;
-                if (a.isFinishing() || a.isDestroyed()) {
-                    return d;
-                }
+            // 完成后弹框）旧实现会抛 BadTokenException，浮层虽无此问题，
+            // 仍保持同一守卫语义。返回未显示的 handle，调用方对返回值的
+            // 使用仅限 dismiss/isShowing，未 show 也安全
+            Activity a = findActivity(ctx);
+            if (a != null && (a.isFinishing() || a.isDestroyed())) {
+                return h;
             }
-            d.show();
-            return d;
+            h.show();
+            return h;
         }
 
         /**
@@ -246,57 +297,6 @@ public final class GlassDialog {
             }
         }
 
-        private GradientDrawable cardBackground() {
-            GradientDrawable d = new GradientDrawable();
-            float r = Dimen.dp(ctx, Design.RADIUS_DIALOG);
-            if (bottomSheet) {
-                d.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-            } else {
-                d.setCornerRadius(r);
-            }
-            int s = surface();
-            int alpha = Design.dark ? 0xE8 : 0xF0;
-            d.setColor(Color.argb(alpha, Color.red(s), Color.green(s), Color.blue(s)));
-            // 主题卡片描边优先；阅读器自定义色时仍走通用描边
-            if (!hasColors && Design.cardStroke != 0) {
-                d.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
-            } else {
-                d.setStroke(1, Design.dark ? 0x2EFFFFFF : 0x12000000);
-            }
-            return d;
-        }
-
-        private void setupWindow(Dialog dialog) {
-            try {
-                Window w = dialog.getWindow();
-                if (w == null) return;
-                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                WindowManager.LayoutParams lp = w.getAttributes();
-                lp.dimAmount = 0.32f;
-                int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
-                if (bottomSheet) {
-                    lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-                    lp.gravity = Gravity.BOTTOM;
-                } else {
-                    lp.width = Math.min(Math.round(screenW * 0.88f), Dimen.dp(ctx, 360));
-                    lp.gravity = Gravity.CENTER;
-                }
-                lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    try {
-                        lp.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-                        lp.setBlurBehindRadius(Dimen.dp(ctx, 28));
-                    } catch (Throwable ignored) {
-                        // 个别 ROM 不支持背景模糊时静默降级为普通 dim
-                    }
-                }
-                w.setAttributes(lp);
-            } catch (Throwable ignored) {
-                // window 属性设置失败不应让弹窗崩溃
-            }
-        }
-
         private View dividerView() {
             View v = new View(ctx);
             v.setBackgroundColor(dividerColor());
@@ -309,7 +309,7 @@ public final class GlassDialog {
             return v;
         }
 
-        private View itemRow(final Dialog dialog, final int index) {
+        private View itemRow(final Handle handle, final int index) {
             boolean checked = singleChoice && index == checkedIndex;
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -336,13 +336,13 @@ public final class GlassDialog {
             }
             row.setOnClickListener(v -> {
                 ItemListener l = itemListener;
-                dismissNow(dialog);
+                dismissNow(handle);
                 if (l != null) l.onItem(index);
             });
             return row;
         }
 
-        private TextView button(final Dialog dialog, String text, int color, boolean bold,
+        private TextView button(final Handle handle, String text, int color, boolean bold,
                                 final ButtonListener listener) {
             TextView b = Widgets.text(ctx, text, Design.TEXT_BODY, color, bold);
             b.setGravity(Gravity.CENTER);
@@ -354,7 +354,7 @@ public final class GlassDialog {
             b.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             b.setOnClickListener(v -> {
-                dismissNow(dialog);
+                dismissNow(handle);
                 if (listener != null) listener.onClick();
             });
             return b;
@@ -368,13 +368,11 @@ public final class GlassDialog {
         /**
          * 点击后要立刻执行 listener 的场景用同步关闭：普通 dismiss() 是 140ms
          * 退场动画，listener 若在这期间 recreate 宿主或弹下一个框，
-         * 旧窗会挂在正在销毁的窗口上（BadToken/窗口泄漏）。先同步关掉再回调。
+         * 旧浮层会挂在正在销毁的视图树上。先同步关掉再回调（与旧版一致）。
          */
-        private static void dismissNow(Dialog dialog) {
-            if (dialog instanceof GlassDialogImpl) {
-                ((GlassDialogImpl) dialog).dismissImmediately();
-            } else {
-                dialog.dismiss();
+        private static void dismissNow(Handle handle) {
+            if (handle != null) {
+                handle.dismissImmediately();
             }
         }
     }
@@ -384,7 +382,7 @@ public final class GlassDialog {
     // 1.0 清理：confirm(...) 快捷入口零调用（全局检索确认，实际调用都走
     // confirmDanger/info/menu/Builder），已删除
 
-    public static Dialog confirmDanger(Context ctx, String title, String message, String positive,
+    public static Handle confirmDanger(Context ctx, String title, String message, String positive,
                                        ButtonListener onPos) {
         return new Builder(ctx).title(title).message(message)
                 .negative("取消", null)
@@ -392,106 +390,263 @@ public final class GlassDialog {
                 .show();
     }
 
-    public static Dialog info(Context ctx, String title, String message) {
+    public static Handle info(Context ctx, String title, String message) {
         return new Builder(ctx).title(title).message(message)
                 .positive("知道了", null)
                 .show();
     }
 
-    public static Dialog menu(Context ctx, String title, String[] items, ItemListener l) {
+    public static Handle menu(Context ctx, String title, String[] items, ItemListener l) {
         return new Builder(ctx).title(title).items(items, l).show();
     }
 
     /** 带危险项标红的菜单：dangerIndex 指向「删除」类条目，显示为 Design.danger 红。 */
-    public static Dialog menuDanger(Context ctx, String title, String[] items, int dangerIndex,
+    public static Handle menuDanger(Context ctx, String title, String[] items, int dangerIndex,
                                     ItemListener l) {
         return new Builder(ctx).title(title).items(items, l).dangerItem(dangerIndex).show();
     }
 
-    // ------------------------------------------------------------- 带进出场动效的 Dialog
+    /** 从任意 Context 里剥出宿主 Activity（页面 ctx 即 Activity 本人或其包装）。 */
+    static Activity findActivity(Context ctx) {
+        Context c = ctx;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) {
+                return (Activity) c;
+            }
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
+    }
 
-    private static final class GlassDialogImpl extends Dialog {
-        View card;
+    // ------------------------------------------------------------- 浮层句柄
+
+    /**
+     * 弹窗句柄：替代旧版返回的 android.app.Dialog。方法集与调用方实际
+     * 用到的 Dialog 子集一一对应（show/dismiss/isShowing/
+     * setOnDismissListener），语义保持：show 可重复调用安全、dismiss
+     * 带 140ms 退场动画、点按钮/选项走 dismissImmediately 同步关闭。
+     */
+    public static final class Handle {
+        private final Context ctx;
         private final boolean bottomSheet;
+        private final boolean cancelable;
+        GlassPanelView panel;
+        View card;
+        FrameLayout.LayoutParams panelLayoutParams;
+
+        private ScrimLayout scrim;
+        private boolean showing;
         private boolean dismissing;
+        private boolean animating;
+        private float imeShiftY;
+        private DialogInterface.OnDismissListener dismissListener;
+        private ViewTreeObserver.OnGlobalLayoutListener imeListener;
+        private View decorView;
 
-        GlassDialogImpl(Context ctx, boolean bottomSheet) {
-            super(ctx);
+        Handle(Context ctx, boolean bottomSheet, boolean cancelable) {
+            this.ctx = ctx;
             this.bottomSheet = bottomSheet;
-            try {
-                requestWindowFeature(Window.FEATURE_NO_TITLE);
-            } catch (Throwable ignored) {
-            }
+            this.cancelable = cancelable;
         }
 
-        @Override
+        public boolean isShowing() {
+            return showing;
+        }
+
+        public void setOnDismissListener(DialogInterface.OnDismissListener l) {
+            this.dismissListener = l;
+        }
+
         public void show() {
-            super.show();
-            if (card == null) return;
+            if (showing || panel == null) return;
+            Activity activity = findActivity(ctx);
+            if (activity == null || activity.getWindow() == null) {
+                // 无宿主 Activity 时无处可挂：保持未显示（与旧版宿主守卫同哲学）
+                return;
+            }
+            decorView = activity.getWindow().getDecorView();
+            if (!(decorView instanceof ViewGroup)) return;
+            // 背景源 = Activity 内容根（不含本浮层自己），捕获口径见 GlassPanelView
+            View content = activity.findViewById(android.R.id.content);
+            if (content != null) {
+                panel.setBackdropSource(content);
+            }
+
+            scrim = new ScrimLayout(activity);
+            scrim.setBackgroundColor(0x52000000); // 与旧版 dimAmount 0.32 等效
+            scrim.setFocusable(true);
+            scrim.setFocusableInTouchMode(true);
+            scrim.setOnClickListener(v -> {
+                if (cancelable) dismiss();
+            });
+            scrim.addView(panel, panelLayoutParams);
+            ((ViewGroup) decorView).addView(scrim, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            showing = true;
+            dismissing = false;
+            registerImeListener();
+            scrim.requestFocus();
+
+            // 进场动画（与旧版同参数：200ms；底部面板上滑、居中弹窗微缩放淡入）
             try {
+                animating = true;
+                scrim.setAlpha(0f);
+                scrim.animate().alpha(1f).setDuration(160)
+                        .setInterpolator(new DecelerateInterpolator()).start();
                 if (bottomSheet) {
-                    card.setAlpha(0f);
-                    card.setTranslationY(card.getContext() != null
-                            ? Dimen.dp(card.getContext(), 24) : 24);
-                    card.animate().alpha(1f).translationY(0f)
-                            .setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
+                    panel.setAlpha(0f);
+                    panel.setTranslationY(Dimen.dp(ctx, 24));
+                    panel.animate().alpha(1f).translationY(0f)
+                            .setDuration(200).setInterpolator(new DecelerateInterpolator())
+                            .withEndAction(() -> {
+                                animating = false;
+                                applyImeShift();
+                            }).start();
                 } else {
-                    card.setAlpha(0f);
-                    card.setScaleX(0.96f);
-                    card.setScaleY(0.96f);
-                    card.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                            .setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
+                    panel.setAlpha(0f);
+                    panel.setScaleX(0.96f);
+                    panel.setScaleY(0.96f);
+                    panel.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(200).setInterpolator(new DecelerateInterpolator())
+                            .withEndAction(() -> animating = false).start();
                 }
             } catch (Throwable ignored) {
-                if (card != null) {
-                    card.setAlpha(1f);
-                    card.setScaleX(1f);
-                    card.setScaleY(1f);
-                    card.setTranslationY(0f);
-                }
+                animating = false;
+                resetPanelTransform();
             }
         }
 
-        @Override
         public void dismiss() {
-            if (dismissing) return;
+            if (!showing || dismissing) return;
             dismissing = true;
-            if (card == null || !isShowing()) {
-                doDismiss();
+            if (scrim == null || panel == null) {
+                detach();
                 return;
             }
             try {
+                animating = true;
+                scrim.animate().alpha(0f).setDuration(140)
+                        .setInterpolator(new DecelerateInterpolator()).start();
                 if (bottomSheet) {
-                    card.animate().alpha(0f)
-                            .translationY(Dimen.dp(card.getContext(), 24))
+                    panel.animate().alpha(0f)
+                            .translationY(Dimen.dp(ctx, 24) + imeShiftY)
                             .setDuration(140).setInterpolator(new DecelerateInterpolator())
-                            .withEndAction(this::doDismiss).start();
+                            .withEndAction(this::detach).start();
                 } else {
-                    card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f)
+                    panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f)
                             .setDuration(140).setInterpolator(new DecelerateInterpolator())
-                            .withEndAction(this::doDismiss).start();
+                            .withEndAction(this::detach).start();
                 }
             } catch (Throwable ignored) {
-                doDismiss();
+                detach();
             }
         }
 
         /** 跳过退场动画立即关闭（点击回调路径专用，见 Builder.dismissNow）。 */
         void dismissImmediately() {
+            if (!showing) return;
             dismissing = true;
-            if (card != null) {
-                try {
-                    card.animate().cancel();
-                } catch (Throwable ignored) {
-                }
+            if (scrim != null) {
+                try { scrim.animate().cancel(); } catch (Throwable ignored) {}
             }
-            doDismiss();
+            if (panel != null) {
+                try { panel.animate().cancel(); } catch (Throwable ignored) {}
+            }
+            detach();
         }
 
-        private void doDismiss() {
-            try {
-                super.dismiss();
-            } catch (Throwable ignored) {
+        private void detach() {
+            showing = false;
+            animating = false;
+            unregisterImeListener();
+            if (scrim != null && scrim.getParent() instanceof ViewGroup) {
+                ((ViewGroup) scrim.getParent()).removeView(scrim);
+            }
+            scrim = null;
+            DialogInterface.OnDismissListener l = dismissListener;
+            if (l != null) {
+                try { l.onDismiss(null); } catch (Throwable ignored) {}
+            }
+        }
+
+        private void resetPanelTransform() {
+            if (panel == null) return;
+            panel.setAlpha(1f);
+            panel.setScaleX(1f);
+            panel.setScaleY(1f);
+            panel.setTranslationY(imeShiftY);
+            if (scrim != null) scrim.setAlpha(1f);
+        }
+
+        // ---- 软键盘避让：键盘弹起时面板上移，保证输入框与按钮行可见可点 ----
+        // 浮层与宿主同窗，宿主未声明 windowSoftInputMode 时系统不会自动
+        // 为浮层避让；这里按窗口可见区高度差估算键盘高，居中弹窗上移
+        // 键盘高的一半、底部面板上移整个键盘高，键盘收起自动复位。
+
+        private void registerImeListener() {
+            if (decorView == null) return;
+            imeListener = () -> {
+                if (!showing || decorView == null || panel == null) return;
+                Rect r = new Rect();
+                decorView.getWindowVisibleDisplayFrame(r);
+                int kb = decorView.getHeight() - r.bottom;
+                float target = 0f;
+                if (kb > Dimen.dp(ctx, 100)) {
+                    target = bottomSheet ? -kb : -kb / 2f;
+                    if (!bottomSheet && panel.getHeight() > 0) {
+                        // 居中弹窗上移后顶边不得越过可见区顶部
+                        float maxShift = Math.max(0,
+                                (decorView.getHeight() - panel.getHeight()) / 2f - r.top);
+                        target = Math.max(target, -maxShift);
+                    }
+                }
+                if (Math.abs(target - imeShiftY) > 0.5f) {
+                    imeShiftY = target;
+                    if (!animating) applyImeShift();
+                }
+            };
+            ViewTreeObserver obs = decorView.getViewTreeObserver();
+            if (obs.isAlive()) {
+                obs.addOnGlobalLayoutListener(imeListener);
+            }
+        }
+
+        private void unregisterImeListener() {
+            if (decorView != null && imeListener != null) {
+                try {
+                    ViewTreeObserver obs = decorView.getViewTreeObserver();
+                    if (obs.isAlive()) {
+                        obs.removeOnGlobalLayoutListener(imeListener);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            imeListener = null;
+            imeShiftY = 0f;
+        }
+
+        private void applyImeShift() {
+            if (panel != null) {
+                panel.setTranslationY(imeShiftY);
+            }
+        }
+
+        /** 遮罩层：返回键在到达子 View 前先拦截（子 View 不消费 BACK 时亦然）。 */
+        private final class ScrimLayout extends FrameLayout {
+            ScrimLayout(Context c) {
+                super(c);
+            }
+
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent event) {
+                if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN
+                            && event.getRepeatCount() == 0 && cancelable) {
+                        dismiss();
+                    }
+                    return true; // 显示期间 BACK 一律由弹窗消费（不可取消时亦然，与旧 Dialog 一致）
+                }
+                return super.dispatchKeyEvent(event);
             }
         }
     }

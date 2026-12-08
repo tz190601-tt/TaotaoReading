@@ -22,10 +22,14 @@ import java.util.Set;
  * 新行 id 必大于全部存量行，故这 6 条天然排在播种时已有用户规则之后
  * 兜底——与当初规则包用 order 9001–9006 保证「最后执行」的语义等价。</p>
  *
- * <p>判重只认 name：用户已手动导入同名规则（哪怕已禁用）一律跳过，
- * 不重复插、不改其状态；用户在规则管理页可见、可禁用、可删除这 6 条。
- * 播种本身幂等（缺谁补谁），调用方另有 SharedPreferences 一次性标记，
- * 标记只在实际补齐后才置位，失败下次启动按名重试不会重复。</p>
+ * <p>判重口径（v2.2.1 起）：与全套内置规则包 {@link BuiltinRulePack}
+ * 统一为 (name, pattern) 组合——同组合（哪怕已禁用）即视为已有，
+ * 不重复插、不改其状态；同名但 pattern 不同的视为另一条（主包里
+ * 15 组重名规则正是靠 pattern 区分）。本包 6 条与主包 id 2001–2006
+ * 逐条 (name, pattern) 相同，主包播种后本包恒补 0 条；用户在规则
+ * 管理页可见、可禁用、可删除这 6 条。播种本身幂等（缺谁补谁），
+ * 调用方另有 SharedPreferences 一次性标记，标记只在实际补齐后才
+ * 置位，失败下次启动重试不会重复。</p>
  */
 public final class BuiltinCleanupRules {
 
@@ -62,24 +66,28 @@ public final class BuiltinCleanupRules {
     }
 
     /**
-     * 给定现有规则集合，按 name 算出缺失的待播种列表（保持内置顺序）；
-     * 已有同名（不论启用状态、不论 pattern）即视为已播种。null 安全。
+     * 给定现有规则集合，按 (name, pattern) 组合算出缺失的待播种列表
+     * （保持内置顺序）；已有同组合（不论启用状态）即视为已播种。null 安全。
      */
     public static List<ReplaceRule> missingFrom(List<ReplaceRule> existing) {
-        Set<String> names = new HashSet<String>();
+        Set<String> keys = new HashSet<String>();
         if (existing != null) {
             for (ReplaceRule r : existing) {
-                if (r != null && r.name != null) {
-                    names.add(r.name);
+                if (r != null) {
+                    keys.add(keyOf(r.name, r.pattern));
                 }
             }
         }
         List<ReplaceRule> out = new ArrayList<ReplaceRule>();
         for (ReplaceRule r : builtinRules()) {
-            if (!names.contains(r.name)) {
+            if (!keys.contains(keyOf(r.name, r.pattern))) {
                 out.add(r);
             }
         }
         return out;
+    }
+
+    private static String keyOf(String name, String pattern) {
+        return (name == null ? "" : name) + '' + (pattern == null ? "" : pattern);
     }
 }

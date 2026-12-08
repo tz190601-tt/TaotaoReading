@@ -44,6 +44,17 @@ public class TtsPlayer {
     private boolean ready = false;
     private boolean unavailable = false;
     private boolean destroyed = false;
+
+    // v2.2.1 引擎探测：不再只认系统默认引擎（国内 ROM 默认引擎常缺中文
+    // 语音数据，机上其他引擎可能支持）。逐个实例化全部引擎探测中文，
+    // 探测中的实例放 probeInstance，与正式播放用的 tts 分开管理；
+    // probeSeq 每次创建实例自增，未就绪就被 shutdown 的实例其迟到
+    // onInit 回调按序号丢弃。
+    private TextToSpeech probeInstance;
+    private int probeSeq = 0;
+    private List<String> probeQueue; // 尚未探测的引擎名（已排除默认引擎）
+    private int detectedEngineCount = -1; // -1=尚未枚举
+    private boolean noChineseEngine = false;
     private int generation = 0;
     private int state = STATE_IDLE;
 
@@ -61,15 +72,12 @@ public class TtsPlayer {
     public TtsPlayer(Context ctx, Listener listener) {
         this.appContext = ctx == null ? null : ctx.getApplicationContext();
         this.listener = listener;
-        try {
-            if (appContext == null) throw new IllegalStateException("context is null");
-            tts = new TextToSpeech(appContext, new TextToSpeech.OnInitListener() {
-                @Override public void onInit(int status) { handleInit(status); }
-            });
-        } catch (Throwable e) {
+        if (appContext == null) {
             unavailable = true;
-            postUnavailable("语音引擎初始化失败：" + errText(e));
+            postUnavailable("语音引擎初始化失败：context is null");
+            return;
         }
+        createEngine(null); // 先探默认引擎，onInit 里再枚举其余引擎排队
     }
 
     private static String errText(Throwable e) {
@@ -77,30 +85,123 @@ public class TtsPlayer {
         return m == null || m.isEmpty() ? "未知错误" : m;
     }
 
-    private void handleInit(int status) {
-        if (destroyed) {
-            // shutdown 已先行：迟到的初始化回调直接释放引擎、静默返回
-            if (tts != null) {
-                try { tts.shutdown(); } catch (Throwable ignored) {}
-                tts = null;
-            }
-            return;
-        }
-        if (status != TextToSpeech.SUCCESS || tts == null) {
-            unavailable = true;
-            postUnavailable("设备缺少中文语音数据或语音引擎不可用");
-            return;
-        }
+    /** 创建一个探测实例（engineName=null 为系统默认引擎）。 */
+    private void createEngine(final String engineName) {
+        final int seq = ++probeSeq;
         try {
-            int r = tts.setLanguage(Locale.SIMPLIFIED_CHINESE);
-            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                r = tts.setLanguage(Locale.CHINESE);
+            TextToSpeech.OnInitListener l = new TextToSpeech.OnInitListener() {
+                @Override public void onInit(int status) { handleEngineInit(seq, status); }
+            };
+            probeInstance = engineName == null
+                    ? new TextToSpeech(appContext, l)
+                    : new TextToSpeech(appContext, l, engineName);
+        } catch (Throwable e) {
+            // 该引擎实例都建不出来：视同不支持，继续探下一个
+            probeInstance = null;
+            main.post(new Runnable() {
+                @Override public void run() {
+                    if (seq == probeSeq && !destroyed) probeNext();
+                }
+            });
+        }
+    }
+
+    private void handleEngineInit(int seq, int status) {
+        if (seq != probeSeq) {
+            // 已被更新的探测取代：旧实例在切换时已 shutdown，迟到回调直接丢弃
+            return;
+        }
+        if (destroyed) {
+            // shutdown 已先行：迟到的初始化回调直接释放探测实例、静默返回
+            if (probeInstance != null) {
+                try { probeInstance.shutdown(); } catch (Throwable ignored) {}
+                probeInstance = null;
             }
-            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                unavailable = true;
-                postUnavailable("设备缺少中文语音数据，请到系统设置中安装中文语音后重试");
-                return;
+            return;
+        }
+        if (detectedEngineCount < 0) {
+            collectEngines();
+        }
+        if (status == TextToSpeech.SUCCESS && probeInstance != null
+                && chineseSupported(probeInstance)) {
+            tts = probeInstance;
+            probeInstance = null;
+            finishReady();
+            return;
+        }
+        probeNext();
+    }
+
+    /** 首次回调时枚举全部引擎：计数 + 把非默认引擎排进待探测队列。 */
+    private void collectEngines() {
+        probeQueue = new ArrayList<String>();
+        try {
+            List<TextToSpeech.EngineInfo> engines =
+                    probeInstance == null ? null : probeInstance.getEngines();
+            detectedEngineCount = engines == null ? 0 : engines.size();
+            String def = null;
+            try {
+                if (probeInstance != null) def = probeInstance.getDefaultEngine();
+            } catch (Throwable ignored) {}
+            if (engines != null) {
+                for (TextToSpeech.EngineInfo e : engines) {
+                    if (e != null && e.name != null && !e.name.equals(def)) {
+                        probeQueue.add(e.name);
+                    }
+                }
             }
+        } catch (Throwable e) {
+            detectedEngineCount = 0;
+        }
+    }
+
+    /** 释放当前探测实例，转探队列里的下一个；队列空了即全部引擎都不支持中文。 */
+    private void probeNext() {
+        if (destroyed) return;
+        if (probeInstance != null) {
+            try { probeInstance.shutdown(); } catch (Throwable ignored) {}
+            probeInstance = null;
+        }
+        if (probeQueue == null || probeQueue.isEmpty()) {
+            failNoChinese();
+            return;
+        }
+        createEngine(probeQueue.remove(0));
+    }
+
+    /**
+     * 中文可用性判定：接受 LANG_AVAILABLE 与 LANG_COUNTRY_AVAILABLE
+     * （含 VAR 变体级）——旧实现只认 setLanguage 的精确成功，国内 ROM
+     * 引擎常回报国家级可用而被误判。isLanguageAvailable 先行，
+     * setLanguage 实际落位成功才算数。
+     */
+    private boolean chineseSupported(TextToSpeech t) {
+        try {
+            int r = Math.max(t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE),
+                    t.isLanguageAvailable(Locale.CHINESE));
+            if (r < TextToSpeech.LANG_AVAILABLE) return false;
+            if (t.setLanguage(Locale.SIMPLIFIED_CHINESE) >= TextToSpeech.LANG_AVAILABLE) {
+                return true;
+            }
+            return t.setLanguage(Locale.CHINESE) >= TextToSpeech.LANG_AVAILABLE;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 全部引擎都不支持中文：置标志并给出带引擎数的现状文案（UI 层据此给「去设置」）。 */
+    private void failNoChinese() {
+        unavailable = true;
+        noChineseEngine = true;
+        int n = Math.max(0, detectedEngineCount);
+        postUnavailable(n == 0
+                ? "设备上未检测到语音引擎（共 0 个），请到系统文字转语音设置中安装语音引擎与中文语音数据后重试"
+                : "已检测设备上的 " + n + " 个语音引擎，均不支持中文（缺少中文语音数据），可到系统文字转语音设置中切换引擎或下载中文语音数据后重试");
+    }
+
+    /** 探测命中：给正式实例挂进度监听并走原就绪流程（回调 + 暂存 start 自动执行）。 */
+    private void finishReady() {
+        try {
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String utteranceId) { handleStart(utteranceId); }
                 @Override public void onDone(String utteranceId) { handleDone(utteranceId); }
@@ -141,7 +242,7 @@ public class TtsPlayer {
         rate = speechRate > 0 ? speechRate : 1.0f;
         if (!ready || tts == null) {
             if (unavailable) return;
-            // 尚未就绪：暂存，等 onInit 成功后由 handleInit 自动开始
+            // 尚未就绪：暂存，等引擎探测命中后由 finishReady 自动开始
             pendingSegments = new ArrayList<TtsSegmenter.Segment>(segs);
             pendingFrom = clampIndex(fromIndex, segs.size());
             pendingRate = rate;
@@ -258,11 +359,20 @@ public class TtsPlayer {
 
     public void shutdown() {
         destroyed = true;
+        probeSeq++; // 让在途的探测回调全部作废
         stop();
         try { if (tts != null) tts.shutdown(); } catch (Throwable ignored) {}
         tts = null;
+        try { if (probeInstance != null) probeInstance.shutdown(); } catch (Throwable ignored) {}
+        probeInstance = null;
         ready = false;
     }
+
+    /** 本次不可用是否属于「全部引擎都不支持中文」（UI 层据此给出去设置入口）。 */
+    public boolean isNoChineseEngine() { return noChineseEngine; }
+
+    /** 枚举到的引擎总数（-1=尚未枚举完成）。 */
+    public int getDetectedEngineCount() { return detectedEngineCount; }
 
     // ---------- 状态查询 ----------
 

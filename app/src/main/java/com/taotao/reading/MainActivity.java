@@ -33,6 +33,7 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
 import com.taotao.reading.util.BuiltinCleanupRules;
+import com.taotao.reading.util.BuiltinRulePack;
 import com.taotao.reading.util.ReplaceRuleMigration;
 
 import java.util.List;
@@ -60,6 +61,9 @@ public class MainActivity extends Activity {
 
     /** v1.7.0 一次性播种标记：6 条内置兜底净化规则已补齐。 */
     private static final String KEY_SEED_BUILTIN_CLEANUP = "seed_builtin_cleanup_rules_v170";
+
+    /** v2.2.1 一次性播种标记：全套内置净化规则包（1132 条）已补齐。 */
+    private static final String KEY_SEED_BUILTIN_RULEPACK = "seed_builtin_rulepack_v221";
 
     /**
      * v1.0.3 一次性迁移：旧版导入误入的 28 条标题/目录专用净化规则会搅乱正文，
@@ -92,14 +96,20 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * v1.7.0 一次性播种：把 {@link BuiltinCleanupRules} 的 6 条兜底净化规则补进
-     * replace_rules 表（汤面脚手架/星号乱码段清理，以前靠用户手动导入规则包）。
-     * 按 name 判重：已导入同名的跳过；追加插入使新行 id 最大，引擎按 id 升序
-     * 应用，故这 6 条天然排在存量规则之后兜底。Prefs 标记只在实际补齐后置位；
-     * 播种本身幂等，标记丢失重跑也不会重复插入。失败只记日志，下次启动重试。
+     * 内置净化规则播种（v1.7.0 的 6 条兜底 + v2.2.1 的全套规则包）：
+     * 顺序固定为先主包后清理包——清理 6 条与主包 id 2001–2006 逐条
+     * (name, pattern) 相同，恒在主包之后核对、通常补 0 条；万一用户
+     * 删过其中某条，清理播种会把它追加到最末位补回，兜底语义不变。
+     * 两套都按 (name, pattern) 组合判重：存量（含用户手动导入的同包
+     * 规则、改过启停态的）一律跳过不重复插，存量设备零增长。
+     * 追加插入使新行 id 最大，引擎按 id 升序应用，播种顺序即执行顺序。
+     * 各自的 Prefs 标记只在该套实际补齐后置位；播种本身幂等，标记
+     * 丢失重跑也不会重复插入。失败只记日志，下次启动重试。
      */
-    private void seedBuiltinCleanupRulesOnce() {
-        if (Prefs.getBool(this, KEY_SEED_BUILTIN_CLEANUP, false)) {
+    private void seedBuiltinRulesOnce() {
+        final boolean packDone = Prefs.getBool(this, KEY_SEED_BUILTIN_RULEPACK, false);
+        final boolean cleanupDone = Prefs.getBool(this, KEY_SEED_BUILTIN_CLEANUP, false);
+        if (packDone && cleanupDone) {
             return;
         }
         final Context appContext = getApplicationContext();
@@ -108,12 +118,25 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     ReplaceDao dao = new ReplaceDao(appContext);
-                    List<ReplaceRule> missing =
-                            BuiltinCleanupRules.missingFrom(dao.listAll());
-                    if (missing.isEmpty() || dao.insertAll(missing) == missing.size()) {
-                        Prefs.putBool(appContext, KEY_SEED_BUILTIN_CLEANUP, true);
-                    } else {
-                        Log.w(TAG, "内置净化规则播种未全部写入，将在下次启动重试");
+                    List<ReplaceRule> existing = dao.listAll();
+                    if (!packDone) {
+                        List<ReplaceRule> missing = BuiltinRulePack.missingFrom(existing);
+                        if (missing.isEmpty() || dao.insertAll(missing) == missing.size()) {
+                            Prefs.putBool(appContext, KEY_SEED_BUILTIN_RULEPACK, true);
+                            existing.addAll(missing);
+                        } else {
+                            Log.w(TAG, "全套内置净化规则播种未全部写入，将在下次启动重试");
+                            return; // 主包未齐先不播清理包，保证清理规则排在主包之后
+                        }
+                    }
+                    if (!cleanupDone) {
+                        List<ReplaceRule> missing =
+                                BuiltinCleanupRules.missingFrom(existing);
+                        if (missing.isEmpty() || dao.insertAll(missing) == missing.size()) {
+                            Prefs.putBool(appContext, KEY_SEED_BUILTIN_CLEANUP, true);
+                        } else {
+                            Log.w(TAG, "内置净化规则播种未全部写入，将在下次启动重试");
+                        }
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "内置净化规则播种失败，将在下次启动重试", e);
@@ -131,7 +154,7 @@ public class MainActivity extends Activity {
         // v1.1.2：注入 per-source Cookie 持久化（书源登录态，重启不丢）
         com.taotao.reading.ui.SourceLoginActivity.initCookieStore(this);
         migrateReplaceRulesOnce();
-        seedBuiltinCleanupRulesOnce();
+        seedBuiltinRulesOnce();
         setupEdgeToEdge();
 
         FrameLayout root = new FrameLayout(this);

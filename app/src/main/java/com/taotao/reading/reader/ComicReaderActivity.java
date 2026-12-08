@@ -1,7 +1,6 @@
 package com.taotao.reading.reader;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
@@ -163,8 +162,12 @@ public class ComicReaderActivity extends Activity {
         t.setText(text);
         t.setTextSize(14);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM),
-                dp(Design.SPACE_ITEM), dp(Design.SPACE_SM));
+        // v2.2.1：与文字阅读器同口径——强制单行不折行，横向 padding 收到
+        // SPACE_XS，防「上一话」等三字标签被均分窄钮挤折行
+        t.setSingleLine(true);
+        t.setMaxLines(1);
+        t.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM),
+                dp(Design.SPACE_XS), dp(Design.SPACE_SM));
         t.setTextColor(0xFFEDEDED);
         t.setClickable(true);
         return t;
@@ -264,6 +267,7 @@ public class ComicReaderActivity extends Activity {
             topBar.setup(blurTarget, true, true);
         } catch (Exception ignored) {
         }
+        topBar.setReaderBackingEnabled(true); // v2.2.1 菜单栏最低可读衬底（漫画恒深色纸面）
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
         topIn.setGravity(Gravity.CENTER_VERTICAL);
@@ -301,6 +305,7 @@ public class ComicReaderActivity extends Activity {
             bottomBar.setup(blurTarget, true, true);
         } catch (Exception ignored) {
         }
+        bottomBar.setReaderBackingEnabled(true); // v2.2.1 同上
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView prevB = btn("上一话");
@@ -905,7 +910,7 @@ public class ComicReaderActivity extends Activity {
             String t = chapters.get(i).title;
             items[i] = (t == null || t.isEmpty()) ? ("第 " + (i + 1) + " 话") : t;
         }
-        Dialog d = new GlassDialog.Builder(this)
+        GlassDialog.Handle d = new GlassDialog.Builder(this)
                 .title("目录（共 " + chapters.size() + " 话）")
                 .items(items, which -> {
                     if (which != chapterIndex) {

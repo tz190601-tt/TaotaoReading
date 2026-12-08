@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 
@@ -38,6 +39,15 @@ public class GlassBar extends BlurView {
     private LiquidGlassView liquidView;
     private LiquidHighlightView highlightView;
     private boolean liquidActive;
+
+    // v2.2.1 阅读器菜单栏最低可读衬底：宿主显式开启后，在玻璃采样层
+    // （BlurView 本体 / 液态层 + 高光层）之上、内容之下垫一层同色系半
+    // 透明衬底（浓度见 GlassHelper.READER_BAR_MIN_BACKING_ALPHA），保证
+    // tint 拉满后栏内文字在浅/深纸面上都不与正文叠读。默认关，主界面
+    // 等其他 GlassBar 使用方不受影响。
+    private boolean readerBacking;
+    private View backingView;
+    private GradientDrawable backingDrawable;
 
     public GlassBar(Context context) {
         super(context);
@@ -106,11 +116,62 @@ public class GlassBar extends BlurView {
                 highlightView.setVisibility(GONE);
             }
         }
+        // 采样层归属变了，衬底层下标口径随之变化，归位一次
+        ensureBacking();
     }
 
     /** 当前是否由液态玻璃层接管采样（供验收/排查）。 */
     public boolean isLiquidActive() {
         return liquidActive;
+    }
+
+    /**
+     * v2.2.1：开启/关闭阅读器菜单栏最低可读衬底（见字段注释）。
+     * setup 前后调用均可：setup 中的材质刷新会把衬底层归位到采样层之上。
+     */
+    public void setReaderBackingEnabled(boolean enabled) {
+        readerBacking = enabled;
+        if (setupDone) {
+            ensureBacking();
+            invalidate();
+        }
+    }
+
+    /** 当前是否已开启阅读器最低衬底（供验收/排查）。 */
+    public boolean isReaderBackingEnabled() {
+        return readerBacking;
+    }
+
+    /**
+     * 把衬底层维护到正确层位：液态接管时在液态层(0)+高光层(1)之上（下标 2），
+     * 否则在 BlurView 本体绘制之上、内容之下（下标 0；BlurView 的模糊画在
+     * 自身 draw 阶段，不占子 View 下标）。颜色/圆角随当前明暗与圆角刷新。
+     */
+    private void ensureBacking() {
+        if (!readerBacking) {
+            if (backingView != null && backingView.getParent() == this) {
+                removeView(backingView);
+            }
+            return;
+        }
+        if (backingView == null) {
+            backingDrawable = new GradientDrawable();
+            backingView = new View(getContext());
+            backingView.setClickable(false);
+            backingView.setFocusable(false);
+            backingView.setBackground(backingDrawable);
+        }
+        backingDrawable.setColor(GlassHelper.readerBarBackingColor(darkMode));
+        backingDrawable.setCornerRadius(cornerRadiusPx);
+        int idx = liquidActive ? 2 : 0;
+        if (backingView.getParent() != this) {
+            addView(backingView, Math.min(idx, getChildCount()),
+                    new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        } else if (indexOfChild(backingView) != idx) {
+            removeView(backingView);
+            addView(backingView, Math.min(idx, getChildCount()),
+                    new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
     }
 
     /** 设置圆角半径（像素）。顶栏贴边使用时传 0 即为直角。 */
@@ -193,6 +254,8 @@ public class GlassBar extends BlurView {
                 // 忽略：外观由 background 兜底
             }
         }
+        // 衬底颜色随明暗刷新（setDarkMode / setCornerRadius 都经此路）
+        ensureBacking();
     }
 
     @Override

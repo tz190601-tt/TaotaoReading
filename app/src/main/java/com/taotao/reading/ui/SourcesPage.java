@@ -142,19 +142,20 @@ public class SourcesPage extends PageView {
         root.addView(filterRow);
         refreshFilterChips();
 
-        // v1.9.0 书源体检入口：与导入按钮行同组织方式（横排 + 状态文案），
-        // 体检中按钮变「取消体检」，进度写在右侧文案里（已检 X/共 Y）
+        // v1.9.0 书源体检入口；v2.2.1 排版改纵向整行：按钮独占一行，
+        // 摘要/进度独占其下一整行小字——旧横排把摘要挤在按钮右侧窄条里
+        // 被迫换行两行（真机实证），整行排布后摘要有全宽可用
         LinearLayout healthRow = new LinearLayout(ctx);
-        healthRow.setOrientation(LinearLayout.HORIZONTAL);
-        healthRow.setGravity(Gravity.CENTER_VERTICAL);
+        healthRow.setOrientation(LinearLayout.VERTICAL);
         healthRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         healthBtn = Widgets.ghostButton(ctx, "书源体检");
         healthBtn.setOnClickListener(v -> onHealthButton());
-        healthRow.addView(healthBtn);
+        healthRow.addView(healthBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         healthStatus = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        hlp.leftMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
         healthRow.addView(healthStatus, hlp);
         root.addView(healthRow);
 
@@ -437,8 +438,15 @@ public class SourcesPage extends PageView {
         input.setHint("粘贴书源 JSON（单个对象或数组）");
         input.setTextSize(Design.TEXT_SUB);
         input.setTextColor(Design.textPrimary);
+        // v2.2.1：与净化规则粘贴导入框（ReplaceRulesActivity.showPasteImportDialog）
+        // 对齐三件套——原先缺 hint 色/背景/padding，hint 走默认白色在浅色
+        // 输入区底色上几乎看不见（真机实证）
+        input.setHintTextColor(Design.textTertiary);
         input.setMinLines(6);
         input.setGravity(Gravity.TOP | Gravity.START);
+        input.setBackground(Widgets.roundedBg(Design.surfaceAlt, Design.RADIUS_BUTTON, ctx));
+        int pad = Dimen.dp(ctx, Design.SPACE_ITEM);
+        input.setPadding(pad, pad, pad, pad);
         // content 直接传输入框：GlassDialog 统一负责内容边距，不再套 box 重复加 padding
         new GlassDialog.Builder(ctx)
                 .title("粘贴导入书源")
@@ -543,14 +551,16 @@ public class SourcesPage extends PageView {
 
     // ---------- 分组 ----------
 
-    /** 组头行数据。 */
+    /** 组头行数据（v2.2.1：补已启用数，组头副信息行展示「N 个 · 已启用 M」）。 */
     private static final class GroupHeader {
         final String group;
         final int count;
+        final int enabledCount;
 
-        GroupHeader(String group, int count) {
+        GroupHeader(String group, int count, int enabledCount) {
             this.group = group;
             this.count = count;
+            this.enabledCount = enabledCount;
         }
     }
 
@@ -602,7 +612,11 @@ public class SourcesPage extends PageView {
         }
         for (String g : order) {
             List<SourceDao.SourceRow> bucket = byGroup.get(g);
-            display.add(new GroupHeader(g, bucket.size()));
+            int enabledInGroup = 0;
+            for (SourceDao.SourceRow r : bucket) {
+                if (r.enabled) enabledInGroup++;
+            }
+            display.add(new GroupHeader(g, bucket.size(), enabledInGroup));
             if (!collapsedGroups.contains(g)) {
                 display.addAll(bucket);
             }
@@ -626,6 +640,7 @@ public class SourcesPage extends PageView {
 
     private static final class HeaderHolder {
         TextView label;
+        TextView meta;
         TextView arrow;
     }
 
@@ -676,16 +691,26 @@ public class SourcesPage extends PageView {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.cardBg(ctx, Design.surfaceAlt));
-                row.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP),
-                        Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_TOP));
+                // v2.2.1：组头卡片化口径与书源行统一（同 SPACE_ITEM 内边距），
+                // 信息改两行：组名 + 「N 个 · 已启用 M」副信息，不再只有组名加数量
+                int hp = Dimen.dp(ctx, Design.SPACE_ITEM);
+                row.setPadding(hp, hp, hp, hp);
                 row.setLayoutParams(new android.widget.AbsListView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 row.setClickable(true);
                 holder = new HeaderHolder();
+                LinearLayout texts = new LinearLayout(ctx);
+                texts.setOrientation(LinearLayout.VERTICAL);
                 holder.label = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
                 holder.label.setMaxLines(1);
                 holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                row.addView(holder.label, new LinearLayout.LayoutParams(
+                texts.addView(holder.label);
+                holder.meta = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                mlp.topMargin = Dimen.dp(ctx, 2);
+                texts.addView(holder.meta, mlp);
+                row.addView(texts, new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                 holder.arrow = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textSecondary, false);
                 holder.arrow.setGravity(Gravity.CENTER);
@@ -693,7 +718,8 @@ public class SourcesPage extends PageView {
                 row.setTag(holder);
             }
             boolean collapsed = collapsedGroups.contains(h.group);
-            holder.label.setText(h.group + "（" + h.count + " 个）");
+            holder.label.setText(h.group);
+            holder.meta.setText(h.count + " 个 · 已启用 " + h.enabledCount);
             holder.arrow.setText(collapsed ? "▸" : "▾");
             row.setOnClickListener(v -> toggleGroup(h.group));
             return row;

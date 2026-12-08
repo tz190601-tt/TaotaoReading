@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -132,7 +131,7 @@ public final class DownloadUi {
                 .cancelable(false)
                 .negative("取消下载", () -> BookDownloader.get().cancel());
         applyColors(b, colorsOrNull);
-        final Dialog dialog = b.build();
+        final GlassDialog.Handle dialog = b.build();
         dialog.show();
 
         BookDownloader.get().start(act, book, new BookDownloader.Listener() {

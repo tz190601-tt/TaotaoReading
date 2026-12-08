@@ -1,7 +1,6 @@
 package com.taotao.reading.ui;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -439,7 +438,7 @@ public class BookDetailActivity extends Activity {
 
     // ---------- 换源 ----------
     /** 不可取消的加载弹窗（ProgressBar + 文案）。 */
-    private Dialog loadingDialog(String msg) {
+    private GlassDialog.Handle loadingDialog(String msg) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
@@ -450,13 +449,13 @@ public class BookDetailActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
         box.addView(t, lp);
-        Dialog d = new GlassDialog.Builder(this).title("换源").content(box).cancelable(false).build();
+        GlassDialog.Handle d = new GlassDialog.Builder(this).title("换源").content(box).cancelable(false).build();
         d.show();
         return d;
     }
 
     private void onChangeSourceClicked() {
-        final Dialog loading = loadingDialog("正在搜索其他书源…");
+        final GlassDialog.Handle loading = loadingDialog("正在搜索其他书源…");
         final String bookName = name;
         final String bookAuthor = author;
         final String exclude = sourceUrl;
@@ -499,7 +498,7 @@ public class BookDetailActivity extends Activity {
             }
         };
         lv.setAdapter(ad);
-        final Dialog[] dlg = new Dialog[1];
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 if (dlg[0] != null) dlg[0].dismiss();
@@ -527,7 +526,7 @@ public class BookDetailActivity extends Activity {
             return;
         }
         // 已在书架：走与阅读页相同的切换落库逻辑
-        final Dialog loading = loadingDialog("正在切换书源…");
+        final GlassDialog.Handle loading = loadingDialog("正在切换书源…");
         App.io().execute(() -> {
             try {
                 Book shelf = bookDao.get(shelfBookId);

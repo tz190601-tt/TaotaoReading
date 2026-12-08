@@ -49,6 +49,25 @@ public final class GlassHelper {
      */
     public static final int GLASS_TINT_ALPHA = 0;
 
+    /**
+     * v2.2.1 阅读器菜单栏「最低可读衬底」alpha（约 65%）：仅 GlassBar 在
+     * 宿主显式开启阅读器衬底时生效（文字/漫画阅读器的顶/底/TTS 栏），
+     * 主界面底栏 GlassTabBar 与其余玻璃面仍走 {@link #GLASS_TINT_ALPHA}
+     * 全局拉满政策、不受影响。起因：tint=0 后菜单栏在白色纸面上衬底几乎
+     * 不可见，栏内文字直接压在正文首行上叠读（真机实证）；65% 的同色系
+     * 衬底叠加原有模糊/折射后，正文透印被压到不干扰阅读的程度，浅色纸面
+     * 用浅衬底+深字、深色纸面用深衬底+浅字，两种纸色下对比都成立。
+     * 想微调浓度只改这一处。
+     */
+    public static final int READER_BAR_MIN_BACKING_ALPHA = 0xA6;
+
+    /** 阅读器菜单栏最低衬底色：基色与定版 tint 同系（浅 #FAFAFA / 深 #121212），alpha 取最低衬底下限。 */
+    public static int readerBarBackingColor(boolean darkMode) {
+        int base = darkMode ? TINT_DARK : TINT_LIGHT;
+        return Color.argb(READER_BAR_MIN_BACKING_ALPHA,
+                Color.red(base), Color.green(base), Color.blue(base));
+    }
+
     /** 本机是否支持液态玻璃（API 33+ 的 RuntimeShader 链）。 */
     public static boolean liquidSupported() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;

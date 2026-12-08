@@ -1,8 +1,8 @@
 package com.taotao.reading.reader;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -180,7 +180,7 @@ public class ReaderActivity extends Activity {
     };
 
     // ---- 设置面板（v1.0.8 QQ 阅读式布局）控件引用：供面板内互相刷新 ----
-    private Dialog settingsDialog;
+    private GlassDialog.Handle settingsDialog;
     private SeekBar brightSeek;
     private CheckBox followBrightCheck;
     private TextView fontValueTv, fontEntryTv, eyeCareBtn, autoReadBtn, autoSpeedBtn;
@@ -240,7 +240,12 @@ public class ReaderActivity extends Activity {
     private TextView btn(String text) {
         TextView t = new TextView(this);
         t.setText(text); t.setTextSize(14); t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), dp(Design.SPACE_SM));
+        // v2.2.1：强制单行不折行 + 横向 padding 收到 SPACE_XS——原 12dp×2
+        // 横向 padding 下，底栏 7 个按钮均分后单钮净宽放不下「上一章」等
+        // 三字标签（14sp 三字约 42dp），真机上被挤折行/错位
+        t.setSingleLine(true);
+        t.setMaxLines(1);
+        t.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM), dp(Design.SPACE_XS), dp(Design.SPACE_SM));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
         t.setClickable(true);
         t.setBackground(pressFeedback());
@@ -320,6 +325,7 @@ public class ReaderActivity extends Activity {
         // 顶栏
         topBar = new GlassBar(this);
         try { topBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
+        topBar.setReaderBackingEnabled(true); // v2.2.1 菜单栏最低可读衬底
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
         topIn.setGravity(Gravity.CENTER_VERTICAL);
@@ -345,6 +351,7 @@ public class ReaderActivity extends Activity {
         // 底栏
         bottomBar = new GlassBar(this);
         try { bottomBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
+        bottomBar.setReaderBackingEnabled(true); // v2.2.1 同上
         LinearLayout botIn = new LinearLayout(this);
         botIn.setOrientation(LinearLayout.VERTICAL);
         // 进度信息行：章节名左对齐、百分比右对齐，统一 12sp 次级色
@@ -396,6 +403,7 @@ public class ReaderActivity extends Activity {
         // 朗读控制条：位置/边距仿 bottomBar，朗读时替代菜单栏显示
         ttsBar = new GlassBar(this);
         try { ttsBar.setup(blurTarget, settings.isDark(), true); } catch (Exception ignored) {}
+        ttsBar.setReaderBackingEnabled(true); // v2.2.1 同上（朗读条同为阅读器菜单栏）
         LinearLayout ttsIn = new LinearLayout(this);
         ttsIn.setOrientation(LinearLayout.VERTICAL);
         ttsIn.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_XS), dp(Design.SPACE_XS), 0);
@@ -985,6 +993,19 @@ public class ReaderActivity extends Activity {
         if (ttsPlayer != null) ttsPlayer.start(ttsSegments, from, TTS_RATES[ttsRateIdx]);
     }
 
+    /** 直达系统文字转语音设置页（切换默认引擎 / 下载中文语音数据）；个别 ROM 无此页时退回系统设置主页。 */
+    private void openTtsSettings() {
+        try {
+            // android.settings.TTS_SETTINGS（Settings.ACTION_TTS_SETTINGS 常量在当前 SDK jar 不可见，用字面量）
+            startActivity(new Intent("android.settings.TTS_SETTINGS"));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {}
+            Widgets.toast(this, "无法打开系统设置，请手动到设置中查找「文字转语音」");
+        }
+    }
+
     private void ensureTtsPlayer() {
         if (ttsPlayer != null) return;
         ttsPlayer = new TtsPlayer(this, new TtsPlayer.Listener() {
@@ -992,6 +1013,9 @@ public class ReaderActivity extends Activity {
                 // 起播已由 TtsPlayer 的暂存机制在就绪后自动执行，这里无需重复 start
             }
             @Override public void onUnavailable(String reason) {
+                // v2.2.1：「全部引擎都不支持中文」时先把标志读出来（释放后就没了），
+                // 弹窗给现状文案 + 「去设置」直达系统文字转语音设置页
+                boolean langIssue = ttsPlayer != null && ttsPlayer.isNoChineseEngine();
                 // 先释放并置空播放器：否则旧 player 永久处于 unavailable 态，
                 // 用户装好语音数据再点朗读也会被静默吞掉、本页朗读永久卡死
                 if (ttsPlayer != null) {
@@ -1001,8 +1025,18 @@ public class ReaderActivity extends Activity {
                 if (!alive()) return;
                 Widgets.toast(ReaderActivity.this, reason == null ? "朗读不可用" : reason);
                 try {
-                    GlassDialog.info(ReaderActivity.this, "朗读不可用",
-                            "设备未安装中文语音引擎或缺少语音数据，可到系统设置→语言与输入法→文字转语音中安装后重试");
+                    if (langIssue) {
+                        new GlassDialog.Builder(ReaderActivity.this)
+                                .title("朗读不可用")
+                                .message(reason == null
+                                        ? "设备上的语音引擎均不支持中文" : reason)
+                                .negative("去设置", () -> openTtsSettings())
+                                .positive("知道了", null)
+                                .show();
+                    } else {
+                        GlassDialog.info(ReaderActivity.this, "朗读不可用",
+                                "设备未安装中文语音引擎或缺少语音数据，可到系统设置→语言与输入法→文字转语音中安装后重试");
+                    }
                 } catch (Exception ignored) {}
                 ttsActive = false;
                 pendingTts = false;
@@ -1094,8 +1128,8 @@ public class ReaderActivity extends Activity {
         };
         lv.setAdapter(ad);
         lv.setSelection(chapterIndex);
-        // 组件 content 点击不自动关闭弹窗，用数组持有 Dialog 引用手动 dismiss
-        final Dialog[] dlg = new Dialog[1];
+        // 组件 content 点击不自动关闭弹窗，用数组持有弹窗句柄手动 dismiss
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 if (dlg[0] != null) dlg[0].dismiss();
@@ -1126,7 +1160,7 @@ public class ReaderActivity extends Activity {
     }
 
     /** 不可取消的加载弹窗（ProgressBar + 文案），返回 Dialog 供完成后 dismiss。 */
-    private Dialog loadingDialog(String title, String msg) {
+    private GlassDialog.Handle loadingDialog(String title, String msg) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
@@ -1137,7 +1171,7 @@ public class ReaderActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.leftMargin = dp(Design.SPACE_ITEM);
         box.addView(t, lp);
-        Dialog d = new GlassDialog.Builder(this)
+        GlassDialog.Handle d = new GlassDialog.Builder(this)
                 .title(title)
                 .content(box)
                 .cancelable(false)
@@ -1148,7 +1182,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showChangeSource() {
-        final Dialog loading = loadingDialog("换源", "正在搜索其他书源…");
+        final GlassDialog.Handle loading = loadingDialog("换源", "正在搜索其他书源…");
         final String name = book.name == null ? "" : book.name;
         final String author = book.author == null ? "" : book.author;
         final String exclude = book.sourceUrl;
@@ -1194,7 +1228,7 @@ public class ReaderActivity extends Activity {
             }
         };
         lv.setAdapter(ad);
-        final Dialog[] dlg = new Dialog[1];
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 if (dlg[0] != null) dlg[0].dismiss();
@@ -1210,7 +1244,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void doSwitchSource(final SourceChanger.Scored target) {
-        final Dialog loading = loadingDialog("换源", "正在切换书源…");
+        final GlassDialog.Handle loading = loadingDialog("换源", "正在切换书源…");
         final Book curBook = book;
         final List<Chapter> curChapters = chapters;
         final int curIndex = chapterIndex;
