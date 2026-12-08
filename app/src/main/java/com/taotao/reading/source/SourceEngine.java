@@ -969,11 +969,38 @@ public final class SourceEngine {
                     break; // 已访问过，防死循环
                 }
                 pages++;
-                Http.Response resp = fetchPage(src, current, "目录页");
-                lastResp = resp;
-                String body = resp.body == null ? "" : resp.body;
-                String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
-                        ? resp.finalUrl : current;
+                boolean firstPage = pages == 1;
+                // v2.2.8：第一页的 URL 选项决定是否走 WebView（见下）
+                CharsetDecider.UrlOptions pageOpt = firstPage
+                        ? CharsetDecider.parseUrlOptions(current) : null;
+                String body;
+                String baseUrl;
+                boolean viaWebView = false;
+                if (firstPage && pageOpt.webView) {
+                    // 选项声明 {"webView":true}：第一页直接用 WebView 抓取；
+                    // WebView 失败则回落普通抓取，不让兜底通道成为新的故障点
+                    WebViewFetcher.Result wv = tryWebViewFetch(src, pageOpt);
+                    if (wv != null) {
+                        viaWebView = true;
+                        body = wv.html;
+                        baseUrl = wv.finalUrl != null && !wv.finalUrl.isEmpty()
+                                ? wv.finalUrl : pageOpt.url;
+                        // WebView 抓取耗时可能吃掉大半 JS 预算，重解析前续满
+                        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
+                    } else {
+                        Http.Response resp = fetchPage(src, current, "目录页");
+                        lastResp = resp;
+                        body = resp.body == null ? "" : resp.body;
+                        baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                                ? resp.finalUrl : current;
+                    }
+                } else {
+                    Http.Response resp = fetchPage(src, current, "目录页");
+                    lastResp = resp;
+                    body = resp.body == null ? "" : resp.body;
+                    baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                            ? resp.finalUrl : current;
+                }
                 ctx.baseUrl = baseUrl;
                 Object root = prepareRoot(body, baseUrl, listRule);
                 if (root == null) {
@@ -983,17 +1010,35 @@ public final class SourceEngine {
                             + srcName(src) + " url=" + current);
                     break;
                 }
-                for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
-                    String title = AnalyzeRule.getString(ctx, item, nameRule);
-                    String url = resolve(baseUrl, AnalyzeRule.getString(ctx, item, urlRule));
-                    if (url.isEmpty() || !isNavigableChapterUrl(url)) {
-                        continue;
+                int sizeBefore = out.size();
+                String next = parseTocPage(ctx, root, baseUrl, listRule,
+                        nameRule, urlRule, nextRule, out);
+                if (shouldTryWebViewFallback(firstPage, viaWebView, sizeBefore, out.size())) {
+                    // v2.2.8 WebView 兜底：第一页普通抓取解析出 0 章（dm5 系
+                    // 真机只回约 30KB 变体空壳页、桌面 UA 亦无效）时，用设备
+                    // 真 Chromium 内核重抓同一 URL 再跑原解析。成功则以其
+                    // 结果（及分页游标）为准；失败/超时/仍为空则什么都不改：
+                    // 继续原分页流程，最终仍为空时抛的还是原「目录为空」
+                    // 异常（含 lastResp 的 v2.2.5 取证摘要，不被兜底改写）。
+                    WebViewFetcher.Result wv = tryWebViewFetch(src, pageOpt);
+                    if (wv != null) {
+                        String wvBase = wv.finalUrl != null && !wv.finalUrl.isEmpty()
+                                ? wv.finalUrl : pageOpt.url;
+                        ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
+                        Object wvRoot = prepareRoot(wv.html, wvBase, listRule);
+                        if (wvRoot != null) {
+                            List<TocItem> wvItems = new ArrayList<>();
+                            String wvNext = parseTocPage(ctx, wvRoot, wvBase, listRule,
+                                    nameRule, urlRule, nextRule, wvItems);
+                            if (!wvItems.isEmpty()) {
+                                log("fetchToc WebView 兜底成功（" + wvItems.size()
+                                        + " 章）: " + srcName(src) + " url=" + current);
+                                out.addAll(wvItems);
+                                ctx.baseUrl = wvBase;
+                                next = wvNext;
+                            }
+                        }
                     }
-                    out.add(new TocItem(title, url));
-                }
-                String next = "";
-                if (nextRule != null && !nextRule.trim().isEmpty()) {
-                    next = resolve(baseUrl, AnalyzeRule.getString(ctx, root, nextRule));
                 }
                 current = next;
             }
@@ -1017,6 +1062,68 @@ public final class SourceEngine {
                     + summarizeTocResponse(lastResp));
         }
         return out;
+    }
+
+    /**
+     * 解析一页目录（v2.2.8 从 fetchToc 循环体抽出，普通抓取与 WebView
+     * 兜底共用同一解析逻辑）：按 listRule 取条目、拼章节名/址追加到 out，
+     * 返回按 nextTocUrl 规则解出的下一页地址（无规则/无结果时返回 ""）。
+     */
+    private static String parseTocPage(RuleContext ctx, Object root, String baseUrl,
+                                       String listRule, String nameRule, String urlRule,
+                                       String nextRule, List<TocItem> out) {
+        for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
+            String title = AnalyzeRule.getString(ctx, item, nameRule);
+            String url = resolve(baseUrl, AnalyzeRule.getString(ctx, item, urlRule));
+            if (url.isEmpty() || !isNavigableChapterUrl(url)) {
+                continue;
+            }
+            out.add(new TocItem(title, url));
+        }
+        String next = "";
+        if (nextRule != null && !nextRule.trim().isEmpty()) {
+            next = resolve(baseUrl, AnalyzeRule.getString(ctx, root, nextRule));
+        }
+        return next;
+    }
+
+    /**
+     * WebView 兜底触发判定（v2.2.8，纯函数 JVM 可测）：只兜底第一页、
+     * 只兜底「普通抓取解析出 0 章」这一种情况；已由 WebView 直抓的页
+     * （webView 选项）不再重复兜底。分页/非空/其余链路零触发。
+     */
+    static boolean shouldTryWebViewFallback(boolean firstPage, boolean viaWebView,
+                                            int sizeBefore, int sizeAfter) {
+        return firstPage && !viaWebView && sizeBefore == sizeAfter;
+    }
+
+    /** WebView 抓取用的请求头：源 header 与 URL 选项 header 合并（与 fetchPage 同口径）。 */
+    static Map<String, String> tocWebViewHeaders(BookSource src,
+                                                 CharsetDecider.UrlOptions opt) {
+        Map<String, String> headers = parseHeader(src == null ? null : src.header);
+        if (opt != null) {
+            headers.putAll(opt.headers);
+        }
+        return headers;
+    }
+
+    /**
+     * 尝试 WebView 兜底抓取（v2.2.8）：任何失败（含 JVM/桩环境下的
+     * Android 运行时缺失）都收敛为 null，绝不让兜底通道的异常改写
+     * 调用方原有的结果与异常路径。
+     */
+    private static WebViewFetcher.Result tryWebViewFetch(
+            BookSource src, CharsetDecider.UrlOptions opt) {
+        if (opt == null || opt.url == null || opt.url.isEmpty()) {
+            return null;
+        }
+        try {
+            return WebViewFetcher.fetchHtml(opt.url, tocWebViewHeaders(src, opt),
+                    WebViewFetcher.DEFAULT_TIMEOUT_MS);
+        } catch (Throwable t) {
+            log("fetchToc WebView 兜底异常（已回退原流程）: " + t);
+            return null;
+        }
     }
 
     /**

@@ -50,6 +50,8 @@ public final class CharsetDecider {
         public String charset;
         public String method;
         public String body;
+        /** Legado 的 {"webView":true} 选项（v2.2.8）：该页需用 WebView 抓取。 */
+        public boolean webView;
         public Map<String, String> headers = new LinkedHashMap<>();
     }
 
@@ -84,6 +86,7 @@ public final class CharsetDecider {
             if (!b.isEmpty()) {
                 out.body = b;
             }
+            out.webView = Json.getBool(opt, "webView", false);
             Object headers = opt.get("headers");
             if (headers instanceof Map) {
                 @SuppressWarnings("unchecked")
@@ -101,6 +104,7 @@ public final class CharsetDecider {
             out.charset = null;
             out.method = null;
             out.body = null;
+            out.webView = false;
             out.headers.clear();
         }
         return out;
