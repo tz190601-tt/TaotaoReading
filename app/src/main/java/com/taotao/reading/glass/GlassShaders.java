@@ -19,6 +19,19 @@
  *  - In Compose the backdrop is captured into a graphics layer; here the
  *    backdrop is drawn by a plain View (see LiquidGlassView), so the
  *    "offset" uniform is (0, 0) and "size" is the glass view's own size.
+ *  - v2.2.3 deviation (only in gradSdRoundedRect): the verbatim Kyant code
+ *    normalizes max(cornerCoord, 0) unconditionally. On a full capsule
+ *    (cornerRadius == halfHeight, e.g. GlassTabBar) gradRadius resolves to
+ *    halfHeight, so along the horizontal center line between the two cap
+ *    centers cornerCoord == (negative, 0) and max() is the zero vector;
+ *    normalize((0,0)) is undefined (Skia yields NaN/0), the highlight
+ *    intensity collapses to 0 on exactly that row while it is ~0.707 on
+ *    the rows above/below — a 1px dark seam across the capsule's middle
+ *    (real-device verified, present only between the cap centers, absent
+ *    inside the caps where max() == (cx, 0)). The port therefore guards
+ *    the zero-length case with a vertical fallback gradient whose
+ *    |dot(grad, lightNormal)| equals the neighbouring rows' value, making
+ *    the field continuous. All other shader code remains verbatim.
  */
 package com.taotao.reading.glass;
 
@@ -48,7 +61,10 @@ public final class GlassShaders {
             "float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {\n" +
             "    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));\n" +
             "    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {\n" +
-            "        return sign(coord) * normalize(max(cornerCoord, 0.0));\n" +
+            "        float2 m = max(cornerCoord, 0.0);\n" +
+            "        float mLen = length(m);\n" +
+            "        if (mLen > 0.0) return sign(coord) * (m / mLen);\n" +
+            "        return float2(0.0, 1.0);\n" +
             "    } else {\n" +
             "        float gradX = step(cornerCoord.y, cornerCoord.x);\n" +
             "        return sign(coord) * float2(gradX, 1.0 - gradX);\n" +

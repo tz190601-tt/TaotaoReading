@@ -43,12 +43,17 @@ public class GlassPanelView extends FrameLayout {
     private float cornerRadiusPx;
 
     /**
-     * 面板捕获模糊半径（v2.2.2 视觉标杆校准）：比底栏/菜单栏的 20dp
-     * 更强。tint 已压到极淡（{@link GlassHelper#DIALOG_MIN_BACKING_ALPHA}），
-     * 弹窗文字的对比度主要靠这层强模糊把背后内容糊成平缓色面来保证；
-     * 33+ 的 lens 折射链与 31–32 的纯模糊链共用同一取值。
+     * 面板捕获模糊半径（v2.2.2 视觉标杆校准 30dp，v2.2.3 加到 36dp）：
+     * 比底栏/菜单栏的 20dp 更强。tint 已压到 0x08≈3%
+     * （{@link GlassHelper#DIALOG_MIN_BACKING_ALPHA}），弹窗文字的对比
+     * 度主要靠这层强模糊把背后内容糊成平缓色面来保证；模糊越强、背
+     * 后颜色越成片透出，越接近 HyperOS 播放卡「彩色雾」的观感。33+
+     * 的 lens 折射链与 31–32 的纯模糊链共用同一取值。折射参数
+     * （24dp/20dp，LiquidGlassView 定版）不动：折射只作用于边缘带，
+     * 加大只会让面板边缘的文字/图标采样变形更明显，与「透出背景色」
+     * 无关。
      */
-    private static final float PANEL_BLUR_RADIUS_DP = 30f;
+    private static final float PANEL_BLUR_RADIUS_DP = 36f;
 
     public GlassPanelView(Context context) {
         super(context);

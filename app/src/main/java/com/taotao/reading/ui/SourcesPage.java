@@ -98,6 +98,16 @@ public class SourcesPage extends PageView {
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
 
+        // v2.2.3 顶部入口区重整：标题/计数/说明、导入按钮行、筛选+体检
+        // 操作行、体检状态行全部收进同一个 header 容器（旧版是四个独立
+        // 容器各带一份左右 padding 与参差的上下 padding，行距不一、体检
+        // 按钮单独悬一行）。现在全区共用 header 的一对左右边距（与下方
+        // 列表卡片同为 SPACE_PAGE），行间统一 SPACE_ITEM 节奏：
+        //   标题 → 计数 → 说明 →（12dp）导入按钮行 →（12dp）操作行
+        //   （左：全部/文字/漫画 chips；右：书源体检）→（8dp）体检状态
+        // 操作行内 chips 与体检按钮同高同基线：体检按钮改用与 chip 相同
+        // 的字号/内距胶囊样式（旧 ghostButton 高 43dp、chip 仅 28dp，
+        // 同行必然高低错位），靠右对齐、主文字色与筛选 chip 区分。
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
@@ -110,54 +120,59 @@ public class SourcesPage extends PageView {
 
         LinearLayout buttons = new LinearLayout(ctx);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         TextView fileBtn = Widgets.primaryButton(ctx, "从文件导入");
         fileBtn.setOnClickListener(v -> startFileImport());
         TextView pasteBtn = Widgets.ghostButton(ctx, "粘贴导入");
         pasteBtn.setOnClickListener(v -> showPasteDialog());
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        b2.leftMargin = Dimen.dp(ctx, Design.HEADER_TOP);
+        b2.leftMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
         buttons.addView(fileBtn, b1);
         buttons.addView(pasteBtn, b2);
-        root.addView(buttons);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        header.addView(buttons, blp);
 
-        // v2.2.0 类型筛选行：全部 / 文字 / 漫画 三个胶囊 chip，单选切换；
-        // 漫画源导入后可单独筛出来核对数量与启用状态，不用在长列表里翻
-        LinearLayout filterRow = new LinearLayout(ctx);
-        filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        filterRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
+        // 操作行：左 = 类型筛选 chips（v2.2.0：全部/文字/漫画 单选切换，
+        // 漫画源可单独筛出核对）；右 = 书源体检入口（v1.9.0）
+        LinearLayout actionRow = new LinearLayout(ctx);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
         filterAllBtn = filterChip(ctx, "全部", 0);
         filterTextBtn = filterChip(ctx, "文字", 1);
         filterComicBtn = filterChip(ctx, "漫画", 2);
-        filterRow.addView(filterAllBtn);
+        actionRow.addView(filterAllBtn);
         LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         f2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        filterRow.addView(filterTextBtn, f2);
+        actionRow.addView(filterTextBtn, f2);
         LinearLayout.LayoutParams f3 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         f3.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        filterRow.addView(filterComicBtn, f3);
-        root.addView(filterRow);
+        actionRow.addView(filterComicBtn, f3);
+        actionRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+        healthBtn = Widgets.text(ctx, "书源体检", Design.TEXT_SUB, Design.textPrimary, false);
+        healthBtn.setGravity(Gravity.CENTER);
+        healthBtn.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 5), Dimen.dp(ctx, 14), Dimen.dp(ctx, 5));
+        healthBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
+        healthBtn.setClickable(true);
+        healthBtn.setOnClickListener(v -> onHealthButton());
+        actionRow.addView(healthBtn);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        header.addView(actionRow, alp);
         refreshFilterChips();
 
-        // v1.9.0 书源体检入口；v2.2.1 排版改纵向整行：按钮独占一行，
-        // 摘要/进度独占其下一整行小字——旧横排把摘要挤在按钮右侧窄条里
-        // 被迫换行两行（真机实证），整行排布后摘要有全宽可用
-        LinearLayout healthRow = new LinearLayout(ctx);
-        healthRow.setOrientation(LinearLayout.VERTICAL);
-        healthRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
-        healthBtn = Widgets.ghostButton(ctx, "书源体检");
-        healthBtn.setOnClickListener(v -> onHealthButton());
-        healthRow.addView(healthBtn, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 体检摘要/进度行：无内容时 GONE 不占位（旧版空行也留着一行高，
+        // 入口区显空荡）；有体检结果/进行中时才出现，全宽单行
         healthStatus = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+        healthStatus.setVisibility(GONE);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        healthRow.addView(healthStatus, hlp);
-        root.addView(healthRow);
+        header.addView(healthStatus, hlp);
 
         list = new ListView(ctx);
         list.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
@@ -198,6 +213,13 @@ public class SourcesPage extends PageView {
     }
 
     /** 类型筛选 chip：点击切换筛选并重建展示列表（筛选状态不持久化，页面重建回「全部」）。 */
+    /** 体检状态行统一入口：空文案时 GONE 不占位，非空时显示（v2.2.3）。 */
+    private void setHealthStatus(String text) {
+        if (healthStatus == null) return;
+        healthStatus.setText(text);
+        healthStatus.setVisibility(text == null || text.isEmpty() ? GONE : VISIBLE);
+    }
+
     private TextView filterChip(Context ctx, String label, final int filter) {
         TextView t = Widgets.text(ctx, label, Design.TEXT_SUB, Design.textSecondary, false);
         t.setGravity(Gravity.CENTER);
@@ -264,7 +286,7 @@ public class SourcesPage extends PageView {
                 long enabled = all.stream().filter(r -> r.enabled).count();
                 countText.setText(ComicLabels.sourceCountLine(all.size(), comicTotal, enabled));
                 if (!healthRunning.get()) {
-                    healthStatus.setText(healthSummaryText(all));
+                    setHealthStatus(healthSummaryText(all));
                 }
                 emptyView.setVisibility(all.isEmpty() ? VISIBLE : GONE);
                 list.setVisibility(all.isEmpty() ? GONE : VISIBLE);
@@ -316,7 +338,7 @@ public class SourcesPage extends PageView {
     private void onHealthButton() {
         if (healthRunning.get()) {
             healthCancel.set(true);
-            healthStatus.setText("正在取消体检…");
+            setHealthStatus("正在取消体检…");
             return;
         }
         final Context ctx = getContext();
@@ -333,7 +355,7 @@ public class SourcesPage extends PageView {
         healthCancel.set(false);
         healthRunning.set(true);
         healthBtn.setText("取消体检");
-        healthStatus.setText("体检中… 已检 0/共 " + targets.size());
+        setHealthStatus("体检中… 已检 0/共 " + targets.size());
         App.io().execute(() -> {
             List<SourceHealthChecker.Result> results = SourceHealthChecker.check(
                     targets,
@@ -341,7 +363,7 @@ public class SourcesPage extends PageView {
                         // v2.0.1：补 attach 守卫，与本页 reload 回调同口径，
                         // 防宿主销毁后对游离 View 改文案
                         if (isAttachedToWindow() && healthRunning.get() && !healthCancel.get()) {
-                            healthStatus.setText("体检中… 已检 " + done + "/共 " + total);
+                            setHealthStatus("体检中… 已检 " + done + "/共 " + total);
                         }
                     }),
                     healthCancel);

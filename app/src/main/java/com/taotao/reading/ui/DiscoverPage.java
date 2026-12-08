@@ -22,6 +22,7 @@ import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SearchRanker;
+import com.taotao.reading.source.SearchRelevance;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.source.SourceHealth;
 import com.taotao.reading.util.App;
@@ -85,6 +86,31 @@ public class DiscoverPage extends PageView {
     /** 每次 refreshExplore 自增；后台结果回主线程填充前比对，过期结果直接丢弃。 */
     private int exploreRefreshSeq;
     private final List<SearchBook> results = new ArrayList<>();
+    /**
+     * 列表实际渲染行（v2.2.3）：元素为 SearchBook 或 GroupHeader。搜索
+     * 模式下按 SearchRelevance 分组（书本组在前、漫画组紧随）并插入
+     * 分组标题行；其余模式与 results 一一对应。results 仍是唯一事实
+     * 源（计数/汇总/去重都以它为准），本表只在每次 notify 前由
+     * rebuildDisplayRows() 从 results 重建，两者计数口径天然一致。
+     */
+    private final List<Object> displayRows = new ArrayList<>();
+    /** 搜索结果分段筛选（v2.2.3）：0=全部 1=只看书本 2=只看漫画。 */
+    private int groupFilter = 0;
+    private LinearLayout groupFilterRow;
+    private TextView groupAllChip;
+    private TextView groupTextChip;
+    private TextView groupComicChip;
+
+    /** 分组标题行数据（书本/漫画 + 本组计数）。 */
+    private static final class GroupHeader {
+        final boolean comic;
+        final int count;
+
+        GroupHeader(boolean comic, int count) {
+            this.comic = comic;
+            this.count = count;
+        }
+    }
     /** 已收录结果的去重 key 集合，与 results 同步增清（搜索汇聚与分类分页共用）。 */
     private final Set<String> resultKeys = new HashSet<>();
     private ResultAdapter adapter;
@@ -193,6 +219,29 @@ public class DiscoverPage extends PageView {
         statusRow.addView(backToBrowseBtn, bbLp);
         root.addView(statusRow);
 
+        // 搜索分组分段筛选（v2.2.3）：全部 / 书本 N / 漫画 N，仅搜索模式
+        // 且两类结果都有时显示（refreshGroupFilterRow 控制）。默认「全
+        // 部」视图里漫画组紧跟书本组、带分组标题，不再被埋在几百条文字
+        // 结果后面；点「漫画 N」可一步只看漫画。计数与分组标题、汇总行
+        // 同源（都数 results），不会对不上。
+        groupFilterRow = new LinearLayout(ctx);
+        groupFilterRow.setOrientation(LinearLayout.HORIZONTAL);
+        groupFilterRow.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SM), padH, 0);
+        groupFilterRow.setVisibility(GONE);
+        groupAllChip = groupFilterChip(ctx, 0);
+        groupTextChip = groupFilterChip(ctx, 1);
+        groupComicChip = groupFilterChip(ctx, 2);
+        groupFilterRow.addView(groupAllChip);
+        LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        g2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        groupFilterRow.addView(groupTextChip, g2);
+        LinearLayout.LayoutParams g3 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        g3.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        groupFilterRow.addView(groupComicChip, g3);
+        root.addView(groupFilterRow);
+
         // 内容切换区：占满 statusRow 以下的剩余空间，浏览态与结果态二选一显示。
         // 旧布局把 wrap_content 的 exploreBox 与 weight=1 的 resultList 直接并列在纵向
         // LinearLayout 里，入口多时 exploreBox 先量到巨大高度、把 resultList 压到 0 高，
@@ -220,7 +269,13 @@ public class DiscoverPage extends PageView {
         resultList.setClipToPadding(false);
         adapter = new ResultAdapter(ctx);
         resultList.setAdapter(adapter);
-        resultList.setOnItemClickListener((p, v, pos, id) -> openDetail(results.get(pos)));
+        resultList.setOnItemClickListener((p, v, pos, id) -> {
+            // v2.2.3：列表渲染的是 displayRows（可能含分组标题行），
+            // 点击按行类型分发，标题行 isEnabled=false 本就不会触发
+            if (pos < 0 || pos >= displayRows.size()) return;
+            Object item = displayRows.get(pos);
+            if (item instanceof SearchBook) openDetail((SearchBook) item);
+        });
         resultList.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(android.widget.AbsListView view, int state) {
@@ -264,6 +319,113 @@ public class DiscoverPage extends PageView {
         if (resultList != null) resultList.setVisibility(GONE);
         if (exploreScroll != null) exploreScroll.setVisibility(VISIBLE);
         if (backToBrowseBtn != null) backToBrowseBtn.setVisibility(GONE);
+        refreshGroupFilterRow();
+    }
+
+    // ---------- 搜索结果分组（v2.2.3） ----------
+
+    /** 分段筛选 chip：样式与书源页筛选 chip 同款（选中 = accent 实底白字）。 */
+    private TextView groupFilterChip(Context ctx, final int filter) {
+        TextView t = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 5), Dimen.dp(ctx, 14), Dimen.dp(ctx, 5));
+        t.setClickable(true);
+        t.setOnClickListener(v -> {
+            if (groupFilter == filter) return;
+            groupFilter = filter;
+            notifyResultsChanged();
+            if (resultList != null) resultList.setSelection(0);
+        });
+        return t;
+    }
+
+    private int countByType(boolean comic) {
+        int n = 0;
+        for (SearchBook b : results) {
+            if (SearchRelevance.isComic(b) == comic) n++;
+        }
+        return n;
+    }
+
+    /**
+     * 分段筛选行显隐与计数：仅「搜索模式 + 两类结果都有」时显示。计数
+     * 直接数 results，与分组标题、finishSearch 汇总行同源。
+     */
+    private void refreshGroupFilterRow() {
+        if (groupFilterRow == null) return;
+        boolean show = mode == Mode.SEARCH && !results.isEmpty()
+                && countByType(false) > 0 && countByType(true) > 0;
+        groupFilterRow.setVisibility(show ? VISIBLE : GONE);
+        if (!show) return;
+        groupAllChip.setText("全部 " + results.size());
+        groupTextChip.setText("书本 " + countByType(false));
+        groupComicChip.setText("漫画 " + countByType(true));
+        TextView[] chips = {groupAllChip, groupTextChip, groupComicChip};
+        for (int i = 0; i < chips.length; i++) {
+            boolean selected = groupFilter == i;
+            chips[i].setBackground(Widgets.roundedBg(
+                    selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL, getContext()));
+            chips[i].setTextColor(selected ? 0xFFFFFFFF : Design.textSecondary);
+        }
+    }
+
+    /**
+     * 从 results 重建渲染行。非搜索模式：与 results 一一对应（分类浏览
+     * 不分组、不加标题）。搜索模式：results 已由 applySearchGrouping
+     * 排成「书本组（相关性序）+ 漫画组（相关性序）」；「全部」视图在两
+     * 组之间插分组标题行，单组时不插（无对照组、标题是噪声）；分段筛
+     * 选时只留所选组、不插标题（chip 已标明在看哪组）。
+     */
+    private void rebuildDisplayRows() {
+        displayRows.clear();
+        if (mode != Mode.SEARCH || groupFilter != 0) {
+            boolean wantComic = groupFilter == 2;
+            for (SearchBook b : results) {
+                if (mode == Mode.SEARCH && groupFilter != 0
+                        && SearchRelevance.isComic(b) != wantComic) continue;
+                displayRows.add(b);
+            }
+        } else {
+            int textCount = countByType(false);
+            int comicCount = countByType(true);
+            boolean grouped = textCount > 0 && comicCount > 0;
+            boolean textHeaderDone = false;
+            boolean comicHeaderDone = false;
+            for (SearchBook b : results) {
+                boolean comic = SearchRelevance.isComic(b);
+                if (grouped && !comic && !textHeaderDone) {
+                    displayRows.add(new GroupHeader(false, textCount));
+                    textHeaderDone = true;
+                }
+                if (grouped && comic && !comicHeaderDone) {
+                    displayRows.add(new GroupHeader(true, comicCount));
+                    comicHeaderDone = true;
+                }
+                displayRows.add(b);
+            }
+        }
+        refreshGroupFilterRow();
+    }
+
+    /** 统一刷新出口：先重建渲染行再通知适配器（所有结果变更都走这里）。 */
+    private void notifyResultsChanged() {
+        rebuildDisplayRows();
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    /**
+     * 搜索结果分组重排（v2.2.3，取代 v2.1.0 的 partitionComicsLast）：
+     * 按 SearchRelevance 拆书本/漫画两组、组内按相关性五级稳定排序后
+     * 写回 results（书本组在前、漫画组紧随）。组内同级保持 SearchRanker
+     * 已排好的登录层级/源优先级次序。
+     */
+    private void applySearchGrouping() {
+        if (results.size() < 2) return;
+        List<SearchRelevance.Group> groups = SearchRelevance.groupByType(results, searchKeyword);
+        results.clear();
+        for (SearchRelevance.Group g : groups) {
+            results.addAll(g.items);
+        }
     }
 
     // ---------- 结果去重 ----------
@@ -476,7 +638,7 @@ public class DiscoverPage extends PageView {
         exploreLoading = false;
         searchToken++; // 作废在途的搜索 / 上一分类回调
         clearResults();
-        adapter.notifyDataSetChanged();
+        notifyResultsChanged();
         loadExplorePage(1);
     }
 
@@ -516,7 +678,7 @@ public class DiscoverPage extends PageView {
                     return;
                 }
                 int added = addUniqueResults(f); // 分页追加同样去重，整页都是重复项时不算结束
-                if (added > 0) adapter.notifyDataSetChanged();
+                if (added > 0) notifyResultsChanged();
                 explorePage = page;
                 statusText.setText(src.bookSourceName + " · " + kind.title
                         + " — 已加载 " + results.size() + " 本，滑动到底加载更多");
@@ -593,8 +755,9 @@ public class DiscoverPage extends PageView {
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
         final int token = searchToken; // doSearch 已递增并捕获校验，此处沿用同一 token
+        groupFilter = 0; // v2.2.3：新一轮搜索回到「全部」分段
         clearResults();
-        adapter.notifyDataSetChanged();
+        notifyResultsChanged();
         progress.setVisibility(VISIBLE);
         statusText.setText("正在从 " + sources.size() + " 个书源搜索…"
                 + (skippedDead > 0 ? "（已跳过 " + skippedDead + " 个失效源）" : ""));
@@ -653,8 +816,8 @@ public class DiscoverPage extends PageView {
                         // v1.1.3（C 组）：流式排序——每批并入立即按相关性+
                         // 登录层级重排再刷新，精确匹配到达即置顶，不等收尾
                         SearchRanker.sortForSearch(results, keyword, tierLookup);
-                        partitionComicsLast();
-                        adapter.notifyDataSetChanged();
+                        applySearchGrouping();
+                        notifyResultsChanged();
                     }
                     if (finished >= sources.size()) {
                         if (searchDone.compareAndSet(false, true)) {
@@ -708,8 +871,8 @@ public class DiscoverPage extends PageView {
             // v1.1.3：改走 sortForSearch 全量键（相关性 → 登录层级 →
             // 精确档频次 / 包含档名长），与流式排序口径一致。
             SearchRanker.sortForSearch(results, searchKeyword, searchTierLookup);
-            partitionComicsLast();
-            adapter.notifyDataSetChanged();
+            applySearchGrouping();
+            notifyResultsChanged();
         }
         if (results.isEmpty()) {
             if (failedCount >= total) {
@@ -728,38 +891,6 @@ public class DiscoverPage extends PageView {
             }
             statusText.setText(sb.toString());
         }
-    }
-
-    /**
-     * 类型分流（v2.1.0）：漫画源（bookSourceType=2）的结果稳定排到文字
-     * 结果之后，两类不混排；组内相对顺序保持排序结果不变（稳定分区）。
-     */
-    private void partitionComicsLast() {
-        boolean hasComic = false;
-        boolean hasText = false;
-        for (SearchBook b : results) {
-            if (b.sourceType == 2) {
-                hasComic = true;
-            } else {
-                hasText = true;
-            }
-        }
-        if (!hasComic || !hasText) {
-            return;
-        }
-        List<SearchBook> ordered = new ArrayList<>(results.size());
-        for (SearchBook b : results) {
-            if (b.sourceType != 2) {
-                ordered.add(b);
-            }
-        }
-        for (SearchBook b : results) {
-            if (b.sourceType == 2) {
-                ordered.add(b);
-            }
-        }
-        results.clear();
-        results.addAll(ordered);
     }
 
     private void openDetail(SearchBook b) {
@@ -783,12 +914,38 @@ public class DiscoverPage extends PageView {
 
         ResultAdapter(Context ctx) { this.ctx = ctx; }
 
-        @Override public int getCount() { return results.size(); }
-        @Override public Object getItem(int position) { return results.get(position); }
+        // v2.2.3：渲染行 = displayRows（搜索分组时含标题行），两种行型
+        @Override public int getCount() { return displayRows.size(); }
+        @Override public Object getItem(int position) { return displayRows.get(position); }
         @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int position) {
+            return displayRows.get(position) instanceof GroupHeader ? 1 : 0;
+        }
+        @Override public boolean isEnabled(int position) {
+            return displayRows.get(position) instanceof SearchBook;
+        }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            if (getItemViewType(position) == 1) {
+                // 分组标题行：纯文字段落头（不套卡片底，与书卡区分），
+                // 文案「书本 268」「漫画 12」，计数与汇总行同源
+                GroupHeader h = (GroupHeader) displayRows.get(position);
+                TextView t;
+                if (convertView == null) {
+                    t = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textPrimary, true);
+                    t.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                    int pv = Dimen.dp(ctx, Design.SPACE_XS);
+                    t.setPadding(0, pv, 0, pv);
+                } else {
+                    t = (TextView) convertView;
+                }
+                t.setText((h.comic ? "漫画 " : "书本 ") + h.count);
+                return t;
+            }
             LinearLayout row;
             TextView name, meta, last;
             if (convertView == null) {
@@ -850,7 +1007,7 @@ public class DiscoverPage extends PageView {
                 meta = (TextView) row.findViewWithTag("meta");
                 last = (TextView) row.findViewWithTag("last");
             }
-            SearchBook b = results.get(position);
+            SearchBook b = (SearchBook) displayRows.get(position);
             boolean comic = ComicLabels.isComicType(b.sourceType);
             CoverView cover = (CoverView) row.findViewWithTag("cover");
             TextView tag = (TextView) row.findViewWithTag("tag");

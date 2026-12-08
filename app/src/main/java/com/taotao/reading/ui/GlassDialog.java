@@ -148,11 +148,11 @@ public final class GlassDialog {
             GlassPanelView panel = new GlassPanelView(ctx);
             panel.setCornerRadiusPx(radiusPx);
             int s = surface();
-            // 玻璃捕获生效（31+）时 tint 只留极淡着色（v2.2.2 视觉标杆
-            // 校准：DIALOG_MIN_BACKING_ALPHA≈8%，向全局 tint=0 政策靠拢，
-            // 不再借阅读器栏的 0xA6——真机实证 65% 衬底把玻璃采样盖成
-            // 实心白卡；文字对比度改由面板 30dp 强模糊保证）；无捕获
-            // （<31）时 tint 即旧卡面全 alpha
+            // 玻璃捕获生效（31+）时 tint 只留极淡着色：DIALOG_MIN_
+            // BACKING_ALPHA 已由 v2.2.2 的 0x14 在 v2.2.3 再降到 0x08，
+            // 向全局 tint=0 政策靠拢，不借阅读器栏的 0xA6（真机实证
+            // 65% 衬底把玻璃采样盖成实心白卡）；文字对比度改由面板
+            // 36dp 强模糊保证。无捕获（<31）时 tint 即旧卡面全 alpha
             int tintAlpha = panel.hasGlassCapture()
                     ? GlassHelper.DIALOG_MIN_BACKING_ALPHA
                     : (Design.dark ? 0xE8 : 0xF0);
