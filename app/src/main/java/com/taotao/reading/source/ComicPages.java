@@ -1,9 +1,11 @@
 package com.taotao.reading.source;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -208,6 +210,106 @@ public final class ComicPages {
             return b + "/" + r + suffix;
         }
         return b.substring(0, lastSlash + 1) + r + suffix;
+    }
+
+    /**
+     * 给图片 URL 补上请求头选项后缀（Legado 的 {@code ,{选项JSON}} 形态），
+     * 供图片加载器抓取时透传——漫画图片 CDN（如 dm5 系 cdndm5）普遍校验
+     * Referer：无 Referer 直接回 403 空体，真机表现为每页「加载失败」；
+     * 书源 header（UA/Cookie 等）同理只在页面抓取时带、图片请求不带也会
+     * 被部分站点拦。此前提取出的图片 URL 多为裸地址，两样都不带。
+     *
+     * <p>合并口径：URL 自带选项的 headers 优先（规则作者意图），书源
+     * header 次之；Referer 两处都没有时才用 {@code referer} 参数——即图片
+     * 所在章节页地址（浏览器语义下图片请求应带的来源页；注意不能用详情
+     * 页：cdndm5 实测详情页 Referer 同样 403，章节页与站点根才放行）。
+     * data:/file:// 本地/内嵌图不处理；无任何可加 header 时原样返回。</p>
+     */
+    public static String withRequestHeaders(String url, String referer,
+                                            Map<String, String> sourceHeaders) {
+        if (url == null) {
+            return null;
+        }
+        String u = url.trim();
+        if (u.isEmpty() || u.startsWith("data:") || u.startsWith("file://")) {
+            return url;
+        }
+        CharsetDecider.UrlOptions opt = CharsetDecider.parseUrlOptions(u);
+        Map<String, String> merged = new LinkedHashMap<>();
+        if (sourceHeaders != null) {
+            for (Map.Entry<String, String> e : sourceHeaders.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    merged.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        merged.putAll(opt.headers);
+        if (referer != null && !referer.trim().isEmpty()
+                && !hasHeader(merged, "Referer")) {
+            merged.put("Referer", referer.trim());
+        }
+        if (merged.isEmpty()) {
+            return url;
+        }
+        StringBuilder sb = new StringBuilder(opt.url);
+        sb.append(",{\"headers\":{");
+        boolean first = true;
+        for (Map.Entry<String, String> e : merged.entrySet()) {
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append('"').append(jsonEscape(e.getKey())).append("\":\"")
+                    .append(jsonEscape(e.getValue())).append('"');
+        }
+        sb.append('}');
+        if (opt.charset != null && !opt.charset.isEmpty()) {
+            sb.append(",\"charset\":\"").append(jsonEscape(opt.charset)).append('"');
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    /** header 名大小写不敏感存在性判定（HTTP 头名不区分大小写）。 */
+    private static boolean hasHeader(Map<String, String> headers, String name) {
+        for (String k : headers.keySet()) {
+            if (k != null && k.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** JSON 字符串转义（只处理拼选项 JSON 需要的字符）。 */
+    private static String jsonEscape(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':
+                    sb.append("\\\"");
+                    break;
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+            }
+        }
+        return sb.toString();
     }
 
     private static String stripQuotes(String s) {

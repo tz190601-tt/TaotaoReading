@@ -1,7 +1,9 @@
 package com.taotao.reading.source;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * ComicPages 单测（v2.1.0）：图片清单互转（join/split）、三种规则产物
@@ -93,6 +95,52 @@ public final class ComicPagesTest {
         check("空文本无图", ComicPages.extractUrlsFromText("", "https://a.com").isEmpty()
                 && ComicPages.extractUrlsFromText(null, "https://a.com").isEmpty()
                 && ComicPages.extractUrlsFromText("纯文字没有图片", "https://a.com").isEmpty());
+
+        // 9. 图片 URL 补请求头选项（防盗链 Referer + 书源 header 合并）
+        Map<String, String> srcH = new LinkedHashMap<>();
+        srcH.put("User-Agent", "UA-X");
+        String w1 = ComicPages.withRequestHeaders(
+                "https://cdn.com/p/1.jpg", "https://a.com/ch/1", srcH);
+        CharsetDecider.UrlOptions o1 = CharsetDecider.parseUrlOptions(w1);
+        check("补头 URL 本体不变", o1.url.equals("https://cdn.com/p/1.jpg"));
+        check("补头 Referer=章节页",
+                "https://a.com/ch/1".equals(o1.headers.get("Referer")));
+        check("补头 带书源 UA", "UA-X".equals(o1.headers.get("User-Agent")));
+
+        // URL 自带选项的 Referer 优先，书源 header 仍合并进来
+        String w2 = ComicPages.withRequestHeaders(
+                "https://cdn.com/p/2.jpg,{\"headers\":{\"Referer\":\"https://r.com/\"}}",
+                "https://a.com/ch/1", srcH);
+        CharsetDecider.UrlOptions o2 = CharsetDecider.parseUrlOptions(w2);
+        check("自带 Referer 不被覆盖",
+                "https://r.com/".equals(o2.headers.get("Referer"))
+                        && "UA-X".equals(o2.headers.get("User-Agent")));
+
+        // 书源 header 自带 Referer 时不被章节页覆盖（源作者口径优先）
+        Map<String, String> srcH2 = new LinkedHashMap<>();
+        srcH2.put("Referer", "https://root.com/");
+        String w3 = ComicPages.withRequestHeaders(
+                "https://cdn.com/p/3.jpg", "https://a.com/ch/9", srcH2);
+        check("书源 Referer 优先于章节页",
+                "https://root.com/".equals(
+                        CharsetDecider.parseUrlOptions(w3).headers.get("Referer")));
+
+        // data: 本地图不处理；无任何可加 header 时原样返回
+        check("data URL 不补头", ComicPages.withRequestHeaders(
+                "data:image/png;base64,AAAA", "https://a.com/ch/1", srcH)
+                .startsWith("data:image"));
+        check("无头可加原样", ComicPages.withRequestHeaders(
+                "https://cdn.com/p/4.jpg", "", null)
+                .equals("https://cdn.com/p/4.jpg"));
+
+        // header 值带引号/反斜杠时转义后仍可回解析
+        Map<String, String> srcH3 = new LinkedHashMap<>();
+        srcH3.put("X-Q", "a\"b\\c");
+        String w4 = ComicPages.withRequestHeaders(
+                "https://cdn.com/p/5.jpg", "", srcH3);
+        check("header 值转义可回解析",
+                "a\"b\\c".equals(
+                        CharsetDecider.parseUrlOptions(w4).headers.get("X-Q")));
 
         if (failures > 0) {
             System.out.println("ComicPagesTest FAILED: " + failures);

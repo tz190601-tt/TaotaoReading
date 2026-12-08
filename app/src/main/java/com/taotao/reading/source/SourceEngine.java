@@ -911,6 +911,10 @@ public final class SourceEngine {
         Set<String> visited = new HashSet<>();
         String current = tocUrl;
         int pages = 0;
+        // v2.2.5 取证：记住最后一次目录页响应，目录为空时把响应摘要拼进
+        // 异常信息——真机截图即可看出手机实际收到的是空壳页/拦截页/正常页
+        //（酸奶漫画类「目录为空」在云端复现不了，只能靠现场证据定性）。
+        Http.Response lastResp = null;
         RuleContext ctx = new RuleContext(src);
         // v2.0.1：与 search/explore 同口径设 JS 累计预算——目录上下文跨
         // 最多 20 页分页复用、每章字段又各带单次 10 秒预算，原先不设总预算
@@ -925,6 +929,7 @@ public final class SourceEngine {
                 }
                 pages++;
                 Http.Response resp = fetchPage(src, current, "目录页");
+                lastResp = resp;
                 String body = resp.body == null ? "" : resp.body;
                 String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                         ? resp.finalUrl : current;
@@ -967,9 +972,28 @@ public final class SourceEngine {
             out = rev;
         }
         if (out.isEmpty()) {
-            throw new Exception("书源[" + srcName(src) + "]目录为空: " + tocUrl);
+            throw new Exception("书源[" + srcName(src) + "]目录为空: " + tocUrl
+                    + summarizeTocResponse(lastResp));
         }
         return out;
+    }
+
+    /**
+     * 目录为空时的响应取证摘要（v2.2.5）：状态码、重定向后的最终地址、
+     * 响应体字节数（UTF-8 计）与开头 200 字（换行折为空格）。resp 为 null
+     * （一次请求都没发出去）时返回固定占位文案，不抛异常。
+     */
+    static String summarizeTocResponse(Http.Response resp) {
+        if (resp == null) {
+            return "（无响应记录）";
+        }
+        String body = resp.body == null ? "" : resp.body;
+        int bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        String head = body.length() > 200 ? body.substring(0, 200) : body;
+        head = head.replace('\r', ' ').replace('\n', ' ');
+        String finalUrl = resp.finalUrl == null ? "" : resp.finalUrl;
+        return "（HTTP " + resp.code + "，最终地址: " + finalUrl
+                + "，响应 " + bytes + " 字节，开头: " + head + "）";
     }
 
     /**
@@ -1085,6 +1109,9 @@ public final class SourceEngine {
         Set<String> visited = new HashSet<>();
         String current = chapterUrl;
         int pages = 0;
+        // 图片 CDN 多数校验 Referer/UA：提取出的裸图片 URL 统一补上书源
+        // header 与本页（章节页）Referer 选项，否则图片加载器裸请求被 403
+        Map<String, String> srcHeaders = parseHeader(src.header);
         RuleContext ctx = new RuleContext(src);
         ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
@@ -1101,8 +1128,9 @@ public final class SourceEngine {
                 ctx.baseUrl = baseUrl;
                 ctx.chapterUrl = current;
                 for (String u : extractComicImages(ctx, body, baseUrl, contentRule)) {
-                    if (seen.add(u)) {
-                        out.add(u);
+                    String withOpt = ComicPages.withRequestHeaders(u, baseUrl, srcHeaders);
+                    if (seen.add(withOpt)) {
+                        out.add(withOpt);
                     }
                 }
                 String next = "";
