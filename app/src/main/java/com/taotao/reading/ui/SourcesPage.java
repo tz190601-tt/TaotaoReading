@@ -20,6 +20,7 @@ import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.data.SourceHealthChecker;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.LoginUrlResolver;
+import com.taotao.reading.source.SourceCompatibility;
 import com.taotao.reading.source.SourceHealth;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
@@ -41,6 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 书源页：导入（文件/粘贴）、启用停用、删除。本应用不内置任何书源。 */
 public class SourcesPage extends PageView {
+
+    private volatile String lastCompatibilitySummary = "";
 
     /** group 为空/空白的书源归入此组，恒排最后。 */
     private static final String UNGROUPED = "未分组";
@@ -444,7 +447,10 @@ public class SourcesPage extends PageView {
                 int[] res = importJson(text);
                 App.onMain(() -> {
                     String line = ComicLabels.importResultLine(res[0], res[1]);
-                    Widgets.toast(ctx, !line.isEmpty() ? line : "没有解析到有效书源");
+                    String summary = lastCompatibilitySummary;
+                    String msg = !line.isEmpty() ? line : "没有解析到有效书源";
+                    if (!summary.isEmpty()) msg += "\n" + summary;
+                    Widgets.toastLong(ctx, msg);
                     reload();
                 });
             } catch (Exception e) {
@@ -480,8 +486,11 @@ public class SourcesPage extends PageView {
                         int[] res = importJson(text);
                         App.onMain(() -> {
                             String line = ComicLabels.importResultLine(res[0], res[1]);
-                            Widgets.toast(ctx, !line.isEmpty()
-                                    ? line : "没有解析到有效书源，检查 JSON 格式");
+                            String summary = lastCompatibilitySummary;
+                            String msg = !line.isEmpty()
+                                    ? line : "没有解析到有效书源，检查 JSON 格式";
+                            if (!summary.isEmpty()) msg += "\n" + summary;
+                            Widgets.toastLong(ctx, msg);
                             reload();
                         });
                     });
@@ -505,6 +514,7 @@ public class SourcesPage extends PageView {
         // v1.5.1：整批一次事务提交（原逐条 upsert 各自 autocommit）
         List<SourceDao.SourceRow> rows = new ArrayList<SourceDao.SourceRow>();
         int comics = 0;
+        lastCompatibilitySummary = SourceCompatibility.summarizeBatch(sources);
         for (BookSource s : sources) {
             SourceDao.SourceRow row = new SourceDao.SourceRow();
             row.url = s.bookSourceUrl;
