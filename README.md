@@ -5,7 +5,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.8`（versionCode 62），主线分支 `main`
+- 当前版本：`2.3.9`（versionCode 63），主线分支 `main`
+- v2.3.9：应用图标重做为高明度蓝底与底部超大白纸卷展开书页。移除玻璃砖、纹理、描边、阴影和额外小符号，只保留一个连续主形；同步五档共 15 个位图 PNG、自适应图标背景色与确定性生成脚本。
 - v2.3.8：书源导入兼容矩阵体检。导入文件或粘贴导入后，扫描基础字段、搜索/目录/正文必需规则、登录依赖与未实现的 `java/source/cookie` 方法，汇总为“可直接用 / 需登录 / 依赖高级功能”，只提示不阻止导入。新增 `SourceCompatibilityTest`，测试总数 68 类。
 - v2.3.7：Legado 登录、状态与加密桥扩展。①`source` 对象补 `getKey/getVariable/setVariable/getLoginHeader/putLoginHeader`，变量按源隔离最多 64 个源；②新增 `cookie.getCookie/replaceCookie/removeCookie`，登录 Cookie 与现有 per-source Cookie 存储互通；③新增 `timeFormat/timeFormatUTC/randomUUID`；④新增受控 AES 解密桥 `createSymmetricCrypto(...).decrypt/decryptStr`、`aesBase64DecodeToByteArray/String`，支持 CBC/PKCS5(7) 与 CTR/NoPadding，不向脚本暴露任意 Cipher 类型。用于成熟源常见的加密 API/正文与登录头处理。
 - v2.3.6：Legado Java 桥补齐第二批高频工具。新增 `java.toURL`（相对地址按 baseUrl 补全）、`base64DecodeToByteArray`、`getWebViewUA`、`toast`、`longToast`、`cacheFile`；此前成熟源调用这些方法会被 Rhino 吞成 `null`/静默失败。提示优先走系统 Toast，JVM 无 Android 上下文时退化为日志；缓存文件使用 URL 的 MD5 命名，避免路径注入。JavaBridge 回归测试扩展到这些方法，67 类 JVM 自测全绿。
