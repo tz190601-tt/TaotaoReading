@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 涛涛阅读 v2.3.6 - 本 VM 手动构建脚本（build.ps1 的 POSIX 等价实现）
+# 涛涛阅读 v2.3.7 - 本 VM 手动构建脚本（build.ps1 的 POSIX 等价实现）
 # 背景：本 VM 里 Gradle 守护进程无法工作、且无 pwsh，故按 build.ps1 的同一语义
 # 用 SDK 工具链复刻：依赖 SHA-256 校验 -> JVM 自测前置（失败即中止）-> 资源/编译/
 # DEX/对齐/签名 -> badging 核对。依赖 jar 取自 v1.0.5 项目 app/libs（哈希已与
@@ -7,7 +7,7 @@
 # 与 build.ps1 的差异：签名用 ~/tools/taotao-debug.keystore（与历史版本同证书，
 # 保证可覆盖安装；build.ps1 在 Windows 上会另行生成 %LOCALAPPDATA% 下的 keystore，
 # 证书不同，不可混用覆盖安装）。
-# 用法: ./build-manual-v236.sh  -> 产出 TaotaoReading-v2.3.6.apk
+# 用法: ./build-manual-v237.sh  -> 产出 TaotaoReading-v2.3.7.apk
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -28,7 +28,7 @@ png_count=$(find app/src/main/res -path '*mipmap*' -name 'ic_launcher*.png' | wc
 [ "$png_count" -eq 15 ] || { echo "图标守卫失败: 图标 PNG 数量 $png_count != 15" >&2; exit 1; }
 echo "==> 图标守卫通过（位图版，15 个 PNG，无矢量前景）"
 
-OUT=build/manual-v236
+OUT=build/manual-v237
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/test-classes" "$OUT/deps"
 
@@ -97,7 +97,7 @@ cp "$OUT/base.apk" "$OUT/unsigned.apk"
 zipalign -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 KS="$HOME/tools/taotao-debug.keystore"
 apksigner sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-  --out TaotaoReading-v2.3.6.apk "$OUT/aligned.apk"
-apksigner verify TaotaoReading-v2.3.6.apk
-aapt2 dump badging TaotaoReading-v2.3.6.apk | head -3
-echo "BUILD OK -> TaotaoReading-v2.3.6.apk"
+  --out TaotaoReading-v2.3.7.apk "$OUT/aligned.apk"
+apksigner verify TaotaoReading-v2.3.7.apk
+aapt2 dump badging TaotaoReading-v2.3.7.apk | head -3
+echo "BUILD OK -> TaotaoReading-v2.3.7.apk"

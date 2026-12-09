@@ -12,7 +12,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * v2.3.1 JavaBridge Legado 兼容回归：java.t2s / s2t / getElements /
@@ -84,6 +89,41 @@ public final class JavaBridgeCompatTest {
         check("java.toast/longToast 不中断脚本", "ok".equals(r));
         r = ctx.js().eval("String(java.cacheFile('/no-network-fixture'))", "");
         check("无上下文时 java.cacheFile 安全返回空", "".equals(r));
+        r = ctx.js().eval("source.getKey()", "");
+        check("source.getKey 返回书源 URL",
+                "https://cn.bzmanga.com".equals(r));
+        r = ctx.js().eval(
+                "source.setVariable('loginToken','abc'); source.getVariable('loginToken')", "");
+        check("source.setVariable/getVariable 往返", "abc".equals(r));
+        ctx.js().eval("cookie.replaceCookie('/','sid=one; lang=zh')", "");
+        r = ctx.js().eval("cookie.getCookie('/')", "");
+        check("cookie.replaceCookie/getCookie", String.valueOf(r).contains("sid=one")
+                && String.valueOf(r).contains("lang=zh"));
+        ctx.js().eval("cookie.removeCookie('/')", "");
+        r = ctx.js().eval("cookie.getCookie('/')", "");
+        check("cookie.removeCookie 清空源 Cookie", "".equals(r));
+        ctx.js().eval("source.putLoginHeader('{\"Cookie\":\"token=t1\"}')", "");
+        r = ctx.js().eval("source.getLoginHeader()", "");
+        check("source.putLoginHeader/getLoginHeader", String.valueOf(r).contains("token=t1"));
+        r = ctx.js().eval("java.timeFormatUTC(0,'yyyy',0)", "");
+        check("java.timeFormatUTC", "1970".equals(r));
+        r = ctx.js().eval("String(java.randomUUID()).length", "");
+        check("java.randomUUID", "36".equals(String.valueOf(r)));
+
+        String aesKey = "0123456789abcdef";
+        String aesIv = "abcdef9876543210";
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE,
+                new SecretKeySpec(aesKey.getBytes(StandardCharsets.UTF_8), "AES"),
+                new IvParameterSpec(aesIv.getBytes(StandardCharsets.UTF_8)));
+        String encrypted = Base64.getEncoder().encodeToString(
+                cipher.doFinal("涛涛阅读".getBytes(StandardCharsets.UTF_8)));
+        r = ctx.js().eval("java.aesBase64DecodeToString('" + encrypted
+                + "','" + aesKey + "','AES/CBC/PKCS5Padding','" + aesIv + "')", "");
+        check("java.aesBase64DecodeToString", "涛涛阅读".equals(r));
+        r = ctx.js().eval("java.createSymmetricCrypto('AES/CBC/PKCS7Padding','"
+                + aesKey + "','" + aesIv + "').decryptStr('" + encrypted + "')", "");
+        check("java.createSymmetricCrypto.decryptStr", "涛涛阅读".equals(r));
 
         // 3) 真实页面：包子目录（原规则全链，含 t2s 前缀 + 后缀选择器）
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));

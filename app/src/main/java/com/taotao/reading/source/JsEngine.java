@@ -9,12 +9,15 @@ import com.taotao.reading.util.AppContext;
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
+import com.taotao.reading.util.SourceCookies;
 
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
+import org.mozilla.javascript.BaseFunction;
 import org.mozilla.javascript.ClassShutter;
 import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ContextFactory;
+import org.mozilla.javascript.Function;
 import org.mozilla.javascript.NativeArray;
 import org.mozilla.javascript.NativeObject;
 import org.mozilla.javascript.Scriptable;
@@ -28,12 +31,21 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
+import java.util.UUID;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Legado JS 规则引擎（Rhino 实现）。
@@ -183,6 +195,8 @@ public final class JsEngine {
                 return fromJs(raw);
             } catch (Throwable t) {
                 // JS 报错 / 超时：隔离处理，返回 null（调用方按空结果走）
+                System.out.println("[TaotaoJS] eval failed: "
+                        + t.getClass().getSimpleName() + ": " + t.getMessage());
                 return null;
             } finally {
                 if (prevResult == null) {
@@ -313,6 +327,8 @@ public final class JsEngine {
             scope = cx.initStandardObjects();
             ScriptableObject.putProperty(scope, "java",
                     Context.javaToJS(new JavaBridge(ctx), scope));
+            ScriptableObject.putProperty(scope, "cookie",
+                    Context.javaToJS(new CookieBridge(ctx), scope));
         }
         if (!libLoaded) {
             libLoaded = true; // 先置位：jsLib 自身报错不反复重试
@@ -363,6 +379,35 @@ public final class JsEngine {
             // Legado 的 source.key 即书源唯一标识，与 bookSourceUrl 同值
             // （不少书源的 exploreUrl JS 用 var url = source.key 拼分类地址）
             putStr(source, "key", ctx.source.bookSourceUrl);
+            source.put("getKey", source, jsFunction((thisObj, args) ->
+                    ctx.source.bookSourceUrl == null ? "" : ctx.source.bookSourceUrl));
+            source.put("getVariable", source, jsFunction((thisObj, args) -> {
+                String name = argString(args, 0);
+                Object local = ctx.vars.get(name);
+                return local != null ? local : SourceRuleState.getSourceVariable(ctx.source, name);
+            }));
+            source.put("setVariable", source, jsFunction((thisObj, args) -> {
+                String name = argString(args, 0);
+                Object value = args.length > 1 ? Context.javaToJS(args[1], scope) : null;
+                SourceRuleState.setSourceVariable(ctx.source, name, fromJs(value));
+                return null;
+            }));
+            source.put("getLoginHeader", source, jsFunction((thisObj, args) ->
+                    SourceCookies.headerFor(ctx.source.bookSourceUrl)));
+            source.put("putLoginHeader", source, jsFunction((thisObj, args) -> {
+                String json = argString(args, 0);
+                try {
+                    Map<String, Object> h = Json.asObject(Json.parse(json));
+                    String cookie = Json.asString(h.get("Cookie"), "");
+                    if (cookie.isEmpty()) cookie = Json.asString(h.get("cookie"), "");
+                    if (!cookie.isEmpty()) {
+                        SourceCookies.absorbCookieHeader(ctx.source.bookSourceUrl, cookie);
+                    }
+                } catch (RuntimeException ignored) {
+                    // 非法登录头不抛出到书源 JS
+                }
+                return null;
+            }));
         }
         ScriptableObject.putProperty(scope, "source", source);
 
@@ -375,6 +420,49 @@ public final class JsEngine {
 
     private static void putStr(NativeObject obj, String name, String value) {
         obj.put(name, obj, value == null ? "" : value);
+    }
+
+    private interface JsBridgeCall {
+        Object call(Scriptable thisObj, Object[] args);
+    }
+
+    private static Function jsFunction(final JsBridgeCall body) {
+        return new BaseFunction() {
+            @Override
+            public Object call(Context cx, Scriptable scope, Scriptable thisObj, Object[] args) {
+                return body.call(thisObj, args);
+            }
+        };
+    }
+
+    private static String argString(Object[] args, int index) {
+        if (args == null || index < 0 || index >= args.length || args[index] == null) return "";
+        return Context.toString(args[index]);
+    }
+
+    /** Legado cookie 辅助对象：按当前书源隔离读写 Cookie。 */
+    public static final class CookieBridge {
+        private final RuleContext ctx;
+
+        CookieBridge(RuleContext ctx) {
+            this.ctx = ctx;
+        }
+
+        private String sourceKey() {
+            return ctx == null || ctx.source == null ? "" : ctx.source.bookSourceUrl;
+        }
+
+        public String getCookie(String url) {
+            return SourceCookies.headerFor(sourceKey());
+        }
+
+        public void replaceCookie(String url, String value) {
+            SourceCookies.absorbCookieHeader(sourceKey(), value);
+        }
+
+        public void removeCookie(String url) {
+            SourceCookies.clear(sourceKey());
+        }
     }
 
     /**
@@ -910,6 +998,61 @@ public final class JsEngine {
             }
         }
 
+        public String randomUUID() {
+            return UUID.randomUUID().toString();
+        }
+
+        public String timeFormat(long time) {
+            return timeFormat(time, "yyyy-MM-dd HH:mm");
+        }
+
+        public String timeFormat(long time, String pattern) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(
+                        pattern == null || pattern.isEmpty() ? "yyyy-MM-dd HH:mm" : pattern,
+                        Locale.CHINA);
+                return f.format(new Date(time));
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        public String timeFormatUTC(long time, String pattern, int offsetHours) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(
+                        pattern == null || pattern.isEmpty() ? "yyyy-MM-dd HH:mm" : pattern,
+                        Locale.ROOT);
+                String zone = offsetHours == 0 ? "UTC" : String.format(Locale.ROOT,
+                        "GMT%+03d:00", offsetHours);
+                f.setTimeZone(TimeZone.getTimeZone(zone));
+                return f.format(new Date(time));
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** Legado createSymmetricCrypto：仅开放 AES 解密，不暴露 Cipher 类本身。 */
+        public CryptoBridge createSymmetricCrypto(String transformation,
+                                                  String key, String iv) {
+            return new CryptoBridge(transformation, key, iv);
+        }
+
+        public byte[] aesBase64DecodeToByteArray(String data, String key,
+                                                 String transformation, String iv) {
+            try {
+                byte[] encrypted = Base64.getMimeDecoder().decode(data == null ? "" : data);
+                return new CryptoBridge(transformation, key, iv).decrypt(encrypted);
+            } catch (Exception e) {
+                return new byte[0];
+            }
+        }
+
+        public String aesBase64DecodeToString(String data, String key,
+                                              String transformation, String iv) {
+            return new String(aesBase64DecodeToByteArray(data, key, transformation, iv),
+                    StandardCharsets.UTF_8);
+        }
+
         /** 供少数书源用到的 encodeURI 变体别名。 */
         public String encodeUrl(String s) throws UnsupportedEncodingException {
             return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20");
@@ -1099,6 +1242,63 @@ public final class JsEngine {
             } catch (Throwable t) {
                 return String.valueOf(input);
             }
+        }
+    }
+
+    /** AES 解密桥：支持书源常用的 CBC/PKCS5(7) 和 CTR/NoPadding。 */
+    public static final class CryptoBridge {
+        private final String transformation;
+        private final byte[] key;
+        private final byte[] iv;
+
+        CryptoBridge(String transformation, String key, String iv) {
+            String t = transformation == null ? "" : transformation.trim();
+            t = t.replaceAll("(?i)pkcs7padding", "PKCS5Padding");
+            this.transformation = t.isEmpty() ? "AES/CBC/PKCS5Padding" : t;
+            this.key = normalizedKeyBytes(key);
+            this.iv = normalizedIvBytes(iv);
+        }
+
+        public byte[] decrypt(byte[] data) {
+            if (data == null || data.length == 0) return new byte[0];
+            try {
+                Cipher cipher = Cipher.getInstance(transformation);
+                SecretKeySpec keySpec = new SecretKeySpec(key, "AES");
+                if (transformation.toUpperCase(Locale.ROOT).contains("/CBC/")
+                        || transformation.toUpperCase(Locale.ROOT).contains("/CTR/")) {
+                    cipher.init(Cipher.DECRYPT_MODE, keySpec, new IvParameterSpec(iv));
+                } else {
+                    cipher.init(Cipher.DECRYPT_MODE, keySpec);
+                }
+                return cipher.doFinal(data);
+            } catch (Exception e) {
+                return new byte[0];
+            }
+        }
+
+        public String decryptStr(Object data) {
+            try {
+                byte[] bytes;
+                if (data instanceof byte[]) {
+                    bytes = (byte[]) data;
+                } else {
+                    bytes = Base64.getMimeDecoder().decode(Context.toString(data));
+                }
+                return new String(decrypt(bytes), StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        private static byte[] normalizedKeyBytes(String value) {
+            byte[] raw = value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
+            int size = raw.length <= 16 ? 16 : raw.length <= 24 ? 24 : 32;
+            return Arrays.copyOf(raw, size);
+        }
+
+        private static byte[] normalizedIvBytes(String value) {
+            byte[] raw = value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
+            return Arrays.copyOf(raw, 16);
         }
     }
 

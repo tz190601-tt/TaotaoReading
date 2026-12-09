@@ -47,6 +47,7 @@
 - v2.3.4 补充 Legado `!N` 排除索引与多命中属性转 JS 后，漫畫狗书目录恢复正常，正文菜单显示 `1 / 12`，首图正常显示，后续失败页保留点按重试入口。
 - v2.3.5 补齐 `ruleBookInfo.init` 与跨详情/目录/正文的 `java.put/get` 状态，状态按书源和书籍 URL 隔离，最多 64 本。
 - v2.3.6 补齐 `toURL/base64DecodeToByteArray/getWebViewUA/toast/longToast/cacheFile`，降低成熟源 JS 方法缺失导致的静默失败。
+- v2.3.7 补齐 source 变量/登录头、Cookie 助手、时间/UUID 和受控 AES 解密桥。
 - MoomooDairy 图片链仍需按真实请求头与图片 URL 继续定位。
 - 不能仅凭搜索结果判源可用；后续按“搜索 → 详情 → 目录 → 正文/图片”逐级留痕。
 

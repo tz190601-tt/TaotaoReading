@@ -25,6 +25,15 @@ final class SourceRuleState {
                 }
             };
 
+    private static final Map<String, Map<String, Object>> SOURCE_STATES =
+            new LinkedHashMap<String, Map<String, Object>>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, Map<String, Object>> eldest) {
+                    return size() > MAX_BOOKS;
+                }
+            };
+
     private SourceRuleState() {
     }
 
@@ -66,6 +75,39 @@ final class SourceRuleState {
         synchronized (STATES) {
             STATES.clear();
         }
+        synchronized (SOURCE_STATES) {
+            SOURCE_STATES.clear();
+        }
+    }
+
+    static Object getSourceVariable(BookSource source, String name) {
+        String key = sourceKey(source);
+        if (key == null || name == null) return null;
+        synchronized (SOURCE_STATES) {
+            Map<String, Object> vars = SOURCE_STATES.get(key);
+            return vars == null ? null : vars.get(name);
+        }
+    }
+
+    static void setSourceVariable(BookSource source, String name, Object value) {
+        String key = sourceKey(source);
+        if (key == null || name == null) return;
+        Object copy = snapshot(value, 2);
+        synchronized (SOURCE_STATES) {
+            Map<String, Object> vars = SOURCE_STATES.get(key);
+            if (vars == null) {
+                vars = new LinkedHashMap<>();
+                SOURCE_STATES.put(key, vars);
+            }
+            if (copy == null) vars.remove(name);
+            else vars.put(name, copy);
+        }
+    }
+
+    private static String sourceKey(BookSource source) {
+        if (source == null || source.bookSourceUrl == null) return null;
+        String key = source.bookSourceUrl.trim();
+        return key.isEmpty() ? null : key;
     }
 
     /** 只持久化标量和浅层小集合；Element/Document 等页面对象不跨阶段持有。 */
