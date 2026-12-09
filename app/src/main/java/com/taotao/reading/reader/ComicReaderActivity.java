@@ -482,7 +482,7 @@ public class ComicReaderActivity extends Activity {
         sb.tocUrl = tocUrl;
         sb.sourceUrl = book.sourceUrl;
         tocUrl = SourceEngine.resolveTocUrl(src, sb, tocUrl);
-        List<TocItem> items = SourceEngine.fetchToc(src, tocUrl);
+        List<TocItem> items = SourceEngine.fetchToc(src, book.bookUrl, tocUrl);
         List<Chapter> out = new ArrayList<>();
         if (items != null) {
             for (int i = 0; i < items.size(); i++) {
@@ -530,7 +530,7 @@ public class ComicReaderActivity extends Activity {
                         throw new Exception("书源不存在");
                     }
                     BookSource src = BookSource.parse(row.rawJson);
-                    urls = SourceEngine.fetchComicImages(src, ch.url);
+                    urls = SourceEngine.fetchComicImages(src, book.bookUrl, ch.url);
                     if (ch.url != null) {
                         contentCache.put(ch.url, ComicPages.joinImages(urls));
                     }

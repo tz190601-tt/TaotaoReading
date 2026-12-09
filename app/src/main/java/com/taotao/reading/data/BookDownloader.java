@@ -178,7 +178,7 @@ public final class BookDownloader {
                 sb.tocUrl = tocUrl;
                 sb.sourceUrl = book.sourceUrl;
                 tocUrl = SourceEngine.resolveTocUrl(src, sb, tocUrl);
-                List<TocItem> items = SourceEngine.fetchToc(src, tocUrl);
+                List<TocItem> items = SourceEngine.fetchToc(src, book.bookUrl, tocUrl);
                 chapters = new ArrayList<Chapter>();
                 if (items != null) {
                     for (int i = 0; i < items.size(); i++) {
@@ -229,7 +229,8 @@ public final class BookDownloader {
                 boolean ok = false;
                 try {
                     if (comic) {
-                        ok = downloadComicChapter(ctx, cache, store, src, book.id, idx, ch);
+                        ok = downloadComicChapter(ctx, cache, store, src, book.id,
+                                book.bookUrl, idx, ch);
                     } else {
                     // 主源正文：缓存优先、其次网络（与旧版同口径）；
                     // 抓取异常不直接判失败——交叉校验开启时备用源还能兜底
@@ -237,7 +238,7 @@ public final class BookDownloader {
                     if ((mainTxt == null || mainTxt.isEmpty())
                             && ch.url != null && !ch.url.isEmpty()) {
                         try {
-                            mainTxt = SourceEngine.fetchContent(src, ch.url);
+                            mainTxt = SourceEngine.fetchContent(src, book.bookUrl, ch.url);
                         } catch (Exception ignored) {
                             mainTxt = null;
                         } finally {
@@ -365,7 +366,7 @@ public final class BookDownloader {
      */
     private boolean downloadComicChapter(Context ctx, ContentCache cache,
                                          DownloadedStore store, BookSource src,
-                                         long bookId, int idx, Chapter ch) {
+                                         long bookId, String bookUrl, int idx, Chapter ch) {
         try {
             String listText = ch.url == null ? null : cache.get(ch.url);
             List<String> urls = com.taotao.reading.source.ComicPages.splitImages(listText);
@@ -373,7 +374,7 @@ public final class BookDownloader {
                 if (ch.url == null || ch.url.isEmpty()) {
                     return false;
                 }
-                urls = SourceEngine.fetchComicImages(src, ch.url);
+                urls = SourceEngine.fetchComicImages(src, bookUrl, ch.url);
                 listText = com.taotao.reading.source.ComicPages.joinImages(urls);
                 if (!listText.isEmpty()) {
                     cache.put(ch.url, listText);

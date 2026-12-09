@@ -606,7 +606,7 @@ public class ReaderActivity extends Activity {
         sb.tocUrl = tocUrl;
         sb.sourceUrl = book.sourceUrl;
         tocUrl = SourceEngine.resolveTocUrl(src, sb, tocUrl);
-        List<TocItem> items = SourceEngine.fetchToc(src, tocUrl);
+        List<TocItem> items = SourceEngine.fetchToc(src, book.bookUrl, tocUrl);
         List<Chapter> out = new ArrayList<Chapter>();
         if (items != null) for (int i = 0; i < items.size(); i++) {
             Chapter c = new Chapter();
@@ -708,7 +708,7 @@ public class ReaderActivity extends Activity {
                             SourceDao.SourceRow row = book.sourceUrl == null ? null : dao.getByUrl(book.sourceUrl);
                             if (row == null || row.rawJson == null) throw new Exception("书源不存在");
                             BookSource src = BookSource.parse(row.rawJson);
-                            txt = SourceEngine.fetchContent(src, ch.url);
+                            txt = SourceEngine.fetchContent(src, book.bookUrl, ch.url);
                             if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
                             break;
                     }

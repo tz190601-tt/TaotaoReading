@@ -135,7 +135,7 @@ public final class SourceSwitchHelper {
         String newTocUrl = detail.tocUrl != null && !detail.tocUrl.isEmpty()
                 ? detail.tocUrl : newBookUrl;
         // 2) 新目录
-        List<TocItem> toc = SourceEngine.fetchToc(src, newTocUrl);
+        List<TocItem> toc = SourceEngine.fetchToc(src, newBookUrl, newTocUrl);
         if (toc == null || toc.isEmpty()) {
             throw new Exception("新书源目录为空");
         }

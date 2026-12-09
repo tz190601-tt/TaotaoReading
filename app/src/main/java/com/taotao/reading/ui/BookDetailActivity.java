@@ -329,7 +329,7 @@ public class BookDetailActivity extends Activity {
                     try {
                         String t = (d.tocUrl != null && !d.tocUrl.isEmpty()) ? d.tocUrl : tocUrl;
                         java.util.List<com.taotao.reading.source.TocItem> toc =
-                                SourceEngine.fetchToc(src, t);
+                                SourceEngine.fetchToc(src, d.bookUrl, t);
                         tocCount = toc == null ? -1 : toc.size();
                     } catch (Exception ignored) {
                         tocCount = -1;

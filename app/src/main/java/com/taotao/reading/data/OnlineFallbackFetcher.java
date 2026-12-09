@@ -108,7 +108,7 @@ public final class OnlineFallbackFetcher {
             String tocUrl = detail.tocUrl != null && !detail.tocUrl.isEmpty()
                     ? detail.tocUrl : detail.bookUrl;
             if (System.currentTimeMillis() > deadline) return null;
-            List<TocItem> toc = SourceEngine.fetchToc(bsrc, tocUrl);
+            List<TocItem> toc = SourceEngine.fetchToc(bsrc, detail.bookUrl, tocUrl);
             if (toc == null || toc.isEmpty()) {
                 return null;
             }
@@ -130,7 +130,7 @@ public final class OnlineFallbackFetcher {
                 return null;
             }
             if (System.currentTimeMillis() > deadline) return null;
-            String txt = SourceEngine.fetchContent(bsrc, item.url);
+            String txt = SourceEngine.fetchContent(bsrc, detail.bookUrl, item.url);
             return (txt == null || txt.isEmpty()) ? null : txt;
         } catch (Exception e) {
             // 备用链任何异常：静默降级，调用方用主源原文照常阅读

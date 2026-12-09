@@ -849,6 +849,9 @@ public final class SourceEngine {
                 return detail;
             }
             String v;
+            v = AnalyzeRule.getString(ctx, root, rule.get("init"));
+            // init 通常只做 java.put；返回值本身不参与详情展示。
+            SourceRuleState.saveFrom(SourceRuleState.key(src, detail.bookUrl), ctx.vars);
             v = AnalyzeRule.getString(ctx, root, rule.get("name"));
             if (!v.isEmpty()) detail.name = v;
             v = AnalyzeRule.getString(ctx, root, rule.get("author"));
@@ -928,6 +931,14 @@ public final class SourceEngine {
      * '+' 开头去掉即可。nextTocUrl 非空时循环抓取合并，最多 20 页。
      */
     public static List<TocItem> fetchToc(BookSource src, String tocUrl) throws Exception {
+        return fetchToc(src, "", tocUrl);
+    }
+
+    /**
+     * 带书籍身份的目录抓取：加载详情阶段 init 写入的跨阶段变量。
+     */
+    public static List<TocItem> fetchToc(BookSource src, String bookUrl, String tocUrl)
+            throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取目录");
         }
@@ -962,6 +973,20 @@ public final class SourceEngine {
         // 分不清「没触发/超时/拿到空页」，本版起一图定性。
         String wvNote = null;
         RuleContext ctx = new RuleContext(src);
+        String stateKey = SourceRuleState.key(src, bookUrl);
+        if (!bookUrl.isEmpty() && !SourceRuleState.has(stateKey)
+                && src.ruleBookInfo != null
+                && !safe(src.ruleBookInfo.get("init")).isEmpty()) {
+            SearchBook seed = new SearchBook();
+            seed.bookUrl = bookUrl;
+            seed.sourceUrl = src.bookSourceUrl;
+            try {
+                fetchDetail(src, seed);
+            } catch (Exception ignored) {
+                // 重建失败不阻断目录；随后仍按无跨阶段变量继续。
+            }
+        }
+        SourceRuleState.loadInto(stateKey, ctx);
         // v2.0.1：与 search/explore 同口径设 JS 累计预算——目录上下文跨
         // 最多 20 页分页复用、每章字段又各带单次 10 秒预算，原先不设总预算
         // 时恶意/慢源能把一条目录链拖到分钟级
@@ -1058,6 +1083,8 @@ public final class SourceEngine {
             // 解析期的 RuntimeException 也统一包装成带书源名的失败，避免裸异常穿透调用方
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]目录解析失败: " + FriendlyError.of(e), e);
+        } finally {
+            SourceRuleState.saveFrom(stateKey, ctx.vars);
         }
         if (reversed) {
             List<TocItem> rev = new ArrayList<>(out.size());
@@ -1255,6 +1282,11 @@ public final class SourceEngine {
      * 分页之间以换行连接。正文为空抛异常。
      */
     public static String fetchContent(BookSource src, String chapterUrl) throws Exception {
+        return fetchContent(src, "", chapterUrl);
+    }
+
+    public static String fetchContent(BookSource src, String bookUrl, String chapterUrl)
+            throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取正文");
         }
@@ -1269,9 +1301,12 @@ public final class SourceEngine {
         String current = chapterUrl;
         int pages = 0;
         RuleContext ctx = new RuleContext(src);
+        String stateKey = SourceRuleState.key(src, bookUrl);
+        SourceRuleState.loadInto(stateKey, ctx);
         // v2.0.1：同 fetchToc，正文链也设 JS 累计预算（分页拼接多页复用）
         ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
+        ctx.bookUrl = bookUrl == null ? "" : bookUrl;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
                 if (!visited.add(current)) {
@@ -1306,6 +1341,8 @@ public final class SourceEngine {
         } catch (Exception e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]正文解析失败: " + FriendlyError.of(e), e);
+        } finally {
+            SourceRuleState.saveFrom(stateKey, ctx.vars);
         }
         String text = all.toString().trim();
         // 书源净化：ruleContent.replaceRegex（pattern##replacement 或纯正则删除）
@@ -1330,6 +1367,11 @@ public final class SourceEngine {
      */
     public static List<String> fetchComicImages(BookSource src, String chapterUrl)
             throws Exception {
+        return fetchComicImages(src, "", chapterUrl);
+    }
+
+    public static List<String> fetchComicImages(BookSource src, String bookUrl, String chapterUrl)
+            throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取漫画");
         }
@@ -1348,8 +1390,11 @@ public final class SourceEngine {
         // header 与本页（章节页）Referer 选项，否则图片加载器裸请求被 403
         Map<String, String> srcHeaders = parseHeader(src.header);
         RuleContext ctx = new RuleContext(src);
+        String stateKey = SourceRuleState.key(src, bookUrl);
+        SourceRuleState.loadInto(stateKey, ctx);
         ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
+        ctx.bookUrl = bookUrl == null ? "" : bookUrl;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
                 if (!visited.add(current)) {
@@ -1383,6 +1428,8 @@ public final class SourceEngine {
         } catch (Exception e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]漫画解析失败: " + FriendlyError.of(e), e);
+        } finally {
+            SourceRuleState.saveFrom(stateKey, ctx.vars);
         }
         if (out.isEmpty()) {
             throw new Exception("书源[" + srcName(src) + "]漫画图片列表为空: " + chapterUrl);
