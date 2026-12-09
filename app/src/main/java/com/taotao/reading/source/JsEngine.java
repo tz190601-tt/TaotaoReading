@@ -1,6 +1,11 @@
 package com.taotao.reading.source;
 
+import android.webkit.WebSettings;
+import android.widget.Toast;
+
 import com.taotao.reading.util.ChineseConvert;
+import com.taotao.reading.util.App;
+import com.taotao.reading.util.AppContext;
 import com.taotao.reading.util.Http;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
@@ -17,6 +22,8 @@ import org.mozilla.javascript.ScriptableObject;
 import org.mozilla.javascript.Undefined;
 import org.mozilla.javascript.Wrapper;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -673,6 +680,11 @@ public final class JsEngine {
             }
         }
 
+        /** Legado java.toURL：相对地址按当前 baseUrl 补全。 */
+        public String toURL(String url) {
+            return url == null ? "" : absUrl(url);
+        }
+
         public String post(String url, String body) {
             return post(url, body, null);
         }
@@ -721,6 +733,16 @@ public final class JsEngine {
                 return new String(Base64.getMimeDecoder().decode(s), StandardCharsets.UTF_8);
             } catch (Exception e) {
                 return "";
+            }
+        }
+
+        /** Legado java.base64DecodeToByteArray：供脚本处理二进制响应。 */
+        public byte[] base64DecodeToByteArray(String s) {
+            if (s == null) return new byte[0];
+            try {
+                return Base64.getMimeDecoder().decode(s);
+            } catch (Exception e) {
+                return new byte[0];
             }
         }
 
@@ -829,6 +851,63 @@ public final class JsEngine {
         public String log(Object msg) {
             System.out.println("[TaotaoJS] " + String.valueOf(msg));
             return "";
+        }
+
+        /** Legado java.toast：短提示。JVM 自测无 Android 上下文时退化为日志。 */
+        public void toast(Object msg) {
+            showToast(String.valueOf(msg), false);
+        }
+
+        /** Legado java.longToast：长提示。 */
+        public void longToast(Object msg) {
+            showToast(String.valueOf(msg), true);
+        }
+
+        private void showToast(final String msg, final boolean longDuration) {
+            final android.content.Context app = AppContext.get();
+            if (app == null) {
+                log(msg);
+                return;
+            }
+            App.onMain(() -> Toast.makeText(app, msg,
+                    longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show());
+        }
+
+        /** Legado java.getWebViewUA：优先系统 WebView 默认 UA。 */
+        public String getWebViewUA() {
+            android.content.Context app = AppContext.get();
+            if (app != null) {
+                try {
+                    return WebSettings.getDefaultUserAgent(app);
+                } catch (Throwable ignored) {
+                    // JVM 桩或系统 WebView 未就绪时用应用默认 UA
+                }
+            }
+            return Http.DEFAULT_UA;
+        }
+
+        /**
+         * Legado java.cacheFile：抓取文本到应用缓存并返回本地路径。
+         * 网络失败返回空串；文件名用 URL 的 MD5，避免路径注入。
+         */
+        public String cacheFile(String url) {
+            String body = ajax(url);
+            android.content.Context app = AppContext.get();
+            if (body.isEmpty() || app == null) return "";
+            try {
+                File dir = new File(app.getCacheDir(), "js_files");
+                if (!dir.isDirectory() && !dir.mkdirs()) return "";
+                File out = new File(dir, md5Encode(absUrl(url)) + ".cache");
+                FileOutputStream fos = new FileOutputStream(out);
+                try {
+                    fos.write(body.getBytes(StandardCharsets.UTF_8));
+                } finally {
+                    fos.close();
+                }
+                return out.getAbsolutePath();
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         /** 供少数书源用到的 encodeURI 变体别名。 */

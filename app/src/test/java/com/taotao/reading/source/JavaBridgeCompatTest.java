@@ -72,6 +72,19 @@ public final class JavaBridgeCompatTest {
         r = ctx.js().eval("java.s2t('漫画')", "");
         check("JS java.s2t(字符串)", "漫畫".equals(r));
 
+        // 2b) 高频 Java 工具桥
+        r = ctx.js().eval("java.toURL('/book/1')", "");
+        check("java.toURL 相对地址补全", "https://cn.bzmanga.com/book/1".equals(r));
+        r = ctx.js().eval("java.base64DecodeToByteArray('5Lit5paH').length", "");
+        check("java.base64DecodeToByteArray 字节长度", "6".equals(String.valueOf(r)));
+        r = ctx.js().eval(
+                "var ua=java.getWebViewUA(); ua && String(ua).length > 8 ? 'ok' : ''", "");
+        check("java.getWebViewUA 非空", "ok".equals(r));
+        r = ctx.js().eval("java.toast('提示'); java.longToast('长提示'); 'ok'", "");
+        check("java.toast/longToast 不中断脚本", "ok".equals(r));
+        r = ctx.js().eval("String(java.cacheFile('/no-network-fixture'))", "");
+        check("无上下文时 java.cacheFile 安全返回空", "".equals(r));
+
         // 3) 真实页面：包子目录（原规则全链，含 t2s 前缀 + 后缀选择器）
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
         Path detailPath = dir.resolve("baozi-naruto.html");

@@ -5,7 +5,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.5`（versionCode 59），主线分支 `main`
+- 当前版本：`2.3.6`（versionCode 60），主线分支 `main`
+- v2.3.6：Legado Java 桥补齐第二批高频工具。新增 `java.toURL`（相对地址按 baseUrl 补全）、`base64DecodeToByteArray`、`getWebViewUA`、`toast`、`longToast`、`cacheFile`；此前成熟源调用这些方法会被 Rhino 吞成 `null`/静默失败。提示优先走系统 Toast，JVM 无 Android 上下文时退化为日志；缓存文件使用 URL 的 MD5 命名，避免路径注入。JavaBridge 回归测试扩展到这些方法，67 类 JVM 自测全绿。
 - v2.3.5：Legado 跨阶段规则状态。①执行 `ruleBookInfo.init`，并把 `java.put` 产生的标量变量按“书源 + 书籍 URL”保存；目录、正文、漫画图片阶段通过新增的带书籍身份 API 恢复变量，支持成熟源常见的“详情写 bid、目录/章节读 bid”模式。②状态采用 64 本 LRU，仅持久化标量和小型 List/Set/Map，不长期持有 DOM；没有书籍 URL 的旧 API 不共享状态，避免跨书污染。③状态缺失且源声明 init 时，目录链会先重建一次详情，进程重启后仍可恢复。新增 `SourceRuleStateTest`，测试总数 67 类。
 - v2.3.4：Legado 漫画规则兼容修复。①补尾部排除索引语义 `rule!N`：先按规则选元素，再删除第 N 项；修复 `漫畫狗书` 目录规则 `class.site-selector@option!0` 被误当标签名、页面有章节却返回空目录。②多命中属性前缀接尾 JS 时按换行拼接后传入 `result`；修复 `class.site-reader__image@data-page-image-url@js: result.split(...)` 只拿到第一张图。真实模拟器复验：`One Day / 第1话` 从“目录为空”恢复到 12 页，菜单显示 `1 / 12`，首图正常显示，失败页可点按重试。新增 2 类 JVM 回归，测试总数 66 类。
 - v2.3.3：独立发布签名、模拟器性能基线与首批热路径优化。①建立新的 4096 位 RSA 长期发布身份，密钥与密码仅保存在仓库外，Gradle 从被忽略的 `local.properties` 读取；Gradle 与 Windows 手工构建都优先使用该身份。②主界面四个 Tab 改为首次访问时创建，冷启动不再同时构建书架、发现、书源、我的四套页面和数据查询。③GL 卷页移除每页图的二次幂扩图复制：API 26+ 的 CLAMP_TO_EDGE、无 mipmap 场景直接上传 NPOT 纹理，1080×2400 页图不再产生约 32MB/张的临时扩图。④版本升至 `2.3.3/57`，Debug 构建与 CI 保持可用。旧 Muse 安装需要卸载后全新安装，密钥管理见 `docs/SIGNING.md`。
