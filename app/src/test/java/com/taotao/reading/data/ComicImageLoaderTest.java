@@ -43,6 +43,14 @@ public final class ComicImageLoaderTest {
         check("未知尺寸", ComicImageLoader.sampleSizeFor(0, 0, 1080) == 1
                 && ComicImageLoader.sampleSizeFor(-1, 100, 100) == 1);
 
+        // 3. v2.3.16 退避重试口径：500 → 1500 → 封顶 3000，单调不减
+        check("退避一档", ComicImageLoader.retryDelayMs(0) == 500L);
+        check("退避二档", ComicImageLoader.retryDelayMs(1) == 1500L);
+        check("退避封顶", ComicImageLoader.retryDelayMs(2) == 3000L
+                && ComicImageLoader.retryDelayMs(9) == 3000L);
+        check("退避负数回一档", ComicImageLoader.retryDelayMs(-1) == 500L);
+        check("重试上限为 2", ComicImageLoader.MAX_FETCH_RETRIES == 2);
+
         if (failures > 0) {
             System.out.println("ComicImageLoaderTest FAILED: " + failures);
             System.exit(1);

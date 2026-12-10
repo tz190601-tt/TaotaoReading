@@ -31,7 +31,8 @@ import java.util.concurrent.Executors;
  *   <li>磁盘缓存独立目录 {@code cacheDir/comic_images}，按 URL 哈希命名
  *       存<b>原始字节</b>（同一图可按不同目标宽度重复解码）；总量上限
  *       {@link #DISK_LIMIT_BYTES}（512MB），超限按最后修改时间从最旧淘汰。</li>
- *   <li>抓取并发上限 3（固定线程池）；网络失败自动重试 1 次。</li>
+ *   <li>抓取并发上限 3（固定线程池）；网络失败带退避重试 2 次
+ *       （v2.3.16，见 {@link #retryDelayMs}）。</li>
  *   <li>请求头透传：URL 带 Legado {@code ,{选项JSON}} 后缀时用
  *       {@link CharsetDecider#parseUrlOptions} 解析，headers（含 Referer /
  *       UA / Cookie）原样带上——漫画站防盗链主要靠这一层。</li>
@@ -342,10 +343,34 @@ public final class ComicImageLoader {
         return BitmapFactory.decodeFile(path, opt);
     }
 
-    /** 网络抓取原图字节：带选项 headers，失败重试 1 次。 */
+    /** 单图抓取的最大重试次数（v2.3.16，D 包第 2 件）：首发之外再重试 2 次。 */
+    static final int MAX_FETCH_RETRIES = 2;
+
+    /**
+     * 第 retryIndex 次重试前的退避（毫秒，纯函数可测）：指数退避
+     * 500 → 1500，封顶 3000。漫画 CDN 多为瞬时抖动/限流，立即重打
+     * 只会连吃 403，隔一下成功率明显更高。
+     */
+    public static long retryDelayMs(int retryIndex) {
+        if (retryIndex <= 0) {
+            return 500L;
+        }
+        if (retryIndex == 1) {
+            return 1500L;
+        }
+        return 3000L;
+    }
+
+    /** 网络抓取原图字节：带选项 headers，失败带退避重试（最多 {@link #MAX_FETCH_RETRIES} 次）。 */
     private static byte[] fetchBytes(String rawUrl) {
         byte[] data = fetchBytesOnce(rawUrl);
-        if (data == null) {
+        for (int i = 0; data == null && i < MAX_FETCH_RETRIES; i++) {
+            try {
+                Thread.sleep(retryDelayMs(i));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
             data = fetchBytesOnce(rawUrl);
         }
         return data;

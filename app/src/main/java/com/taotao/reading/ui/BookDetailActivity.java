@@ -20,6 +20,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.taotao.reading.R;
+import com.taotao.reading.glass.GlassBar;
+import com.taotao.reading.glass.GlassHelper;
+import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
@@ -122,14 +125,23 @@ public class BookDetailActivity extends Activity {
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
         content.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, 110));
         scroll.addView(content);
-        root.addView(scroll, new FrameLayout.LayoutParams(
+        // v2.3.12 UI 统一：内容层包 BlurTarget，供下方玻璃顶/底栏采样
+        BlurTarget blurTarget = new BlurTarget(this);
+        blurTarget.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(blurTarget, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         // 顶部栏：返回 + 标题
-        LinearLayout topBar = new LinearLayout(this);
-        topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
+        // v2.3.12 UI 统一：原为无背景裸栏（文字直接压在滚动内容上），改走
+        // 与阅读器菜单栏同一入口 GlassBar.createReaderBar 的浮动玻璃栏
+        // （标杆配方：衬底 0x08 / 模糊 36dp / 圆角 24dp，tao 2026-12-10 确认）
+        final GlassBar topBar = GlassBar.createReaderBar(this, blurTarget, Design.dark);
+        LinearLayout topIn = new LinearLayout(this);
+        topIn.setOrientation(LinearLayout.HORIZONTAL);
+        topIn.setGravity(Gravity.CENTER_VERTICAL);
+        topIn.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SM),
+                Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SM));
         ImageView back = new ImageView(this);
         back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
         back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
@@ -137,15 +149,20 @@ public class BookDetailActivity extends Activity {
         back.setPadding(bp, bp, bp, bp);
         back.setClickable(true);
         back.setOnClickListener(v -> finish());
-        topBar.addView(back, new LinearLayout.LayoutParams(Dimen.dp(this, 40), Dimen.dp(this, 40)));
+        topIn.addView(back, new LinearLayout.LayoutParams(Dimen.dp(this, 40), Dimen.dp(this, 40)));
         TextView title = Widgets.text(this, "书籍详情", Design.TEXT_HEADING, Design.textPrimary, true);
+        GlassHelper.applyGlassTextShadow(title, Design.dark);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         tlp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
-        topBar.addView(title, tlp);
-        FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
+        topIn.addView(title, tlp);
+        topBar.addView(topIn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        final FrameLayout.LayoutParams topLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         topLp.gravity = Gravity.TOP;
+        topLp.setMargins(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SM),
+                Dimen.dp(this, Design.SPACE_ITEM), 0);
         root.addView(topBar, topLp);
 
         // 头部：封面 + 基本信息
@@ -202,10 +219,14 @@ public class BookDetailActivity extends Activity {
         content.addView(introText, inlp);
 
         // 底部操作条
-        LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setBackgroundColor(Design.surface);
-        bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM));
+        // v2.3.12 UI 统一：原为 Design.surface 实色直角贴边条（全 App 唯一
+        // 实色底栏），改走 GlassBar.createReaderBar 浮动玻璃栏，与阅读器
+        // 菜单栏/详情顶栏同一入口同一配方；四钮与回调不变，只换栏装配。
+        final GlassBar bottomBar = GlassBar.createReaderBar(this, blurTarget, Design.dark);
+        LinearLayout bottomIn = new LinearLayout(this);
+        bottomIn.setOrientation(LinearLayout.HORIZONTAL);
+        bottomIn.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_ITEM));
         addBtn = Widgets.ghostButton(this, "加入书架");
         addBtn.setOnClickListener(v -> addToShelf(false));
         changeBtn = Widgets.ghostButton(this, "换源");
@@ -225,13 +246,17 @@ public class BookDetailActivity extends Activity {
         b3.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
         LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         b4.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
-        bottomBar.addView(addBtn, b1);
-        bottomBar.addView(changeBtn, b2);
-        bottomBar.addView(dlBtn, b3);
-        bottomBar.addView(readBtn, b4);
-        FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(
+        bottomIn.addView(addBtn, b1);
+        bottomIn.addView(changeBtn, b2);
+        bottomIn.addView(dlBtn, b3);
+        bottomIn.addView(readBtn, b4);
+        bottomBar.addView(bottomIn, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        final FrameLayout.LayoutParams botLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         botLp.gravity = Gravity.BOTTOM;
+        botLp.setMargins(Dimen.dp(this, Design.SPACE_ITEM), 0,
+                Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SECTION));
         root.addView(bottomBar, botLp);
 
         setContentView(root);
@@ -244,9 +269,11 @@ public class BookDetailActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            topBar.setPadding(padH, top + Dimen.dp(this, Design.SPACE_SM), padH, Dimen.dp(this, Design.SPACE_SM));
+            topLp.topMargin = top + Dimen.dp(this, Design.SPACE_SM);
+            topBar.setLayoutParams(topLp);
             content.setPadding(padH, top + Dimen.dp(this, 64), padH, Dimen.dp(this, 110));
-            bottomBar.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, Design.SPACE_ITEM) + bottom);
+            botLp.bottomMargin = bottom + Dimen.dp(this, Design.SPACE_SECTION);
+            bottomBar.setLayoutParams(botLp);
             return insets;
         });
         root.requestApplyInsets();

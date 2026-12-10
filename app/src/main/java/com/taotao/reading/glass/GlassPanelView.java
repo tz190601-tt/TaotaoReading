@@ -1,14 +1,20 @@
 package com.taotao.reading.glass;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Path;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.widget.FrameLayout;
 
 /**
@@ -33,6 +39,30 @@ import android.widget.FrameLayout;
  * 捕获走 View.draw 直接重绘，与 LiquidGlassView 同口径：源里的
  * SurfaceView（GL 卷页）不参与重绘，实际采到其下 ReaderView 的静态
  * 当前页，与 v2.2.0 结论一致。</p>
+ *
+ * <p>v2.3.13 全透明修复（tao 真机实证：阅读器内下载/朗读弹窗只剩文字
+ * 浮着、没有卡面，菜单栏却正常）：本类此前没有任何独立兜底层——捕获
+ * 层之上只有 0x08 tint + 1px 极淡描边，捕获一旦产出为空，面板区透出
+ * 的就是 scrim 变暗后的页面，与面板外像素级一致、卡面边界消失。而阅
+ * 读器内容树是全 App 最复杂的一棵（BlurTarget 的 RenderNode 在整树重
+ * 绘时被二次录制、树内还嵌着两个自带 RenderEffect 的 GlassBar、仿真
+ * 翻页的 GLSurfaceView 又不参与 draw），整树重绘捕获在真机上不可靠；
+ * 菜单栏 GlassBar 不重绘整树（直接消费 BlurTarget 的 RenderNode）且
+ * 恒有 backingView 衬底 + glassBorderOverlay 高光描边兜底，故不受影响。
+ * 本版在组件层收敛三件事（配方常量 0x08/36dp/24dp 一律不动）：
+ * <ol>
+ *   <li>捕获改走整窗 PixelCopy 快照（系统合成帧直出，含 SurfaceView
+ *       内容，不经整树重绘），快照像素经健康检查（非透明占比过半）
+ *       才算「捕获已证实」，并切到捕获层的位图模式绘制；实时重绘保留
+ *       为快照失败时的回退。</li>
+ *   <li>新增与 GlassBar backingView 同构的独立兜底衬底层：捕获未证实
+ *       前显示调用方给的兜底色（即无捕获档的旧卡面色），证实后透明、
+ *       面板回到纯配方外观（捕获 + 高光 + 0x08 tint）。捕获失败的设备
+ *       上弹窗退化为旧卡面而不是隐形。</li>
+ *   <li>dispatchDraw 末尾叠加 GlassHelper.glassBorderOverlay（与
+ *       GlassBar 同一高光+渐变描边）并给面板 elevation 投影——卡面
+ *       边界不再单点依赖捕获成败。</li>
+ * </ol>
  */
 public class GlassPanelView extends FrameLayout {
 
@@ -41,6 +71,18 @@ public class GlassPanelView extends FrameLayout {
     private final View tintView;
     private final GradientDrawable tintDrawable = new GradientDrawable();
     private float cornerRadiusPx;
+
+    // v2.3.13 兜底衬底层（与 GlassBar.backingView 同构）：捕获层之上、
+    // tint 之下。捕获未证实前显示 fallbackBackingColor（无捕获档旧卡面
+    // 色），证实后置透明，面板回到纯配方外观。无捕获层（<31）时不建，
+    // tint 本身即全 alpha 卡面。
+    private View backingView;
+    private final GradientDrawable backingDrawable = new GradientDrawable();
+    private int fallbackBackingColor = 0xF0FFFFFF;
+    private boolean captureProven;
+    private boolean snapshotRequested;
+    private Bitmap snapshotBitmap;
+    private Drawable borderOverlay;
 
     /**
      * 面板捕获模糊半径（v2.2.2 视觉标杆校准 30dp，v2.2.3 加到 36dp）：
@@ -53,7 +95,8 @@ public class GlassPanelView extends FrameLayout {
      * 加大只会让面板边缘的文字/图标采样变形更明显，与「透出背景色」
      * 无关。
      */
-    private static final float PANEL_BLUR_RADIUS_DP = 36f;
+    // v2.3.10：取值收敛到 GlassHelper.DIALOG_BLUR_RADIUS_DP（弹窗配方唯一出处），数值不变（36dp）
+    private static final float PANEL_BLUR_RADIUS_DP = GlassHelper.DIALOG_BLUR_RADIUS_DP;
 
     public GlassPanelView(Context context) {
         super(context);
@@ -71,12 +114,26 @@ public class GlassPanelView extends FrameLayout {
             captureView = blur;
             addView(captureView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
+        if (captureView != null) {
+            // v2.3.13：兜底衬底层（见字段注释）。初始即兜底色：弹窗进场
+            // 动画 200ms 内快照健康检查通常已回，切换发生在淡入过程中
+            backingView = new View(context);
+            backingDrawable.setColor(fallbackBackingColor);
+            backingView.setBackground(backingDrawable);
+            backingView.setClickable(false);
+            backingView.setFocusable(false);
+            addView(backingView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        }
         tintView = new View(context);
         tintView.setBackground(tintDrawable);
         tintView.setClickable(false);
         tintView.setFocusable(false);
         addView(tintView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         setClickable(true); // 面板本体吞掉点按，避免穿透到遮罩被当作点外部取消
+        // v2.3.13：面板投影——卡面边界多一重不依赖捕获的定义（outline
+        // 已在下方给出圆角轮廓，elevation 据此投形）
+        setElevation(8f * d);
+        borderOverlay = GlassHelper.glassBorderOverlay(0f);
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -110,7 +167,7 @@ public class GlassPanelView extends FrameLayout {
         View content = null;
         for (int i = getChildCount() - 1; i >= 0; i--) {
             View ch = getChildAt(i);
-            if (ch != captureView && ch != highlightView && ch != tintView) {
+            if (ch != captureView && ch != highlightView && ch != tintView && ch != backingView) {
                 content = ch;
                 break;
             }
@@ -131,6 +188,7 @@ public class GlassPanelView extends FrameLayout {
                 Math.max(0, h - getPaddingTop() - getPaddingBottom()), MeasureSpec.EXACTLY);
         if (captureView != null) captureView.measure(innerW, innerH);
         if (highlightView != null) highlightView.measure(innerW, innerH);
+        if (backingView != null) backingView.measure(innerW, innerH);
         tintView.measure(innerW, innerH);
     }
 
@@ -146,6 +204,8 @@ public class GlassPanelView extends FrameLayout {
         if (radiusPx == cornerRadiusPx) return;
         this.cornerRadiusPx = radiusPx;
         tintDrawable.setCornerRadius(radiusPx);
+        backingDrawable.setCornerRadius(radiusPx);
+        borderOverlay = GlassHelper.glassBorderOverlay(radiusPx);
         if (captureView instanceof LiquidGlassView) {
             ((LiquidGlassView) captureView).setCornerRadiusPx(radiusPx);
         } else if (captureView instanceof BlurCaptureView) {
@@ -168,12 +228,134 @@ public class GlassPanelView extends FrameLayout {
     }
 
     /**
+     * v2.3.13：兜底衬底色（捕获未证实前显示）——调用方传无捕获档的旧
+     * 卡面色（含 alpha）。捕获证实后衬底自动透明，本色不再出现；无捕获
+     * 层（&lt;31）时本方法无效果（tint 本身即旧卡面）。
+     */
+    public void setFallbackBacking(int color) {
+        this.fallbackBackingColor = color;
+        applyBackingState();
+    }
+
+    /** 捕获是否已被快照健康检查证实（供验收/排查）。 */
+    public boolean isCaptureProven() {
+        return captureProven;
+    }
+
+    /** 捕获层当前是否走整窗快照位图（供验收/排查）。 */
+    public boolean isSnapshotMode() {
+        return snapshotBitmap != null;
+    }
+
+    private void applyBackingState() {
+        if (backingView == null) return;
+        backingDrawable.setColor(captureProven ? 0x00000000 : fallbackBackingColor);
+        backingView.invalidate();
+    }
+
+    /**
+     * v2.3.13：请求整窗 PixelCopy 快照作为捕获源。须在弹窗浮层加入
+     * DecorView 之前调用（GlassDialog.Handle.show 的装配顺序保证），
+     * 快照取系统最近合成帧、不含弹窗自身。回调里先做像素健康检查：
+     * 非透明采样占比过半才切位图模式并撤兜底衬底；快照为空（捕获链
+     * 在该设备上产不出内容）则保留实时重绘源但兜底衬底不撤——弹窗退
+     * 化为旧卡面而非隐形。PixelCopy 本身失败时回退到 v2.3.12 的实时
+     * 重绘口径并视为已证实（不比旧版差）。
+     */
+    public void requestWindowSnapshot(final Window window) {
+        if (captureView == null || snapshotRequested || window == null
+                || window.getDecorView() == null) {
+            return;
+        }
+        snapshotRequested = true;
+        final View decor = window.getDecorView();
+        int w = decor.getWidth();
+        int h = decor.getHeight();
+        if (w <= 0 || h <= 0) {
+            // 尺寸未定：不强求快照，走实时重绘旧口径
+            captureProven = true;
+            applyBackingState();
+            return;
+        }
+        final Bitmap bmp;
+        try {
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        } catch (Throwable t) {
+            captureProven = true;
+            applyBackingState();
+            return;
+        }
+        try {
+            PixelCopy.request(window, bmp, new PixelCopy.OnPixelCopyFinishedListener() {
+                @Override
+                public void onPixelCopyFinished(int copyResult) {
+                    // 诊断日志：捕获健康度是本类故障（弹窗全透明）的关键
+                    // 信号，留一行 logcat 便于真机/模拟器排查，不含用户数据
+                    android.util.Log.d("GlassPanelView", "snapshot result=" + copyResult
+                            + " hasContent=" + (copyResult == PixelCopy.SUCCESS
+                                    && bitmapHasContent(bmp)));
+                    if (copyResult == PixelCopy.SUCCESS && bitmapHasContent(bmp)) {
+                        snapshotBitmap = bmp;
+                        if (captureView instanceof LiquidGlassView) {
+                            ((LiquidGlassView) captureView).setBackdropBitmap(bmp);
+                        } else if (captureView instanceof BlurCaptureView) {
+                            ((BlurCaptureView) captureView).setBackdropBitmap(bmp);
+                        }
+                        captureProven = true;
+                    } else if (copyResult == PixelCopy.SUCCESS) {
+                        // 快照成功但像素为空：捕获链在该设备不可靠，
+                        // 不切位图、兜底衬底保留（captureProven 维持 false）
+                        try { bmp.recycle(); } catch (Throwable ignored) {}
+                    } else {
+                        // PixelCopy 失败：回退实时重绘旧口径
+                        try { bmp.recycle(); } catch (Throwable ignored) {}
+                        captureProven = true;
+                    }
+                    applyBackingState();
+                    invalidate();
+                }
+            }, new Handler(Looper.getMainLooper()));
+        } catch (Throwable t) {
+            captureProven = true;
+            applyBackingState();
+        }
+    }
+
+    /** 快照像素健康检查：网格采样 alpha，非透明占比 >50% 才算有内容。 */
+    static boolean bitmapHasContent(Bitmap bmp) {
+        if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) return false;
+        int stepX = Math.max(1, bmp.getWidth() / 48);
+        int stepY = Math.max(1, bmp.getHeight() / 48);
+        int total = 0;
+        int opaque = 0;
+        for (int y = stepY / 2; y < bmp.getHeight(); y += stepY) {
+            for (int x = stepX / 2; x < bmp.getWidth(); x += stepX) {
+                total++;
+                if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 10) opaque++;
+            }
+        }
+        return total > 0 && opaque * 2 > total;
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+        // v2.3.13：与 GlassBar 同口径，末尾叠加高光 + 渐变描边（填充
+        // 透明）——卡面边界不再单点依赖捕获成败
+        if (borderOverlay != null && getWidth() > 0 && getHeight() > 0) {
+            borderOverlay.setBounds(0, 0, getWidth(), getHeight());
+            borderOverlay.draw(canvas);
+        }
+    }
+
+    /**
      * API 31–32 的模糊捕获层：与 LiquidGlassView 同构（根视图 onPreDraw
      * 跟随刷新 + 按窗口坐标差平移后 source.draw），效果链只有
      * RenderEffect 模糊、无 AGSL 折射（低版本无 RuntimeShader）。
      */
     private static final class BlurCaptureView extends View {
         private View backdropSource;
+        private Bitmap backdropBitmap; // v2.3.13：整窗快照（窗口坐标系），非 null 时优先于 source 重绘
         private float cornerRadiusPx;
         private float blurRadiusPx = -1f; // -1 = 未覆盖，apply 时用默认 20dp
         private final Path clipPath = new Path();
@@ -197,6 +379,12 @@ public class GlassPanelView extends FrameLayout {
 
         void setBackdropSource(View source) {
             this.backdropSource = source;
+            invalidate();
+        }
+
+        /** v2.3.13：设置整窗快照位图（窗口坐标系）；非 null 时优先于 source 重绘。 */
+        void setBackdropBitmap(Bitmap bitmap) {
+            this.backdropBitmap = bitmap;
             invalidate();
         }
 
@@ -265,15 +453,25 @@ public class GlassPanelView extends FrameLayout {
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             applyEffectIfNeeded();
-            View source = backdropSource;
-            if (source == null || source.getWidth() == 0 || getWidth() == 0) return;
+            if (getWidth() == 0) return;
             int save = canvas.save();
             if (!clipPath.isEmpty()) {
                 canvas.clipPath(clipPath);
             }
             int[] myLoc = new int[2];
-            int[] srcLoc = new int[2];
             getLocationInWindow(myLoc);
+            if (backdropBitmap != null) {
+                canvas.translate(-myLoc[0], -myLoc[1]);
+                canvas.drawBitmap(backdropBitmap, 0f, 0f, null);
+                canvas.restoreToCount(save);
+                return;
+            }
+            View source = backdropSource;
+            if (source == null || source.getWidth() == 0) {
+                canvas.restoreToCount(save);
+                return;
+            }
+            int[] srcLoc = new int[2];
             source.getLocationInWindow(srcLoc);
             canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
             source.draw(canvas);

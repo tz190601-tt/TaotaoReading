@@ -163,7 +163,17 @@ public final class JsEngine {
 
     private final RuleContext ctx;
     private Scriptable scope;
+    /** 本次求值的子作用域（v2.3.11）：每次 eval 新建、以共享 scope 为原型。
+     *  顶层 const/let/var 声明落子作用域、求值结束即弃，避免同上下文多次
+     *  求值互相污染——MangaDex 的 name/intro 脚本每条都声明 const list /
+     *  const originalLang，此前第二条起恒报 redeclaration of const、
+     *  name 为空被整批过滤，搜索只剩第 1 条。 */
+    private Scriptable activeScope;
     private boolean libLoaded;
+
+    private Scriptable targetScope() {
+        return activeScope != null ? activeScope : scope;
+    }
 
     JsEngine(RuleContext ctx) {
         this.ctx = ctx;
@@ -186,12 +196,17 @@ public final class JsEngine {
             Context cx = FACTORY.enterContext();
             Object prevResult = CURRENT_RESULT.get();
             CURRENT_RESULT.set(result);
+            Scriptable prevScope = SCOPE_HOLDER.get();
             try {
                 ensureScope(cx);
-                SCOPE_HOLDER.set(scope);
+                Scriptable evalScope = cx.newObject(scope);
+                evalScope.setPrototype(scope);
+                evalScope.setParentScope(null);
+                activeScope = evalScope;
+                SCOPE_HOLDER.set(evalScope);
                 bindCommon(cx, result);
                 cx.putThreadLocal("deadlineMs", evalDeadlineMs());
-                Object raw = cx.evaluateString(scope, script, "rule", 1, null);
+                Object raw = cx.evaluateString(evalScope, script, "rule", 1, null);
                 return fromJs(raw);
             } catch (Throwable t) {
                 // JS 报错 / 超时：隔离处理，返回 null（调用方按空结果走）
@@ -199,12 +214,17 @@ public final class JsEngine {
                         + t.getClass().getSimpleName() + ": " + t.getMessage());
                 return null;
             } finally {
+                activeScope = null;
                 if (prevResult == null) {
                     CURRENT_RESULT.remove();
                 } else {
                     CURRENT_RESULT.set(prevResult);
                 }
-                SCOPE_HOLDER.remove();
+                if (prevScope == null) {
+                    SCOPE_HOLDER.remove();
+                } else {
+                    SCOPE_HOLDER.set(prevScope);
+                }
                 Context.exit();
             }
         }
@@ -244,7 +264,7 @@ public final class JsEngine {
      * </ol>
      */
     static String normalizeScript(String code) {
-        String script = code.trim();
+        String script = rewriteOptionalChaining(code.trim());
         if (script.startsWith("=")) {
             script = script.substring(1).trim();
         }
@@ -271,6 +291,211 @@ public final class JsEngine {
             }
         }
         return script;
+    }
+
+    /**
+     * 可选链 {@code ?.} 归一化（v2.3.11）：本引擎的 Rhino 1.7.15 不支持
+     * {@code ?.} 语法（解析期 syntax error，整段脚本恒失败——MangaDex
+     * name 脚本的 {@code entry?.[lang]} 即此形态，全包共 3 源 6 处）。
+     * 把安全形态 {@code EXPR?.seg.chain} 改写为
+     * {@code (EXPR==null?undefined:EXPR.seg.chain)}：EXPR 仅限标识符/
+     * 成员链/方括号下标/无嵌套调用的括号表达式（求值无副作用、可重读），
+     * 字符串与注释内的 {@code ?.} 不动，{@code ?.(} 可选调用与含函数
+     * 调用的左值不改（保持原样、维持既有失败行为，不引入新语义）。
+     * 多重可选链逐趟改写至稳定（上限 8 趟）。
+     */
+    static String rewriteOptionalChaining(String code) {
+        if (code == null || !code.contains("?.")) {
+            return code;
+        }
+        String cur = code;
+        for (int pass = 0; pass < 8; pass++) {
+            String next = rewriteOptionalChainingOnce(cur);
+            if (next.equals(cur)) {
+                return cur;
+            }
+            cur = next;
+            if (!cur.contains("?.")) {
+                return cur;
+            }
+        }
+        return cur;
+    }
+
+    private static String rewriteOptionalChainingOnce(String code) {
+        StringBuilder out = new StringBuilder(code.length());
+        int n = code.length();
+        int i = 0;
+        while (i < n) {
+            char c = code.charAt(i);
+            if (c == '\'' || c == '"' || c == '`') {
+                int end = skipString(code, i);
+                out.append(code, i, end);
+                i = end;
+                continue;
+            }
+            if (c == '/' && i + 1 < n && code.charAt(i + 1) == '/') {
+                int end = code.indexOf('\n', i);
+                if (end < 0) end = n;
+                out.append(code, i, end);
+                i = end;
+                continue;
+            }
+            if (c == '/' && i + 1 < n && code.charAt(i + 1) == '*') {
+                int end = code.indexOf("*/", i + 2);
+                end = end < 0 ? n : end + 2;
+                out.append(code, i, end);
+                i = end;
+                continue;
+            }
+            if (c == '?' && i + 1 < n && code.charAt(i + 1) == '.'
+                    && (i + 2 >= n || !Character.isDigit(code.charAt(i + 2)))) {
+                String[] rewritten = tryRewriteAt(code, i, out);
+                if (rewritten != null) {
+                    out.setLength(out.length() - rewritten[0].length());
+                    out.append(rewritten[1]);
+                    i = Integer.parseInt(rewritten[2]);
+                    continue;
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    /** 跳过字符串字面量，返回结束下标（不含）。模板串按不透明处理。 */
+    private static int skipString(String s, int start) {
+        char q = s.charAt(start);
+        int i = start + 1;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == q) {
+                return i + 1;
+            }
+            i++;
+        }
+        return s.length();
+    }
+
+    /**
+     * 尝试改写 out 末尾操作数 + code[pos] 处的 {@code ?.}：
+     * 成功返回 {操作数原文, 替换文本, 新的 code 下标}，失败返回 null。
+     */
+    private static String[] tryRewriteAt(String code, int pos, StringBuilder out) {
+        // ---- 左操作数：从 out 末尾向前收（操作数须紧贴 ?.，带空格形态不改） ----
+        int end = out.length();
+        int start = end;
+        while (start > 0) {
+            char ch = out.charAt(start - 1);
+            if (Character.isLetterOrDigit(ch) || ch == '_' || ch == '$' || ch == '.') {
+                start--;
+            } else if (ch == ']') {
+                int open = matchBackward(out, start - 1, '[', ']');
+                if (open < 0) return null;
+                start = open;
+            } else if (ch == ')') {
+                int open = matchBackward(out, start - 1, '(', ')');
+                if (open < 0) return null;
+                // 括号内再含 '(' 视为函数调用结果，不重读
+                if (out.substring(open + 1, start - 1).contains("(")) return null;
+                start = open;
+                // 括号表达式前若紧贴标识符/点，是调用/成员的一部分，继续向前收
+                if (start > 0 && (Character.isLetterOrDigit(out.charAt(start - 1))
+                        || out.charAt(start - 1) == '_' || out.charAt(start - 1) == '$'
+                        || out.charAt(start - 1) == '.')) {
+                    continue;
+                }
+                break;
+            } else {
+                break;
+            }
+        }
+        if (start == end) return null;
+        String operand = out.substring(start, end);
+        if (operand.contains("(") && !operand.startsWith("(")) return null;
+        if (!operand.matches("[A-Za-z_$\\(][\\w$\\.\\[\\]\\(\\)\\?: '\"\\-]*")) return null;
+        // ---- 右侧：首段 + 后续链 ----
+        int j = pos + 2;
+        StringBuilder chain = new StringBuilder();
+        boolean first = true;
+        while (j < code.length()) {
+            char ch = code.charAt(j);
+            if (first && ch == '[') {
+                int close = matchForward(code, j, '[', ']');
+                if (close < 0) return null;
+                chain.append(code, j, close + 1);
+                j = close + 1;
+            } else if (first && (Character.isLetter(ch) || ch == '_' || ch == '$')) {
+                int k = j;
+                while (k < code.length() && (Character.isLetterOrDigit(code.charAt(k))
+                        || code.charAt(k) == '_' || code.charAt(k) == '$')) k++;
+                chain.append('.').append(code, j, k);
+                j = k;
+            } else if (!first && ch == '.' && j + 1 < code.length()
+                    && (Character.isLetter(code.charAt(j + 1)) || code.charAt(j + 1) == '_'
+                    || code.charAt(j + 1) == '$')) {
+                int k = j + 1;
+                while (k < code.length() && (Character.isLetterOrDigit(code.charAt(k))
+                        || code.charAt(k) == '_' || code.charAt(k) == '$')) k++;
+                chain.append(code, j, k);
+                j = k;
+            } else if (!first && ch == '[') {
+                int close = matchForward(code, j, '[', ']');
+                if (close < 0) return null;
+                chain.append(code, j, close + 1);
+                j = close + 1;
+            } else if (!first && ch == '(') {
+                int close = matchForward(code, j, '(', ')');
+                if (close < 0) return null;
+                chain.append(code, j, close + 1);
+                j = close + 1;
+            } else {
+                break;
+            }
+            first = false;
+        }
+        if (chain.length() == 0) return null;
+        String replacement = "(" + operand + "==null?undefined:" + operand + chain + ")";
+        return new String[]{operand, replacement, String.valueOf(j)};
+    }
+
+    /** 从 close 下标向前找配对的 open（计深度，字符串内不计）。 */
+    private static int matchBackward(CharSequence s, int close, char open, char closeCh) {
+        int depth = 0;
+        for (int i = close; i >= 0; i--) {
+            char c = s.charAt(i);
+            if (c == closeCh) depth++;
+            else if (c == open) {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 从 open 下标向后找配对的 close（计深度，跳过字符串字面量）。 */
+    private static int matchForward(String s, int open, char openCh, char closeCh) {
+        int depth = 0;
+        int i = open;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '"' || c == '`') {
+                i = skipString(s, i);
+                continue;
+            }
+            if (c == openCh) depth++;
+            else if (c == closeCh) {
+                depth--;
+                if (depth == 0) return i;
+            }
+            i++;
+        }
+        return -1;
     }
 
     /** 把求值结果转为字符串：null/undefined → ""，Element → text()，其余 toString。 */
@@ -329,6 +554,23 @@ public final class JsEngine {
                     Context.javaToJS(new JavaBridge(ctx), scope));
             ScriptableObject.putProperty(scope, "cookie",
                     Context.javaToJS(new CookieBridge(ctx), scope));
+            // v2.3.11（MangaDex 收尾）：JSON.parse 容忍已解析对象。页面级
+            // @js 规则（MangaDex chapterList / nextTocUrl / content）写
+            // JSON.parse(src)，但本引擎给页面级规则绑定的 src 是
+            // prepareRoot 已解析的 Map——Rhino 的 JSON.parse 对普通对象
+            // 求默认字符串值失败（Cannot find default value for object），
+            // 整段脚本恒空。包装一层：入参是对象时原样返回（脚本要的
+            // 本就是解析结果），字符串仍走原生 parse，语义不变。
+            try {
+                cx.evaluateString(scope,
+                        "(function(){ var _p = JSON.parse;"
+                                + " JSON.parse = function(t){"
+                                + " if (t !== null && typeof t === 'object') return t;"
+                                + " return _p(t); }; })();",
+                        "jsonParsePatch", 1, null);
+            } catch (Throwable ignored) {
+                // 包装失败不影响原生 JSON 行为
+            }
         }
         if (!libLoaded) {
             libLoaded = true; // 先置位：jsLib 自身报错不反复重试
@@ -350,13 +592,18 @@ public final class JsEngine {
         if (result instanceof org.jsoup.nodes.Document) {
             jsResult = wrapDocumentResult(cx, (org.jsoup.nodes.Document) result, jsResult);
         }
-        ScriptableObject.putProperty(scope, "result", jsResult);
+        ScriptableObject.putProperty(targetScope(), "result", jsResult);
         // 大量书源的 @js 脚本假定 r 就是当前结果（如繁简转换脚本
         // @js:=r.replace(...) / r=r.replace(...)），预绑定 r=result 别名
-        ScriptableObject.putProperty(scope, "r", jsResult);
-        ScriptableObject.putProperty(scope, "baseUrl", ctx.baseUrl == null ? "" : ctx.baseUrl);
-        ScriptableObject.putProperty(scope, "key", ctx.key == null ? "" : ctx.key);
-        ScriptableObject.putProperty(scope, "page", ctx.page);
+        ScriptableObject.putProperty(targetScope(), "r", jsResult);
+        // v2.3.11：Legado 的 @js 里 src 同样绑定当前条目（MangaDex
+        // ruleSearch 的 name/intro 脚本以 JSON.parse(JSON.stringify(src))
+        // 取条目字段）——此前未绑定，脚本恒 ReferenceError 被吞成空，
+        // 搜索结果因 name 为空被整批过滤。
+        ScriptableObject.putProperty(targetScope(), "src", jsResult);
+        ScriptableObject.putProperty(targetScope(), "baseUrl", ctx.baseUrl == null ? "" : ctx.baseUrl);
+        ScriptableObject.putProperty(targetScope(), "key", ctx.key == null ? "" : ctx.key);
+        ScriptableObject.putProperty(targetScope(), "page", ctx.page);
 
         NativeObject book = new NativeObject();
         putStr(book, "name", ctx.bookName);
@@ -369,7 +616,7 @@ public final class JsEngine {
         putStr(book, "lastChapter", ctx.lastChapter);
         putStr(book, "origin", ctx.source == null ? "" : ctx.source.bookSourceUrl);
         putStr(book, "originName", ctx.source == null ? "" : ctx.source.bookSourceName);
-        ScriptableObject.putProperty(scope, "book", book);
+        ScriptableObject.putProperty(targetScope(), "book", book);
 
         NativeObject source = new NativeObject();
         if (ctx.source != null) {
@@ -388,7 +635,7 @@ public final class JsEngine {
             }));
             source.put("setVariable", source, jsFunction((thisObj, args) -> {
                 String name = argString(args, 0);
-                Object value = args.length > 1 ? Context.javaToJS(args[1], scope) : null;
+                Object value = args.length > 1 ? Context.javaToJS(args[1], targetScope()) : null;
                 SourceRuleState.setSourceVariable(ctx.source, name, fromJs(value));
                 return null;
             }));
@@ -409,13 +656,13 @@ public final class JsEngine {
                 return null;
             }));
         }
-        ScriptableObject.putProperty(scope, "source", source);
+        ScriptableObject.putProperty(targetScope(), "source", source);
 
         NativeObject chapter = new NativeObject();
         putStr(chapter, "url", ctx.chapterUrl);
         putStr(chapter, "title", ctx.chapterTitle);
         chapter.put("index", chapter, ctx.chapterIndex);
-        ScriptableObject.putProperty(scope, "chapter", chapter);
+        ScriptableObject.putProperty(targetScope(), "chapter", chapter);
     }
 
     private static void putStr(NativeObject obj, String name, String value) {
@@ -486,9 +733,9 @@ public final class JsEngine {
     private Object wrapDocumentResult(Context cx, org.jsoup.nodes.Document doc,
                                       Object docJs) {
         try {
-            ScriptableObject.putProperty(scope, "__resultDoc", docJs);
-            ScriptableObject.putProperty(scope, "__resultHtml", doc.html());
-            Object wrapped = cx.evaluateString(scope,
+            ScriptableObject.putProperty(targetScope(), "__resultDoc", docJs);
+            ScriptableObject.putProperty(targetScope(), "__resultHtml", doc.html());
+            Object wrapped = cx.evaluateString(targetScope(),
                     "(function(){ var s = new String(__resultHtml);"
                             + " s.select = function(q){ return __resultDoc.select(q); };"
                             + " s.selectFirst = function(q){ return __resultDoc.selectFirst(q); };"
@@ -959,6 +1206,90 @@ public final class JsEngine {
             }
             App.onMain(() -> Toast.makeText(app, msg,
                     longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show());
+        }
+
+        // ----------------------------------------------------------
+        // v2.3.15（A4）：Legado java.webView 家族——规则主动用 WebView
+        // 取源/取最终 URL。此前完全缺失：规则调到即 NoSuchMethod 静默
+        // 失败（开心漫画正文等源因此被迫走整页 webView 选项绕行）。
+        // 实现走 WebViewFetcher.runInWebView；一切失败回空串（Legado
+        // 桥语义），Cookie 经 sourceKey 与主通道互通（A5）。
+        // ----------------------------------------------------------
+
+        /**
+         * Legado java.webView(html, url, js)：以 url 为 base 在 WebView
+         * 里渲染 html（html 可为 null 表示直接加载 url），渲染稳定后
+         * 执行 js 并返回其结果（js 为空时返回渲染后源码）。
+         */
+        public String webView(String html, String url, String js) {
+            return runWebViewBridge(html, url, js, null, WebViewFetcher.WV_MODE_JS);
+        }
+
+        /** 双参形态（部分源把 html 省略、直接传 url 与 js）。 */
+        public String webView(String url, String js) {
+            return runWebViewBridge(null, url, js, null, WebViewFetcher.WV_MODE_JS);
+        }
+
+        /**
+         * Legado java.webViewGetSource(url[, js[, sourceRegex]])：WebView
+         * 加载 url（可选先执行 js），返回渲染后源码；给了 sourceRegex
+         * 且页面请求中有 URL 命中时返回该资源 URL。
+         */
+        public String webViewGetSource(String url) {
+            return runWebViewBridge(null, url, null, null, WebViewFetcher.WV_MODE_SOURCE);
+        }
+
+        public String webViewGetSource(String url, String js) {
+            return runWebViewBridge(null, url, js, null, WebViewFetcher.WV_MODE_SOURCE);
+        }
+
+        public String webViewGetSource(String url, String js, String sourceRegex) {
+            return runWebViewBridge(null, url, js, sourceRegex,
+                    WebViewFetcher.WV_MODE_SOURCE);
+        }
+
+        /**
+         * Legado java.webViewGetOverrideUrl(url, js, overrideUrlRegex)：
+         * WebView 加载 url（可选先执行 js 触发跳转/请求），返回首个
+         * 命中正则的请求 URL（含重定向与子资源请求），未命中回空串。
+         */
+        public String webViewGetOverrideUrl(String url, String js, String overrideUrlRegex) {
+            return runWebViewBridge(null, url, js, overrideUrlRegex,
+                    WebViewFetcher.WV_MODE_CAPTURE);
+        }
+
+        public String webViewGetOverrideUrl(String url, String overrideUrlRegex) {
+            return runWebViewBridge(null, url, null, overrideUrlRegex,
+                    WebViewFetcher.WV_MODE_CAPTURE);
+        }
+
+        /**
+         * 桥的统一入口：超时取 JS 预算口径（下限 5s，避免桥调用被
+         * 1~2s 的残余预算掐死）；任何异常收敛为空串——规则侧对桥
+         * 失败的预期就是空结果，绝不能让桥异常打断整环求值。
+         */
+        private String runWebViewBridge(String html, String url, String js,
+                                        String regex, int mode) {
+            boolean hasHtml = html != null && !html.isEmpty();
+            if (!hasHtml && (url == null || url.isEmpty())) {
+                return "";
+            }
+            int timeout = httpTimeoutMs();
+            if (timeout < 0) {
+                return "";
+            }
+            int wait = Math.max(timeout, 5000);
+            try {
+                String target = hasHtml ? url : absUrl(url);
+                WebViewFetcher.JsOutcome o = WebViewFetcher.runInWebView(
+                        html, target, sourceHeaders(), js, regex, mode, wait, cookieKey());
+                return o == null || o.value == null ? "" : o.value;
+            } catch (Throwable t) {
+                // JVM 桩环境（离线 harness）无真实 WebView：桥回空串，
+                // 非 WebView 路径不受影响（欠账：真实渲染只能真机验）
+                log("webView 桥调用失败（回空串）: " + t);
+                return "";
+            }
         }
 
         /** Legado java.getWebViewUA：优先系统 WebView 默认 UA。 */

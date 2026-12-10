@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -60,6 +61,78 @@ public final class SourceEngine {
         public LoginRequiredException(BookSource src, String what, int code) {
             super("书源[" + srcName(src) + "]" + what + "被拦截（HTTP " + code
                     + "）：该源需要登录，请到「书源」页对该源点『登录』，登录后再试");
+        }
+    }
+
+    /**
+     * 分型数据失败（v2.3.15，漫画根治 A 包第 1/3 件）：请求已通的前提下，
+     * 把「源站没数据」与「数据异常」与网络层请求失败明确分开——
+     * 此前三者混在同一批「为空」异常里，MangaDex 的「该条目在源站
+     * 无托管图片」被报成网络异常、漫客栈 sign 失败产出的坏目录被
+     * 当成功，都是口径不分型的后果。本类不挂 IOException cause，
+     * FriendlyError 不会把它的文案改写成网络口径；各环 catch 到
+     * 本类一律原样上抛，不再二次包装。
+     */
+    public static class SourceDataException extends Exception {
+        public enum Kind {
+            /** 请求已通，但源站没有返回可用数据（下架/无托管/接口正常返回空）。 */
+            EMPTY,
+            /** 返回了数据，但关键字段缺失或未过校验（规则过时/中间链断裂）。 */
+            INVALID
+        }
+
+        public final Kind kind;
+
+        public SourceDataException(Kind kind, String message) {
+            super(message);
+            this.kind = kind;
+        }
+    }
+
+    /** 「源站没数据」型失败：文案固定含「源站没数据」，与请求失败区分。 */
+    static SourceDataException emptyData(String message) {
+        return new SourceDataException(SourceDataException.Kind.EMPTY, message);
+    }
+
+    /** 「数据异常」型失败：文案固定含「数据异常」，与请求失败区分。 */
+    static SourceDataException invalidData(String message) {
+        return new SourceDataException(SourceDataException.Kind.INVALID, message);
+    }
+
+    /**
+     * 四环调用观察者（v2.3.16，漫画根治 D 包第 3 件）：真机健康统计的
+     * 数据入口。引擎五个公开入口（search/fetchDetail/fetchToc/
+     * fetchContent/fetchComicImages）在出口统一回调一次，把成败与
+     * 失败分型报给观察者；观察者由 App 层注册（落盘到
+     * data.SourceStatsStore），引擎本身不碰存储——JVM harness 无
+     * 观察者时静默跳过。观察者抛任何异常都被吞掉：统计是旁路，
+     * 绝不能反过来带崩抓取。
+     */
+    public interface FetchObserver {
+        void onFetch(String sourceUrl, SourceStats.Ring ring, boolean success,
+                     SourceStats.FailKind kind);
+    }
+
+    private static volatile FetchObserver fetchObserver;
+
+    /** 注册四环观察者（App 启动时调用一次；传 null 注销）。 */
+    public static void setFetchObserver(FetchObserver observer) {
+        fetchObserver = observer;
+    }
+
+    /** 出口统一上报：无观察者/无源 URL 时跳过；观察者异常一律吞掉。 */
+    static void notifyFetch(BookSource src, SourceStats.Ring ring, boolean success,
+                            Throwable error) {
+        FetchObserver o = fetchObserver;
+        if (o == null || src == null || src.bookSourceUrl == null
+                || src.bookSourceUrl.isEmpty()) {
+            return;
+        }
+        try {
+            o.onFetch(src.bookSourceUrl, ring, success,
+                    success ? SourceStats.FailKind.NONE : SourceStats.classify(error));
+        } catch (Throwable ignored) {
+            // 统计旁路故障不影响抓取主流程
         }
     }
 
@@ -150,6 +223,18 @@ public final class SourceEngine {
      */
     public static List<SearchBook> search(BookSource src, String keyword) throws Exception {
         try {
+            List<SearchBook> r = searchInternal(src, keyword);
+            notifyFetch(src, SourceStats.Ring.SEARCH, true, null);
+            return r;
+        } catch (Exception e) {
+            notifyFetch(src, SourceStats.Ring.SEARCH, false, e);
+            throw e;
+        }
+    }
+
+    private static List<SearchBook> searchInternal(BookSource src, String keyword)
+            throws Exception {
+        try {
             RuleContext ctx = new RuleContext(src);
             // 1.0.1：给单源搜索设 JS 累计预算——字段级 @js 规则逐条重置
             // 单次 10 秒 deadline，几十条结果的源能连跑数分钟拖住搜索池。
@@ -178,12 +263,18 @@ public final class SourceEngine {
             }
             Object root = prepareRoot(body, baseUrl, bookListRule);
             if (root == null) {
-                // v2.0.1：与 fetchDetail 同口径留痕——解析不出根节点多半是
-                // 被拦截/结构变化，无声返回空结果会把故障伪装成「没搜到」
-                log("search 解析失败（根节点为空）: " + srcName(src));
-                return out;
+                // v2.3.15（A1）：JSON 规则却解析不出根节点 = 返回内容
+                // 不是合法 JSON（多为被拦截页/接口已变更）——这是故障
+                // 不是「没搜到」，判数据异常抛出，不再无声返回空集把
+                // 故障伪装成无结果（v2.0.1 起只有日志留痕，不够）。
+                throw invalidData("书源[" + srcName(src) + "]搜索数据异常："
+                        + "接口返回内容无法按 JSON 解析（可能被拦截或接口已变更）");
             }
+            int rawCount = 0;
+            int droppedCount = 0;
             for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
+                rawCount++;
+                Map<String, Object> varsBefore = new LinkedHashMap<>(ctx.vars);
                 SearchBook book = new SearchBook();
                 book.name = AnalyzeRule.getString(ctx, item, rule.get("name"));
                 book.author = AnalyzeRule.getString(ctx, item, rule.get("author"));
@@ -197,14 +288,30 @@ public final class SourceEngine {
                 book.sourceType = src.bookSourceType;
                 cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
+                    droppedCount++;
                     continue;
                 }
+                captureItemVars(src, book, varsBefore, ctx);
                 out.add(book);
                 if (out.size() >= MAX_SEARCH_RESULTS_PER_SOURCE) {
                     break; // 单源上限：截断模糊命中的长尾噪声
                 }
             }
+            // v2.3.15（A1）：接口正常返回 0 条仍是合法空结果（站内
+            // 真没这本书），照常返回空集；但「解析出条目却全部因缺
+            // 书名/链接被丢」是规则与接口脱节，判数据异常抛出。
+            if (rawCount > 0 && out.isEmpty()) {
+                throw invalidData("书源[" + srcName(src) + "]搜索数据异常："
+                        + "共解析到 " + rawCount + " 条结果，但全部缺少书名或链接"
+                        + "（规则可能已过时）");
+            }
+            if (droppedCount > 0) {
+                log("search 丢弃缺书名/链接条目 " + droppedCount + "/" + rawCount
+                        + ": " + srcName(src));
+            }
             return out;
+        } catch (SourceDataException e) {
+            throw e;
         } catch (Exception e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]搜索失败: " + FriendlyError.of(e), e);
@@ -227,6 +334,35 @@ public final class SourceEngine {
         book.intro = IntroCleaner.clean(AnalyzeRule.stripHtml(book.intro));
         book.lastChapter = AnalyzeRule.stripHtml(book.lastChapter);
         book.kind = AnalyzeRule.stripHtml(book.kind);
+    }
+
+    /**
+     * 捕获一条搜索/发现结果求值期间新增或变更的规则变量（java.put/@put），
+     * 挂到该书条目上并合并进 SourceRuleState（v2.3.11）。Legado 里这类
+     * 变量随书走：漫客栈 ruleSearch.name 里 java.put("comic_id")、
+     * 看漫画搜索阶段 @put 的 bid，都要在详情/目录阶段读回；此前搜索
+     * 上下文用完即弃，跨阶段状态（v2.3.5）只覆盖了详情 init 一条路径，
+     * 搜索阶段写入的变量恒丢失。
+     */
+    private static void captureItemVars(BookSource src, SearchBook book,
+                                        Map<String, Object> varsBefore, RuleContext ctx) {
+        Map<String, Object> changed = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : ctx.vars.entrySet()) {
+            if (!varsBefore.containsKey(e.getKey())
+                    || !Objects.equals(varsBefore.get(e.getKey()), e.getValue())) {
+                changed.put(e.getKey(), e.getValue());
+            }
+        }
+        if (changed.isEmpty()) {
+            return;
+        }
+        book.ruleVars = changed;
+        String stateKey = SourceRuleState.key(src, book.bookUrl);
+        if (stateKey != null) {
+            Map<String, Object> merged = SourceRuleState.snapshot(stateKey);
+            merged.putAll(changed);
+            SourceRuleState.saveFrom(stateKey, merged);
+        }
     }
 
     /** 详情版展示字段清洗，字段集与 {@link #cleanDisplayFields(SearchBook)} 一致。 */
@@ -767,11 +903,17 @@ public final class SourceEngine {
             ctx.baseUrl = baseUrl;
             Object root = prepareRoot(body, baseUrl, bookListRule);
             if (root == null) {
-                // v2.0.1：同 search，解析失败留痕不无声返回空
-                log("explore 解析失败（根节点为空）: " + srcName(src));
-                return out;
+                // v2.3.15（A1）：同 search，JSON 规则解析不出根节点判
+                // 数据异常抛出，不无声返回空（分类真没有条目时根节点
+                // 仍在、条目为 0，那条路径不受影响）。
+                throw invalidData("书源[" + srcName(src) + "]发现数据异常："
+                        + "接口返回内容无法按 JSON 解析（可能被拦截或接口已变更）");
             }
+            int rawCount = 0;
+            int droppedCount = 0;
             for (Object item : AnalyzeRule.getElements(ctx, root, bookListRule)) {
+                rawCount++;
+                Map<String, Object> varsBefore = new LinkedHashMap<>(ctx.vars);
                 SearchBook book = new SearchBook();
                 book.name = AnalyzeRule.getString(ctx, item, rule.get("name"));
                 book.author = AnalyzeRule.getString(ctx, item, rule.get("author"));
@@ -785,11 +927,24 @@ public final class SourceEngine {
                 book.sourceType = src.bookSourceType;
                 cleanDisplayFields(book);
                 if (book.name.isEmpty() || book.bookUrl.isEmpty()) {
+                    droppedCount++;
                     continue;
                 }
+                captureItemVars(src, book, varsBefore, ctx);
                 out.add(book);
             }
+            if (rawCount > 0 && out.isEmpty()) {
+                throw invalidData("书源[" + srcName(src) + "]发现数据异常："
+                        + "共解析到 " + rawCount + " 条结果，但全部缺少书名或链接"
+                        + "（规则可能已过时）");
+            }
+            if (droppedCount > 0) {
+                log("explore 丢弃缺书名/链接条目 " + droppedCount + "/" + rawCount
+                        + ": " + srcName(src));
+            }
             return out;
+        } catch (SourceDataException e) {
+            throw e;
         } catch (Exception e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]发现加载失败: " + FriendlyError.of(e), e);
@@ -802,6 +957,18 @@ public final class SourceEngine {
 
     /** 抓取详情页，ruleBookInfo 为空时用搜索结果字段兜底。 */
     public static BookDetail fetchDetail(BookSource src, SearchBook book) throws Exception {
+        try {
+            BookDetail r = fetchDetailInternal(src, book);
+            notifyFetch(src, SourceStats.Ring.DETAIL, true, null);
+            return r;
+        } catch (Exception e) {
+            notifyFetch(src, SourceStats.Ring.DETAIL, false, e);
+            throw e;
+        }
+    }
+
+    private static BookDetail fetchDetailInternal(BookSource src, SearchBook book)
+            throws Exception {
         if (book == null) {
             throw new Exception("书籍为空，无法抓取详情");
         }
@@ -832,6 +999,14 @@ public final class SourceEngine {
             RuleContext ctx = bookContext(src, detail.name, detail.author, detail.bookUrl,
                     detail.tocUrl, detail.kind, detail.intro, detail.coverUrl,
                     detail.lastChapter);
+            // v2.3.11：详情阶段先载入跨阶段状态（搜索阶段写入的优先
+            // 用书条目自带的 ruleVars，更新鲜），字段规则里的
+            // java.get/@get 才有值可读
+            String detailStateKey = SourceRuleState.key(src, detail.bookUrl);
+            SourceRuleState.loadInto(detailStateKey, ctx);
+            if (book.ruleVars != null) {
+                ctx.vars.putAll(book.ruleVars);
+            }
             Http.Response resp = fetchPage(src, detail.bookUrl, "详情页");
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
@@ -849,9 +1024,34 @@ public final class SourceEngine {
                 return detail;
             }
             String v;
-            v = AnalyzeRule.getString(ctx, root, rule.get("init"));
+            String initRule = rule.get("init");
+            v = AnalyzeRule.getString(ctx, root, initRule);
             // init 通常只做 java.put；返回值本身不参与详情展示。
             SourceRuleState.saveFrom(SourceRuleState.key(src, detail.bookUrl), ctx.vars);
+            // v2.3.11：Legado 语义——init 返回非空字符串时，它就是
+            // 后续字段规则的新根（全免漫画 init 做 AES 解密、返回明文
+            // JSON，name/cover/@put 全在新根里；旧根只有密文，字段
+            // 恒空、cid 也 put 不出来）。init 只 put 不返回的源返回
+            // 空串，根不变。
+            if (!v.isEmpty()) {
+                Object initRoot = prepareRoot(v, baseUrl, probe);
+                if (initRoot != null) {
+                    root = initRoot;
+                }
+            } else if (initRule != null && !initRule.trim().isEmpty()) {
+                // v2.3.11（MangaDex 收尾）：init 也可能直接给出对象节点
+                // （MangaDex init=$.data，指向 manga 对象本身）——这类
+                // 结果经 getString 取字符串恒为空（对象不转字符串），
+                // 上面的字符串换根永远触发不了，{$.id} 等字段便在旧根
+                // 上求值为空（tocUrl 拼出 manga//feed 双斜杠）。按
+                // Legado 的 getElement 口径补一刀：字符串为空时取元素，
+                // 恰为单个 Map/List 节点则以它为新根。
+                List<Object> initEls = AnalyzeRule.getElements(ctx, root, initRule);
+                if (initEls.size() == 1
+                        && (initEls.get(0) instanceof Map || initEls.get(0) instanceof List)) {
+                    root = initEls.get(0);
+                }
+            }
             v = AnalyzeRule.getString(ctx, root, rule.get("name"));
             if (!v.isEmpty()) detail.name = v;
             v = AnalyzeRule.getString(ctx, root, rule.get("author"));
@@ -866,6 +1066,11 @@ public final class SourceEngine {
             if (!v.isEmpty()) detail.kind = v;
             v = AnalyzeRule.getString(ctx, root, rule.get("tocUrl"));
             detail.tocUrl = v.isEmpty() ? detail.bookUrl : resolve(baseUrl, v);
+            // v2.3.11：全部字段求值完再保存一次跨阶段状态——init 之后
+            // 的保存（上方）只覆盖 init 的 put；漫客栈 sign/uid 是在
+            // tocUrl 的 @js 里 put 的、武芊 comic_id 是 name 的 @put，
+            // 都发生在这之后，此前恒存不下来，目录阶段读回为空。
+            SourceRuleState.saveFrom(detailStateKey, ctx.vars);
             // 书源净化同样作用于简介（ruleContent.replaceRegex）
             String replaceRegex = src.ruleContent == null
                     ? null : src.ruleContent.get("replaceRegex");
@@ -874,7 +1079,19 @@ public final class SourceEngine {
             }
             // 展示字段统一去 HTML（intro 规则常用 @html，会带标签原文）
             cleanDisplayFields(detail);
+            // v2.3.15（A1）：详情环的底线校验——规则求值与搜索兜底
+            // 两路都给不出书名时，这本书在后续环节根本无法成立，
+            // 判数据异常而不是把空壳详情当成功返回。注意根节点解析
+            // 失败时的「搜索字段兜底」保留（见上方 root==null 分支）：
+            // 那是 Legado 源常见的无详情规则形态，兜底字段本身就是
+            // 真实数据，不属于假成功；只有兜底也空才在这里拦下。
+            if (detail.name.isEmpty()) {
+                throw invalidData("书源[" + srcName(src) + "]详情数据异常："
+                        + "详情页与搜索结果都未能给出书名（规则可能已过时）");
+            }
             return detail;
+        } catch (SourceDataException e) {
+            throw e;
         } catch (Exception e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]详情抓取失败: " + FriendlyError.of(e), e);
@@ -939,6 +1156,18 @@ public final class SourceEngine {
      */
     public static List<TocItem> fetchToc(BookSource src, String bookUrl, String tocUrl)
             throws Exception {
+        try {
+            List<TocItem> r = fetchTocInternal(src, bookUrl, tocUrl);
+            notifyFetch(src, SourceStats.Ring.TOC, true, null);
+            return r;
+        } catch (Exception e) {
+            notifyFetch(src, SourceStats.Ring.TOC, false, e);
+            throw e;
+        }
+    }
+
+    private static List<TocItem> fetchTocInternal(BookSource src, String bookUrl,
+                                                  String tocUrl) throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取目录");
         }
@@ -1043,8 +1272,9 @@ public final class SourceEngine {
                     break;
                 }
                 int sizeBefore = out.size();
+                TocStats pageStats = new TocStats();
                 String next = parseTocPage(ctx, root, baseUrl, listRule,
-                        nameRule, urlRule, nextRule, out);
+                        nameRule, urlRule, nextRule, out, pageStats);
                 if (shouldTryWebViewFallback(firstPage, viaWebView, sizeBefore, out.size())) {
                     // v2.2.8 WebView 兜底：第一页普通抓取解析出 0 章（dm5 系
                     // 真机只回约 30KB 变体空壳页、桌面 UA 亦无效）时，用设备
@@ -1063,7 +1293,7 @@ public final class SourceEngine {
                         if (wvRoot != null) {
                             List<TocItem> wvItems = new ArrayList<>();
                             String wvNext = parseTocPage(ctx, wvRoot, wvBase, listRule,
-                                    nameRule, urlRule, nextRule, wvItems);
+                                    nameRule, urlRule, nextRule, wvItems, new TocStats());
                             if (!wvItems.isEmpty()) {
                                 log("fetchToc WebView 兜底成功（" + wvItems.size()
                                         + " 章）: " + srcName(src) + " url=" + current);
@@ -1074,8 +1304,32 @@ public final class SourceEngine {
                         }
                     }
                 }
+                // v2.3.15（A1）：整页条目全无效判失败——漫客栈 sign 链
+                // 断裂时旧行为产出 28 条空名、参数全空的章节还报成功，
+                // 坏数据一路入库到真机点开才爆。第一页全无效（含
+                // WebView 兜底后仍全无效）直接判数据异常；后续分页
+                // 整页无效只留痕继续（已取到的真实章节不陪葬）。
+                if (pageStats.raw > 0 && out.size() == sizeBefore) {
+                    if (firstPage) {
+                        throw invalidData("书源[" + srcName(src) + "]目录数据异常："
+                                + "共解析到 " + pageStats.raw + " 条章节，但全部缺少"
+                                + "章节名或有效链接（缺名 " + pageStats.droppedNoTitle
+                                + " 条、缺链接 " + pageStats.droppedBadUrl
+                                + " 条；sign 等参数获取失败或规则已过时）");
+                    }
+                    log("fetchToc 分页整页条目无效（raw=" + pageStats.raw
+                            + "，已取 " + out.size() + " 章，继续翻页）: "
+                            + srcName(src) + " url=" + current);
+                } else if (pageStats.droppedNoTitle + pageStats.droppedBadUrl > 0) {
+                    log("fetchToc 丢弃无效章节 " + (pageStats.droppedNoTitle
+                            + pageStats.droppedBadUrl) + "/" + pageStats.raw
+                            + "（缺名 " + pageStats.droppedNoTitle + "、缺链接 "
+                            + pageStats.droppedBadUrl + "）: " + srcName(src));
+                }
                 current = next;
             }
+        } catch (SourceDataException e) {
+            throw e;
         } catch (IOException e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + FriendlyError.of(e), e);
@@ -1094,7 +1348,9 @@ public final class SourceEngine {
             out = rev;
         }
         if (out.isEmpty()) {
-            throw new Exception(buildEmptyTocMessage(
+            // v2.3.15（A3）：目录为空归 EMPTY 型（源站没数据），取证
+            // 全文不变，与「请求没通」的网络口径明确分开。
+            throw emptyData(buildEmptyTocMessage(
                     srcName(src), tocUrl, lastResp, wvNote));
         }
         return out;
@@ -1172,17 +1428,46 @@ public final class SourceEngine {
     }
 
     /**
+     * 目录单页解析统计（v2.3.15，A1）：区分「本页根本没条目」（源站
+     * 没数据）与「有条目但全部无效」（数据异常）。stats 由调用方传入
+     * 累计，parseTocPage 只记账不判罚，判罚口径在 fetchToc。
+     */
+    static final class TocStats {
+        int raw;
+        int droppedBadUrl;
+        int droppedNoTitle;
+    }
+
+    /**
      * 解析一页目录（v2.2.8 从 fetchToc 循环体抽出，普通抓取与 WebView
      * 兜底共用同一解析逻辑）：按 listRule 取条目、拼章节名/址追加到 out，
      * 返回按 nextTocUrl 规则解出的下一页地址（无规则/无结果时返回 ""）。
+     *
+     * <p>v2.3.15（A1）：条目除链接可导航外，chapterName 规则非空时
+     * 章节名为空也判无效丢弃——空名章节在 UI 里是点不开的空白行，
+     * 漫客栈 sign 失败时 28 条全空名正是这样混进目录的。nameRule
+     * 本身为空（源未声明章节名规则）时不查名，避免误伤。</p>
      */
     private static String parseTocPage(RuleContext ctx, Object root, String baseUrl,
                                        String listRule, String nameRule, String urlRule,
-                                       String nextRule, List<TocItem> out) {
+                                       String nextRule, List<TocItem> out, TocStats stats) {
+        boolean checkTitle = nameRule != null && !nameRule.trim().isEmpty();
         for (Object item : AnalyzeRule.getElements(ctx, root, listRule)) {
+            if (stats != null) {
+                stats.raw++;
+            }
             String title = AnalyzeRule.getString(ctx, item, nameRule);
             String url = resolve(baseUrl, AnalyzeRule.getString(ctx, item, urlRule));
             if (url.isEmpty() || !isNavigableChapterUrl(url)) {
+                if (stats != null) {
+                    stats.droppedBadUrl++;
+                }
+                continue;
+            }
+            if (checkTitle && title.trim().isEmpty()) {
+                if (stats != null) {
+                    stats.droppedNoTitle++;
+                }
                 continue;
             }
             out.add(new TocItem(title, url));
@@ -1194,6 +1479,14 @@ public final class SourceEngine {
         return next;
     }
 
+    /** 旧签名兼容（不带统计）：仅供既有反射调用方，行为与带统计版一致。 */
+    private static String parseTocPage(RuleContext ctx, Object root, String baseUrl,
+                                       String listRule, String nameRule, String urlRule,
+                                       String nextRule, List<TocItem> out) {
+        return parseTocPage(ctx, root, baseUrl, listRule, nameRule, urlRule,
+                nextRule, out, new TocStats());
+    }
+
     /**
      * WebView 兜底触发判定（v2.2.8，纯函数 JVM 可测）：只兜底第一页、
      * 只兜底「普通抓取解析出 0 章」这一种情况；已由 WebView 直抓的页
@@ -1202,6 +1495,11 @@ public final class SourceEngine {
     static boolean shouldTryWebViewFallback(boolean firstPage, boolean viaWebView,
                                             int sizeBefore, int sizeAfter) {
         return firstPage && !viaWebView && sizeBefore == sizeAfter;
+    }
+
+    /** 漫画正文页是否应走 WebView 渲染：章节 URL 选项声明 webView 时为真（v2.3.11）。 */
+    static boolean shouldFetchComicViaWebView(CharsetDecider.UrlOptions opt) {
+        return opt != null && opt.webView;
     }
 
     /** WebView 抓取用的请求头：源 header 与 URL 选项 header 合并（与 fetchPage 同口径）。 */
@@ -1226,8 +1524,11 @@ public final class SourceEngine {
             return null;
         }
         try {
+            // v2.3.15（A5）：带上书源键，WebView 通道与主通道共享
+            // SourceCookies（加载前种入、成功后收回）
             return WebViewFetcher.fetchOutcome(opt.url, tocWebViewHeaders(src, opt),
-                    WebViewFetcher.DEFAULT_TIMEOUT_MS);
+                    WebViewFetcher.DEFAULT_TIMEOUT_MS,
+                    src == null ? null : src.bookSourceUrl);
         } catch (Throwable t) {
             log("fetchToc WebView 兜底异常（已回退原流程）: " + t);
             return new WebViewFetcher.Outcome(null,
@@ -1287,6 +1588,18 @@ public final class SourceEngine {
 
     public static String fetchContent(BookSource src, String bookUrl, String chapterUrl)
             throws Exception {
+        try {
+            String r = fetchContentInternal(src, bookUrl, chapterUrl);
+            notifyFetch(src, SourceStats.Ring.CONTENT, true, null);
+            return r;
+        } catch (Exception e) {
+            notifyFetch(src, SourceStats.Ring.CONTENT, false, e);
+            throw e;
+        }
+    }
+
+    private static String fetchContentInternal(BookSource src, String bookUrl,
+                                               String chapterUrl) throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取正文");
         }
@@ -1320,6 +1633,9 @@ public final class SourceEngine {
                 ctx.baseUrl = baseUrl;
                 ctx.chapterUrl = current;
                 String pageText = extractContent(ctx, body, baseUrl, contentRule);
+                // 注：extractContent 的 JSON 规则求值失败会以
+                // SourceDataException(INVALID) 穿过本循环，由下方
+                // catch 原样上抛，不被包装成普通解析失败。
                 if (!pageText.isEmpty()) {
                     if (all.length() > 0) {
                         all.append('\n');
@@ -1335,6 +1651,8 @@ public final class SourceEngine {
                 }
                 current = next;
             }
+        } catch (SourceDataException e) {
+            throw e;
         } catch (IOException e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]正文抓取失败: " + FriendlyError.of(e), e);
@@ -1351,7 +1669,9 @@ public final class SourceEngine {
             text = applySourceReplace(text, replaceRegex);
         }
         if (text.isEmpty()) {
-            throw new Exception("书源[" + srcName(src) + "]正文为空: " + chapterUrl);
+            // v2.3.15（A3）：正文为空归 EMPTY 型（源站没数据）
+            throw emptyData("书源[" + srcName(src) + "]正文为空（源站没数据："
+                    + "请求已通，但没有取到正文内容）: " + chapterUrl);
         }
         return text;
     }
@@ -1372,6 +1692,18 @@ public final class SourceEngine {
 
     public static List<String> fetchComicImages(BookSource src, String bookUrl, String chapterUrl)
             throws Exception {
+        try {
+            List<String> r = fetchComicImagesInternal(src, bookUrl, chapterUrl);
+            notifyFetch(src, SourceStats.Ring.CONTENT, true, null);
+            return r;
+        } catch (Exception e) {
+            notifyFetch(src, SourceStats.Ring.CONTENT, false, e);
+            throw e;
+        }
+    }
+
+    private static List<String> fetchComicImagesInternal(BookSource src, String bookUrl,
+                                                         String chapterUrl) throws Exception {
         if (src == null) {
             throw new Exception("书源为空，无法抓取漫画");
         }
@@ -1395,16 +1727,39 @@ public final class SourceEngine {
         ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
         ctx.chapterUrl = chapterUrl == null ? "" : chapterUrl;
         ctx.bookUrl = bookUrl == null ? "" : bookUrl;
+        int lastHttpCode = 0;
         try {
             while (current != null && !current.isEmpty() && pages < MAX_CONTENT_PAGES) {
                 if (!visited.add(current)) {
                     break;
                 }
                 pages++;
-                Http.Response resp = fetchPage(src, current, "漫画页");
-                String body = resp.body == null ? "" : resp.body;
-                String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
-                        ? resp.finalUrl : current;
+                // v2.3.11：章节 URL 带 {"webView":true} 选项时走 WebView
+                // 渲染取页（开心漫画：章节页是 SPA，直拉只能拿到空壳，
+                // 目录 639 章已通、正文恒空）。复用目录链的
+                // tryWebViewFetch 通道；WebView 不可用/失败时回落普通
+                // 抓取，不让新通道成为新的故障点。
+                CharsetDecider.UrlOptions pageOpt = CharsetDecider.parseUrlOptions(current);
+                String body;
+                String baseUrl;
+                WebViewFetcher.Result wv = null;
+                if (shouldFetchComicViaWebView(pageOpt)) {
+                    WebViewFetcher.Outcome wvo = tryWebViewFetch(src, pageOpt);
+                    wv = wvo == null ? null : wvo.result;
+                }
+                if (wv != null) {
+                    body = wv.html;
+                    baseUrl = wv.finalUrl != null && !wv.finalUrl.isEmpty()
+                            ? wv.finalUrl : pageOpt.url;
+                    // WebView 渲染耗时可能吃掉大半 JS 预算，重解析前续满
+                    ctx.jsBudgetEndMs = System.currentTimeMillis() + LIST_JS_BUDGET_MS;
+                } else {
+                    Http.Response resp = fetchPage(src, current, "漫画页");
+                    lastHttpCode = resp.code;
+                    body = resp.body == null ? "" : resp.body;
+                    baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                            ? resp.finalUrl : current;
+                }
                 ctx.baseUrl = baseUrl;
                 ctx.chapterUrl = current;
                 for (String u : extractComicImages(ctx, body, baseUrl, contentRule)) {
@@ -1422,6 +1777,8 @@ public final class SourceEngine {
                 }
                 current = next;
             }
+        } catch (SourceDataException e) {
+            throw e;
         } catch (IOException e) {
             e.printStackTrace();
             throw new Exception("书源[" + srcName(src) + "]漫画抓取失败: " + FriendlyError.of(e), e);
@@ -1431,29 +1788,69 @@ public final class SourceEngine {
         } finally {
             SourceRuleState.saveFrom(stateKey, ctx.vars);
         }
+        // v2.3.15（A2）：正文结果校验——占位图与 .htm/.html 分页页
+        // 不是漫画图片：大魔兔正文全是 .htm 分页页、永远漫画只有
+        // 一张 load.gif 占位图，旧行为都当成功返回，真机点开才发现
+        // 读不了。全部被过滤掉 = 整章判数据异常；部分过滤只剔除
+        // 坏项、真实图片照常返回。
+        ComicPages.Validation v = ComicPages.validateImageUrls(out);
+        if (v.droppedPlaceholder + v.droppedPageUrl > 0) {
+            log("fetchComicImages 正文校验剔除 " + (v.droppedPlaceholder + v.droppedPageUrl)
+                    + "/" + out.size() + "（占位图 " + v.droppedPlaceholder
+                    + "、分页页 " + v.droppedPageUrl + "）: " + srcName(src));
+        }
+        if (!out.isEmpty() && v.kept.isEmpty()) {
+            throw invalidData("书源[" + srcName(src) + "]漫画正文数据异常："
+                    + "共取到 " + out.size() + " 条结果，但全部是占位图或分页页"
+                    + "（占位图 " + v.droppedPlaceholder + " 条、分页页 "
+                    + v.droppedPageUrl + " 条），没有真实图片（规则可能已过时）");
+        }
+        out = v.kept;
         if (out.isEmpty()) {
-            throw new Exception("书源[" + srcName(src) + "]漫画图片列表为空: " + chapterUrl);
+            // v2.3.15（A3）：图片为空归 EMPTY 型（源站没数据）——
+            // MangaDex 该条目在源站无托管图片时走这里，不再被
+            // 上层误读成网络异常。
+            throw emptyData("书源[" + srcName(src) + "]漫画图片为空（源站没数据："
+                    + "请求已通，但该章节没有图片数据"
+                    + (lastHttpCode > 0 ? "，HTTP " + lastHttpCode : "") + "）: " + chapterUrl);
         }
         return out;
     }
 
+    /** 规则是否含 JS 段（@js: 或 <js>…</js>）。 */
+    private static boolean ruleHasJs(String rule) {
+        return rule != null && (rule.contains("@js:") || rule.contains("<js>"));
+    }
+
     /** 单页漫画图片提取：JSON 路径取字符串再统一提取；HTML 路径收元素内 img。 */
     private static List<String> extractComicImages(RuleContext ctx, String body,
-                                                   String baseUrl, String contentRule) {
+                                                   String baseUrl, String contentRule)
+            throws SourceDataException {
         boolean jsonRule = AnalyzeRule.isJsonRule(contentRule.trim());
         if (jsonRule || looksLikeJson(body)) {
             try {
                 Object data = Json.parse(body);
                 String s = AnalyzeRule.getString(ctx, data, contentRule);
+                if (s.isEmpty() && ruleHasJs(contentRule)) {
+                    // v2.3.11：同 extractContent——裸 @js 规则以原始
+                    // 响应文本作 result 重试（漫客栈正文
+                    // JSON.parse(result).data.page 即此形态）
+                    s = AnalyzeRule.getString(ctx, body, contentRule);
+                }
                 if (!s.isEmpty()) {
                     return ComicPages.extractUrlsFromText(s, baseUrl);
                 }
                 if (jsonRule) {
                     return new ArrayList<>();
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException e) {
+                // v2.3.15（A1）：JSON 规则的解析/求值失败不再吞成空
+                // 列表冒充「这章没图」——判数据异常（MangaDex 空
+                // data 走求值成功返回空、不经这里，归 EMPTY 分型）。
                 if (jsonRule) {
-                    return new ArrayList<>();
+                    throw invalidData("书源[" + srcName(ctx.source) + "]漫画正文数据异常："
+                            + "JSON 正文解析或规则求值失败（接口可能已变更或被拦截）: "
+                            + FriendlyError.of(e));
                 }
             }
         }
@@ -1512,14 +1909,28 @@ public final class SourceEngine {
         return ReplaceRules.applySourceStyle(text, replaceRegex);
     }
 
-    /** 单页正文提取：JSON 模式取字符串并还原字面 \n；HTML 模式取元素后转带换行纯文本。 */
+    /**
+     * 单页正文提取：JSON 模式取字符串并还原字面 \n；HTML 模式取元素后转带换行纯文本。
+     *
+     * <p>v2.3.15（A1）：JSON 规则路径的解析/求值异常不再吞成空串——
+     * 规则声明是 JSON、响应却解不出（拦截页/接口变更）或规则 JS
+     * 求值抛错时，以 INVALID 分型抛出；响应本身像 JSON 但规则不是
+     * JSON 规则的，仍按旧口径落 HTML 路径（那是探测性尝试，不是故障）。</p>
+     */
     private static String extractContent(RuleContext ctx, String body, String baseUrl,
-                                         String contentRule) {
+                                         String contentRule) throws SourceDataException {
         boolean jsonRule = AnalyzeRule.isJsonRule(contentRule.trim());
         if (jsonRule || looksLikeJson(body)) {
             try {
                 Object data = Json.parse(body);
                 String s = AnalyzeRule.getString(ctx, data, contentRule);
+                if (s.isEmpty() && ruleHasJs(contentRule)) {
+                    // v2.3.11：裸 @js 规则在 Legado 里 result 是原始
+                    // 响应文本（脚本自己 JSON.parse(result)）——以解析
+                    // 后的 Map 作 base 时 result 变成对象、JSON.parse
+                    // 必失败。解析形态求值为空时以原文重试。
+                    s = AnalyzeRule.getString(ctx, body, contentRule);
+                }
                 if (!s.isEmpty()) {
                     // JSON 正文里的字面转义换行还原为真实换行
                     return s.replace("\\r\\n", "\n").replace("\\n", "\n")
@@ -1528,10 +1939,12 @@ public final class SourceEngine {
                 if (jsonRule) {
                     return "";
                 }
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException e) {
                 // 不是 JSON 则落到 HTML 路径
                 if (jsonRule) {
-                    return "";
+                    throw invalidData("书源[" + srcName(ctx.source) + "]正文数据异常："
+                            + "JSON 正文解析或规则求值失败（接口可能已变更或被拦截）: "
+                            + FriendlyError.of(e));
                 }
             }
         }
@@ -1736,7 +2149,37 @@ public final class SourceEngine {
         // 请求 URL，Http 层报「不支持的 URL 协议」整源搜不到（候选池 807/1525、
         // curated 67/137 个源的 searchUrl 为相对形态）。
         String base = src.bookSourceUrl == null ? "" : src.bookSourceUrl;
-        return buildListRequest(ctx, src, resolveKindUrl(base, raw), keyword, 1);
+        return buildListRequest(ctx, src, resolveKindUrl(base, stripLeadingTemplate(ctx, raw)),
+                keyword, 1);
+    }
+
+    /**
+     * 剥掉 searchUrl 开头的副作用型模板段（v2.3.11）：永远/开心漫画的
+     * searchUrl 以 {@code {{cookie.removeCookie(source.getKey())}}} 开头，
+     * Legado 语义是先求值（清 Cookie）再把剩余文本当 URL 模板。此前整段
+     * 先被 resolveKindUrl 按相对地址拼接（模板被拼到域名后、URL 出现
+     * 换行/双斜杠），最终请求恒失败。只处理「以 {{ 开头且首个 }} 之后
+     * 还有正文」的形态，求值结果丢弃。
+     */
+    static String stripLeadingTemplate(RuleContext ctx, String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String t = raw.trim();
+        if (!t.startsWith("{{")) {
+            return raw;
+        }
+        int end = t.indexOf("}}");
+        if (end < 0 || end + 2 >= t.length()) {
+            return raw;
+        }
+        String expr = t.substring(2, end);
+        try {
+            ctx.js().evalExpr(expr, null);
+        } catch (Throwable ignored) {
+            // 副作用求值失败不阻断搜索（与 substituteTemplates 吞错口径一致）
+        }
+        return t.substring(end + 2).trim();
     }
 
     /**

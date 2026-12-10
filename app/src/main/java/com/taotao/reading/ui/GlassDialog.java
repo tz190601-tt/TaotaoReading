@@ -167,6 +167,12 @@ public final class GlassDialog {
             }
             panel.setTint(Color.argb(tintAlpha, Color.red(s), Color.green(s), Color.blue(s)),
                     strokeColor, strokeWidth);
+            // v2.3.13：兜底衬底 = 无捕获档的旧卡面色。捕获被快照健康
+            // 检查证实前由 GlassPanelView 显示它，证实后自动透明——
+            // 捕获在个别真机产出为空时弹窗退化为旧卡面而非全透明
+            // （tao 真机实证阅读器内下载/朗读弹窗只剩文字浮着）
+            panel.setFallbackBacking(Color.argb(Design.dark ? 0xE8 : 0xF0,
+                    Color.red(s), Color.green(s), Color.blue(s)));
             handle.panel = panel;
 
             LinearLayout card = new LinearLayout(ctx);
@@ -515,6 +521,10 @@ public final class GlassDialog {
             if (content != null) {
                 panel.setBackdropSource(content);
             }
+            // v2.3.13：整窗快照捕获（须在浮层加入 DecorView 前请求，
+            // 快照不含弹窗自身）；快照健康检查与兜底衬底逻辑在
+            // GlassPanelView 内，实时重绘源保留为快照失败时的回退
+            panel.requestWindowSnapshot(activity.getWindow());
 
             scrim = new ScrimLayout(activity);
             scrim.setBackgroundColor(0x52000000); // 与旧版 dimAmount 0.32 等效

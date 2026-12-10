@@ -51,6 +51,17 @@ final class SourceRuleState {
         }
     }
 
+    /** 取某本书已存状态的副本（无则空表），供合并新变量后再 saveFrom。 */
+    static Map<String, Object> snapshot(String key) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (key == null) return out;
+        synchronized (STATES) {
+            Map<String, Object> saved = STATES.get(key);
+            if (saved != null) out.putAll(saved);
+        }
+        return out;
+    }
+
     static void loadInto(String key, RuleContext ctx) {
         if (key == null || ctx == null) return;
         synchronized (STATES) {

@@ -40,28 +40,43 @@ public class GlassBar extends BlurView {
     private LiquidHighlightView highlightView;
     private boolean liquidActive;
 
-    // v2.2.1 阅读器菜单栏最低可读衬底：宿主显式开启后，在玻璃采样层
-    // （BlurView 本体 / 液态层 + 高光层）之上、内容之下垫一层同色系半
-    // 透明衬底（浓度见 GlassHelper.READER_BAR_MIN_BACKING_ALPHA），保证
+    // 阅读器菜单栏衬底：宿主显式开启后，在玻璃采样层（BlurView 本体 /
+    // 液态层 + 高光层）之上、内容之下垫一层同色系半透明衬底，保证
     // tint 拉满后栏内文字在浅/深纸面上都不与正文叠读。默认关，主界面
     // 等其他 GlassBar 使用方不受影响。
+    // v2.3.10 起 createReaderBar 的栏走弹窗配方（dialogRecipe=true）：
+    // 衬底 alpha 用 GlassHelper.DIALOG_MIN_BACKING_ALPHA（0x08）而非
+    // 旧 READER_BAR_MIN_BACKING_ALPHA（0xA6≈65%，v2.2.1 为治叠读定
+    // 的高衬底，真机观感是实色条、与外部弹窗的通透玻璃不一致——
+    // tao 2026-12-09 点名统一）；可读性改由 36dp 强模糊 + 栏内文字
+    // 阴影（GlassHelper.applyGlassTextShadow）兜底，不靠填色。
+    // 半透明档（blur=false，无玻璃采样）仍用旧高衬底兜底读性。
     private boolean readerBacking;
+    private boolean dialogRecipe;
     private View backingView;
     private GradientDrawable backingDrawable;
 
     /**
      * 阅读器菜单栏统一装配（v2.3.1）：文字阅读器顶/底/TTS 栏与漫画阅读器
-     * 顶/底栏共用这一个入口——实时模糊 + 阅读器最低可读衬底
-     * （{@link GlassHelper#READER_BAR_MIN_BACKING_ALPHA}），视觉参数同源、
-     * 后续调参只改这一处。此前两边是逐行复制的装配代码（漫画阅读器
-     * v2.1.0 独立新写时照抄），每轮玻璃调参靠人工双边同步，易漏易漂移，
-     * tao 真机即反馈漫画栏观感与文字栏不一致。
+     * 顶/底栏共用这一个入口，视觉参数同源、后续调参只改这一处。此前两边
+     * 是逐行复制的装配代码（漫画阅读器 v2.1.0 独立新写时照抄），每轮玻璃
+     * 调参靠人工双边同步，易漏易漂移，tao 真机即反馈漫画栏观感与文字栏
+     * 不一致。
+     *
+     * <p>v2.3.10：配方与外部弹窗（GlassDialog/GlassPanelView）统一——
+     * 模糊 36dp、衬底 alpha 0x08、圆角 24dp，全部取
+     * {@link GlassHelper} 的 DIALOG 组常量（弹窗配方唯一出处）。
+     * 栏的形态不变：仍是带页边距的浮动条（非居中卡片、非贴边全宽），
+     * 只是材质配方与弹窗一致；圆角按浮动条四角全圆处理。</p>
      *
      * @param dark 衬底明暗：文字阅读器传 settings.isDark()，漫画阅读器
      *             纸面恒黑传 true
      */
     public static GlassBar createReaderBar(Context context, BlurTarget target, boolean dark) {
         GlassBar bar = new GlassBar(context);
+        bar.dialogRecipe = true;
+        // 圆角须在 setup 前定：setup 内的液态层装配会读取 cornerRadiusPx
+        bar.setCornerRadius(GlassHelper.dp(context, GlassHelper.DIALOG_CORNER_RADIUS_DP));
         try {
             bar.setup(target, dark, true);
         } catch (Exception ignored) {
@@ -69,6 +84,11 @@ public class GlassBar extends BlurView {
         }
         bar.setReaderBackingEnabled(true);
         return bar;
+    }
+
+    /** 当前是否为弹窗配方装配（v2.3.10，供验收/排查）。 */
+    public boolean isDialogRecipe() {
+        return dialogRecipe;
     }
 
     public GlassBar(Context context) {
@@ -96,6 +116,15 @@ public class GlassBar extends BlurView {
         this.materialBlur = blur;
         this.setupDone = true;
         facade = GlassHelper.setupBlur(this, target, dark, blur);
+        if (dialogRecipe && blur && facade != null) {
+            try {
+                // v2.3.10：BlurView 路径的模糊半径对齐弹窗配方 36dp
+                // （setupBlur 的全局定版 20f 只供底栏等其他玻璃面）
+                facade.setBlurRadius(GlassHelper.DIALOG_BLUR_RADIUS_DP);
+            } catch (Throwable ignored) {
+                // controller 失效时忽略，退回 20f 定版外观
+            }
+        }
         updateLiquid(target);
         applyMaterial();
     }
@@ -119,6 +148,13 @@ public class GlassBar extends BlurView {
             }
             liquidView.setBackdropSource(target);
             liquidView.setCornerRadiusPx(cornerRadiusPx);
+            if (dialogRecipe) {
+                // v2.3.10：液态路径的模糊半径同样对齐弹窗配方 36dp
+                // （LiquidGlassView 默认 20dp 只供其他玻璃面）
+                liquidView.setBlurRadiusPx(
+                        GlassHelper.DIALOG_BLUR_RADIUS_DP * getContext()
+                                .getResources().getDisplayMetrics().density);
+            }
             highlightView.setCornerRadiusPx(cornerRadiusPx);
             liquidView.setVisibility(VISIBLE);
             highlightView.setVisibility(VISIBLE);
@@ -183,7 +219,11 @@ public class GlassBar extends BlurView {
             backingView.setFocusable(false);
             backingView.setBackground(backingDrawable);
         }
-        backingDrawable.setColor(GlassHelper.readerBarBackingColor(darkMode));
+        // v2.3.10：弹窗配方 + 实时模糊时用弹窗衬底（0x08）；其余情况
+        // （非阅读栏的旧调用方、或无玻璃采样的半透明档）保持旧高衬底
+        backingDrawable.setColor(dialogRecipe && materialBlur
+                ? GlassHelper.dialogBackingColor(darkMode)
+                : GlassHelper.readerBarBackingColor(darkMode));
         backingDrawable.setCornerRadius(cornerRadiusPx);
         int idx = liquidActive ? 2 : 0;
         if (backingView.getParent() != this) {

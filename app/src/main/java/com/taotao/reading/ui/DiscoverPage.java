@@ -18,6 +18,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.taotao.reading.data.SourceDao;
+import com.taotao.reading.data.SourceStatsStore;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SearchBook;
@@ -25,6 +26,7 @@ import com.taotao.reading.source.SearchRanker;
 import com.taotao.reading.source.SearchRelevance;
 import com.taotao.reading.source.SourceEngine;
 import com.taotao.reading.source.SourceHealth;
+import com.taotao.reading.source.SourceStats;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.SourceCookies;
 import com.taotao.reading.util.Dimen;
@@ -121,6 +123,8 @@ public class DiscoverPage extends PageView {
     /** 本轮搜索的登录层级查询（v1.1.3）：按 sourceUrl 给出免登录/需登录层级，
      *  流式排序与收尾排序共用；新一轮搜索时重建。 */
     private volatile SearchRanker.LoginTierLookup searchTierLookup;
+    /** v2.3.16：本轮搜索的真机四环统计快照（备源阶段后台加载），供健康折叠。 */
+    private volatile Map<String, SourceStats.Record> searchStats;
 
     /** 搜索总预算（毫秒）：到点以已汇聚结果强制收尾，未返回的源记「超时未响应」。 */
     private static final long SEARCH_TOTAL_TIMEOUT_MS = 25_000L;
@@ -725,8 +729,16 @@ public class DiscoverPage extends PageView {
             }
             final List<BookSource> sources = parsed;
             final int skipped = skippedDead;
+            // v2.3.16：顺带加载真机四环统计快照，供结果健康折叠（D 包第 4 件）
+            List<String> statUrls = new ArrayList<>();
+            for (BookSource s : parsed) {
+                statUrls.add(s.bookSourceUrl);
+            }
+            final Map<String, SourceStats.Record> stats =
+                    SourceStatsStore.loadAll(ctx, statUrls);
             App.onMain(() -> {
                 if (token != searchToken || !isAttachedToWindow()) return;
+                searchStats = stats;
                 startSearchWithSources(keyword, sources, skipped);
             });
         });
@@ -816,6 +828,8 @@ public class DiscoverPage extends PageView {
                         // v1.1.3（C 组）：流式排序——每批并入立即按相关性+
                         // 登录层级重排再刷新，精确匹配到达即置顶，不等收尾
                         SearchRanker.sortForSearch(results, keyword, tierLookup);
+                        // v2.3.16：健康折叠——真机连续失败源的结果沉底（只排序不删）
+                        SourceStats.demoteUnhealthy(results, searchStats);
                         applySearchGrouping();
                         notifyResultsChanged();
                     }
@@ -871,6 +885,8 @@ public class DiscoverPage extends PageView {
             // v1.1.3：改走 sortForSearch 全量键（相关性 → 登录层级 →
             // 精确档频次 / 包含档名长），与流式排序口径一致。
             SearchRanker.sortForSearch(results, searchKeyword, searchTierLookup);
+            // v2.3.16：收尾同口径健康折叠
+            SourceStats.demoteUnhealthy(results, searchStats);
             applySearchGrouping();
             notifyResultsChanged();
         }
@@ -1035,6 +1051,11 @@ public class DiscoverPage extends PageView {
             if (b.sourceName != null && !b.sourceName.isEmpty()) {
                 if (m.length() > 0) m.append(" · ");
                 m.append(b.sourceName);
+            }
+            // v2.3.16：健康折叠标注——被沉底的结果点名状态，用户仍可点开
+            if (b.healthDemoted) {
+                if (m.length() > 0) m.append(" · ");
+                m.append("近期多次失败");
             }
             meta.setText(m.toString());
             // 最新行：漫画叫「最新话」；拿不到最新话时用分类/标签兜底，

@@ -134,7 +134,14 @@ public class GlassTabBar extends FrameLayout {
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(true);
 
-        // 自身圆角轮廓：给 elevation 投影定形（定版投影 10dp）
+        // 自身圆角轮廓 + 统一裁剪：v2.3.14 真机反馈底栏圆角外多出四个角
+        // 阴影——来源有二：①旧版 elevation 10dp 投影由父容器在栏身后按
+        // outline 绘制、不受子层裁剪约束；②液态层 RenderEffect 的模糊会在
+        // 图层合成阶段把颜色向四角三角区渗出，而本栏此前未开 clipToOutline、
+        // 父轮廓不裁子层，无人兜底。修法：elevation 归零去掉投影（栏靠描边/
+        // 高光定形），并 setClipToOutline(true) 复用胶囊 outline 把全部子层
+        // 的最终绘制统一裁进轮廓。子层采的是 BlurTarget/backdrop 源（输入），
+        // 裁剪只作用于本栏输出，不影响采样。
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -142,7 +149,8 @@ public class GlassTabBar extends FrameLayout {
                         view.getHeight() / 2f);
             }
         });
-        setElevation(dp(10));
+        setClipToOutline(true);
+        setElevation(0);
 
         // 底层：BlurView，圆角裁剪（圆角 = 高度/2）
         blurView = new BlurView(context);
@@ -210,6 +218,16 @@ public class GlassTabBar extends FrameLayout {
         this.materialBlur = materialBlur;
         this.setupDone = true;
         facade = GlassHelper.setupBlur(blurView, target, darkMode, materialBlur);
+        if (facade != null && materialBlur) {
+            try {
+                // v2.3.12 UI 统一：主页底栏模糊半径对齐 tao 已确认的标杆配方
+                // （阅读器菜单栏/弹窗的 GlassHelper.DIALOG_BLUR_RADIUS_DP=36dp）；
+                // setupBlur 的全局定版 20f 只供其他玻璃面，本栏不再单独漂移。
+                facade.setBlurRadius(GlassHelper.DIALOG_BLUR_RADIUS_DP);
+            } catch (Throwable ignored) {
+                // controller 失效时忽略，退回全局定版外观
+            }
+        }
         updateLiquid(target);
         applyMaterial();
         refreshThemeColors();
@@ -227,6 +245,9 @@ public class GlassTabBar extends FrameLayout {
         }
         if (want) {
             liquidView.setBackdropSource(target);
+            // v2.3.12 UI 统一：液态路径模糊半径同样对齐标杆配方 36dp
+            liquidView.setBlurRadiusPx(GlassHelper.DIALOG_BLUR_RADIUS_DP
+                    * getContext().getResources().getDisplayMetrics().density);
             float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
             liquidView.setCornerRadiusPx(radius);
             highlightView.setCornerRadiusPx(radius);

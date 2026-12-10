@@ -30,6 +30,13 @@ import android.view.ViewTreeObserver;
 public class LiquidGlassView extends View {
 
     private View backdropSource;
+    // v2.3.13：位图快照模式（仅 GlassPanelView 弹窗用，菜单栏/底栏从不
+    // 调用其 setter，行为零变化）。位图为整窗 PixelCopy 快照（窗口坐标
+    // 系），onDraw 时按本 View 的窗口位置平移绘制对应区域，替代对整棵
+    // 内容树 source.draw() 的实时重绘——阅读器内容树含 BlurTarget 的
+    // RenderNode 二次录制与嵌套玻璃面，真机重绘捕获产出为空（见
+    // GlassPanelView 类注释），快照由系统合成帧直出、不经重绘。
+    private android.graphics.Bitmap backdropBitmap;
     private float cornerRadiusPx;
     private float blurRadiusPx;
     private final float refractionHeightPx;
@@ -62,6 +69,17 @@ public class LiquidGlassView extends View {
     public void setBackdropSource(View source) {
         this.backdropSource = source;
         invalidate();
+    }
+
+    /** v2.3.13：设置整窗快照位图（窗口坐标系）；非 null 时优先于 source 重绘。 */
+    public void setBackdropBitmap(android.graphics.Bitmap bitmap) {
+        this.backdropBitmap = bitmap;
+        invalidate();
+    }
+
+    /** 当前是否处于位图快照模式（供验收/排查）。 */
+    public boolean isBitmapMode() {
+        return backdropBitmap != null;
     }
 
     /**
@@ -154,8 +172,7 @@ public class LiquidGlassView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         applyEffectIfNeeded();
-        View source = backdropSource;
-        if (source == null || source.getWidth() == 0 || getWidth() == 0) {
+        if (getWidth() == 0) {
             return;
         }
         int save = canvas.save();
@@ -163,8 +180,20 @@ public class LiquidGlassView extends View {
             canvas.clipPath(clipPath);
         }
         int[] myLoc = new int[2];
-        int[] srcLoc = new int[2];
         getLocationInWindow(myLoc);
+        if (backdropBitmap != null) {
+            // 快照位图是整窗坐标系：平移到本 View 的窗口位置对齐绘制
+            canvas.translate(-myLoc[0], -myLoc[1]);
+            canvas.drawBitmap(backdropBitmap, 0f, 0f, null);
+            canvas.restoreToCount(save);
+            return;
+        }
+        View source = backdropSource;
+        if (source == null || source.getWidth() == 0) {
+            canvas.restoreToCount(save);
+            return;
+        }
+        int[] srcLoc = new int[2];
         source.getLocationInWindow(srcLoc);
         canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
         source.draw(canvas);

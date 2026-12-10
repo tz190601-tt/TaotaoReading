@@ -18,10 +18,12 @@ import android.widget.TextView;
 import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.data.SourceHealthChecker;
+import com.taotao.reading.data.SourceStatsStore;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SourceCompatibility;
 import com.taotao.reading.source.SourceHealth;
+import com.taotao.reading.source.SourceStats;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
@@ -65,6 +67,8 @@ public class SourcesPage extends PageView {
      * 与发现页搜索备源同口径），徽标与类型筛选都只读这张表。
      */
     private final Map<String, Integer> typeByUrl = new java.util.HashMap<>();
+    /** 真机四环统计快照（v2.3.16）：reload 时后台加载，主线程只读，供行副标题展示。 */
+    private final Map<String, SourceStats.Record> statsByUrl = new java.util.HashMap<>();
     /** 类型筛选（v2.2.0）：0=全部、1=文字、2=漫画；只影响展示，不动启用状态与体检范围。 */
     private int typeFilter = 0;
     private TextView filterAllBtn, filterTextBtn, filterComicBtn;
@@ -277,6 +281,13 @@ public class SourcesPage extends PageView {
                 types.put(r.url, t);
                 if (ComicLabels.isComicType(t)) comics++;
             }
+            // v2.3.16：真机四环统计快照同在后台加载（SP 读取），主线程只读
+            List<String> statUrls = new ArrayList<>();
+            for (SourceDao.SourceRow r : all) {
+                statUrls.add(r.url);
+            }
+            final Map<String, SourceStats.Record> stats =
+                    SourceStatsStore.loadAll(getContext(), statUrls);
             final int comicTotal = comics;
             App.onMain(() -> {
                 if (seq != reloadSeq || !isAttachedToWindow()) return; // 已有更新的 reload，旧结果丢弃
@@ -284,6 +295,8 @@ public class SourcesPage extends PageView {
                 rows.addAll(all);
                 typeByUrl.clear();
                 typeByUrl.putAll(types);
+                statsByUrl.clear();
+                statsByUrl.putAll(stats);
                 rebuildDisplay();
                 adapter.notifyDataSetChanged();
                 long enabled = all.stream().filter(r -> r.enabled).count();
@@ -826,13 +839,20 @@ public class SourcesPage extends PageView {
             holder.name.setText(r.name == null || r.name.isEmpty() ? "(未命名书源)" : r.name);
             holder.badge.setVisibility(isComicRow(r) ? VISIBLE : GONE);
             // v1.9.0：有体检记录时 URL 行下追加一行健康标记（正常/慢/失效 + 耗时 + 检查时间）
+            // v2.3.16：再追加真机四环统计一行（有真实使用记录才有），两行都无时只显示 URL
+            StringBuilder sub = new StringBuilder(r.url == null ? "" : r.url);
+            int subLines = 1;
             if (r.healthTime > 0) {
-                holder.url.setMaxLines(2);
-                holder.url.setText((r.url == null ? "" : r.url) + "\n" + healthLabel(r));
-            } else {
-                holder.url.setMaxLines(1);
-                holder.url.setText(r.url == null ? "" : r.url);
+                sub.append("\n").append(healthLabel(r));
+                subLines++;
             }
+            String statsLine = SourceStatsStore.summaryLine(statsByUrl.get(r.url));
+            if (!statsLine.isEmpty()) {
+                sub.append("\n").append(statsLine);
+                subLines++;
+            }
+            holder.url.setMaxLines(subLines);
+            holder.url.setText(sub.toString());
             holder.toggle.setOnCheckedChangeListener(null);
             holder.toggle.setChecked(r.enabled);
             holder.toggle.setOnCheckedChangeListener((btn, checked) -> {

@@ -284,6 +284,89 @@ public final class ComicPages {
         return b.substring(0, lastSlash + 1) + r + suffix;
     }
 
+    /** 正文图片校验结果（v2.3.15，A2）：保留项与两类剔除计数。 */
+    public static final class Validation {
+        public final List<String> kept;
+        public final int droppedPlaceholder;
+        public final int droppedPageUrl;
+
+        Validation(List<String> kept, int droppedPlaceholder, int droppedPageUrl) {
+            this.kept = kept;
+            this.droppedPlaceholder = droppedPlaceholder;
+            this.droppedPageUrl = droppedPageUrl;
+        }
+    }
+
+    /**
+     * 已知占位图文件名（小写，v2.3.15）：漫画站「图片加载中/暂无图片」
+     * 的通用占位资源。只按路径末段文件名精确匹配，不做子串猜测，
+     * 避免误杀真实章节图（真实图名多为数字/哈希串）。
+     */
+    private static final java.util.Set<String> PLACEHOLDER_BASENAMES =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "load.gif", "loading.gif", "loading.png", "loading.jpg",
+                    "placeholder.gif", "placeholder.png", "placeholder.jpg",
+                    "blank.gif", "blank.png",
+                    "nopic.gif", "nopic.png", "nopic.jpg",
+                    "noimage.gif", "noimage.png", "no_image.png",
+                    "picloading.gif", "imgloading.gif"));
+
+    /**
+     * 漫画正文结果校验（v2.3.15，A2，纯函数）：剔除两类「不是这一章
+     * 的图片」的结果——① .htm/.html 结尾的分页页 URL（大魔兔正文
+     * 规则取到的是分页导航页地址，旧行为整章 20 条全是 .htm 还报
+     * 成功）；② 已知占位图（永远漫画正文只有一张 load.gif）。
+     * 校验只看 URL 形态（剥掉 {@code ,{选项}} 后缀与查询串后判路径），
+     * 不发请求、不看内容；data: 内嵌图与无法判定的一律保留——宁可
+     * 漏检不可误杀真实图片。判罚（全剔除=整章失败）在调用方。
+     */
+    public static Validation validateImageUrls(List<String> urls) {
+        List<String> kept = new ArrayList<>();
+        int droppedPlaceholder = 0;
+        int droppedPageUrl = 0;
+        if (urls != null) {
+            for (String u : urls) {
+                if (u == null) {
+                    continue;
+                }
+                String bare = u.trim();
+                if (bare.startsWith("data:")) {
+                    kept.add(u);
+                    continue;
+                }
+                int optIdx = bare.indexOf(",{");
+                if (optIdx > 0) {
+                    bare = bare.substring(0, optIdx);
+                }
+                String path = bare;
+                int q = path.indexOf('?');
+                if (q >= 0) {
+                    path = path.substring(0, q);
+                }
+                int h = path.indexOf('#');
+                if (h >= 0) {
+                    path = path.substring(0, h);
+                }
+                String lower = path.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".htm") || lower.endsWith(".html")) {
+                    droppedPageUrl++;
+                    continue;
+                }
+                String base = lower;
+                int slash = base.lastIndexOf('/');
+                if (slash >= 0) {
+                    base = base.substring(slash + 1);
+                }
+                if (PLACEHOLDER_BASENAMES.contains(base)) {
+                    droppedPlaceholder++;
+                    continue;
+                }
+                kept.add(u);
+            }
+        }
+        return new Validation(kept, droppedPlaceholder, droppedPageUrl);
+    }
+
     /**
      * 给图片 URL 补上请求头选项后缀（Legado 的 {@code ,{选项JSON}} 形态），
      * 供图片加载器抓取时透传——漫画图片 CDN（如 dm5 系 cdndm5）普遍校验

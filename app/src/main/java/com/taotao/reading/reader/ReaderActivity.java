@@ -41,6 +41,7 @@ import com.taotao.reading.data.OnlineFallbackFetcher;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
+import com.taotao.reading.glass.GlassHelper;
 import com.taotao.reading.glass.blur.BlurTarget;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.source.OnlineChapterFallback;
@@ -250,6 +251,9 @@ public class ReaderActivity extends Activity {
         t.setMaxLines(1);
         t.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM), dp(Design.SPACE_XS), dp(Design.SPACE_SM));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
+        // v2.3.10：栏内文字阴影兜底（菜单栏衬底降到弹窗同级 0x08 后，
+        // 花底上靠反色柔影保对比，不回填衬底色）
+        GlassHelper.applyGlassTextShadow(t, settings.isDark());
         t.setClickable(true);
         t.setBackground(pressFeedback());
         return t;
@@ -258,6 +262,8 @@ public class ReaderActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(text); t.setTextSize(sp);
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
+        // v2.3.10：同 btn()，玻璃面上的标签文字统一带阴影兜底
+        GlassHelper.applyGlassTextShadow(t, settings.isDark());
         return t;
     }
 

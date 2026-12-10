@@ -420,6 +420,13 @@ public final class AnalyzeRule {
                     // （Legado 文档语义，如 ...?m=@get:{bid}&c={{$..id}}），
                     // 不是链式取变量——链式处理会把 URL 前段整段吞掉
                     r = replaceInlineGets(ctx, r);
+                    // v2.3.11：替换后若只剩纯 URL（无 @ 链、无模板），
+                    // 它就是字面结果——此前继续按选择器求值恒为空，
+                    // 看漫画 tocUrl（...comic_id=@get:{bid}）恒失效、
+                    // 详情回退到详情页地址、目录整环断裂。
+                    if (isUrlLiteral(r)) {
+                        return r;
+                    }
                 } else {
                     GetRef g = splitGet(r);
                     if (g != null) {
@@ -455,10 +462,15 @@ public final class AnalyzeRule {
             if (js.prefix.isEmpty()) {
                 result = base;
             } else {
-                result = evalJsPrefixString(ctx, base,
-                        substituteTemplates(ctx, base, js.prefix).text);
+                // v2.3.11：前缀替换后是字面量（如 URL 模板
+                // 「https://…/chapter/?comic_id={{$.data.comic_id}}」+ @js:）时，
+                // result 应是字面文本本身——此前一律按选择器规则求值，
+                // URL 被当 CSS 选择器恒得空串，脚本里 z=result 随之为空，
+                // tocUrl 整条失效（漫客栈实证）。
+                TemplateResult ptr = substituteTemplates(ctx, base, js.prefix);
+                result = ptr.literal ? ptr.text : evalJsPrefixString(ctx, base, ptr.text);
             }
-            Object value = ctx.js().eval(js.code, result);
+            Object value = ctx.js().eval(prepareJsCode(ctx, result, js.code), result);
             if (!js.suffix.isEmpty()) {
                 return evalSingleString(ctx, value, js.suffix);
             }
@@ -472,6 +484,26 @@ public final class AnalyzeRule {
         return evalPlainString(ctx, base, tr.text);
     }
 
+    /**
+     * 裸键名判定（v2.3.11，MangaDex 收尾）：单个标识符 token（字母/数字/
+     * 下划线/连字符），无选择器/路径/提取器语法。Legado 对 JSON 元素写
+     * 裸键名即取该键（MangaDex chapterName=title、chapterUrl=url、
+     * isVolume=volume 全是此形态）；本引擎此前把裸键名落到 HTML 路径，
+     * Map 基底恒返回空，目录条目有名无名全灭。
+     */
+    private static boolean isBareJsonKey(String r) {
+        if (r == null || r.isEmpty() || r.length() > 64) {
+            return false;
+        }
+        for (int i = 0; i < r.length(); i++) {
+            char c = r.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '-')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** 不含 JS 的单段字符串求值：XPath / JSON / 正则 / HTML 分发。 */
     private static String evalPlainString(RuleContext ctx, Object base, String rule) {
         if (rule == null || rule.isEmpty()) {
@@ -480,6 +512,9 @@ public final class AnalyzeRule {
         String r = rule.trim();
         if (isXPathRule(r)) {
             return evalXPathString(base, r);
+        }
+        if ((base instanceof Map || base instanceof List) && isBareJsonKey(r)) {
+            r = "$." + r; // JSON 基底 + 裸键名 → 按键取（见 isBareJsonKey）
         }
         if (isJsonRule(r)) {
             List<Object> nodes = evalJsonPath(base, r);
@@ -518,6 +553,10 @@ public final class AnalyzeRule {
             if (!isJsonRule(r)) {
                 if (hasInlineGet(r)) {
                     r = replaceInlineGets(ctx, r);
+                    if (isUrlLiteral(r)) {
+                        out.add(r);
+                        return out;
+                    }
                 } else {
                     GetRef g = splitGet(r);
                     if (g != null) {
@@ -547,14 +586,17 @@ public final class AnalyzeRule {
             if (js.prefix.isEmpty()) {
                 result = base;
             } else {
-                String prefixRule = substituteTemplates(ctx, base, js.prefix).text;
+                TemplateResult ptr = substituteTemplates(ctx, base, js.prefix);
+                String prefixRule = ptr.text;
                 // 前缀以文本提取器结尾时 JS 入参应是字符串（与 getString 语义一致），
-                // 否则给元素列表（脚本可继续 select 等）
-                result = prefixEndsWithExtractor(prefixRule)
+                // 否则给元素列表（脚本可继续 select 等）；字面量前缀同
+                // evalSingleString 口径直接给文本（v2.3.11）
+                result = ptr.literal ? ptr.text
+                        : prefixEndsWithExtractor(prefixRule)
                         ? evalJsPrefixString(ctx, base, prefixRule)
                         : evalPlainElements(ctx, base, prefixRule);
             }
-            Object value = ctx.js().eval(js.code, result);
+            Object value = ctx.js().eval(prepareJsCode(ctx, result, js.code), result);
             if (!js.suffix.isEmpty()) {
                 return evalSingleElements(ctx, value, js.suffix);
             }
@@ -581,8 +623,25 @@ public final class AnalyzeRule {
             out.addAll(evalXPathNodes(base, r).nodes);
             return out;
         }
+        if ((base instanceof Map || base instanceof List) && isBareJsonKey(r)) {
+            r = "$." + r; // 同 evalPlainString 的裸键名口径
+        }
         if (isJsonRule(r)) {
-            out.addAll(evalJsonPath(base, r));
+            // v2.3.11：JSON 路径命中数组节点时逐元素展开（Legado/Jayway
+            // 口径）——此前数组本身被当作 1 个伪元素，字段求值只能取到
+            // 首元素的标量（武芊目录 $.data 塌成 1 章、全免搜索
+            // $.data.data 实际 5 条只出 1 条）。
+            for (Object node : evalJsonPath(base, r)) {
+                if (node instanceof List) {
+                    for (Object item : (List<?>) node) {
+                        if (item != null) {
+                            out.add(item);
+                        }
+                    }
+                } else if (node != null) {
+                    out.add(node);
+                }
+            }
             return out;
         }
         if (r.startsWith(":")) {
@@ -610,6 +669,10 @@ public final class AnalyzeRule {
             if (!isJsonRule(r)) {
                 if (hasInlineGet(r)) {
                     r = replaceInlineGets(ctx, r);
+                    if (isUrlLiteral(r)) {
+                        out.add(r);
+                        return out;
+                    }
                 } else {
                     GetRef g = splitGet(r);
                     if (g != null) {
@@ -636,11 +699,12 @@ public final class AnalyzeRule {
             if (js.prefix.isEmpty()) {
                 result = base;
             } else {
-                List<Object> prefixResult = evalPlainElements(ctx, base,
-                        substituteTemplates(ctx, base, js.prefix).text);
-                result = prefixResult;
+                TemplateResult ptr = substituteTemplates(ctx, base, js.prefix);
+                // 字面量前缀直接给文本（v2.3.11，同 evalSingleString 口径）
+                result = ptr.literal ? ptr.text
+                        : evalPlainElements(ctx, base, ptr.text);
             }
-            Object value = ctx.js().eval(js.code, result);
+            Object value = ctx.js().eval(prepareJsCode(ctx, result, js.code), result);
             if (!js.suffix.isEmpty()) {
                 return evalSingleStrings(ctx, value, js.suffix);
             }
@@ -675,9 +739,22 @@ public final class AnalyzeRule {
         }
         if (isJsonRule(r)) {
             for (Object node : evalJsonPath(base, r)) {
-                String s = scalarString(node);
-                if (!s.isEmpty()) {
-                    out.add(s);
+                if (node instanceof List) {
+                    // v2.3.11：数组节点在字符串列表口径下逐元素展开
+                    // （看漫画正文 chapter_img_list 是 21 张图的数组，
+                    // 此前 scalarString 只取首元素、每章只出 1 图；
+                    // 与 getElements 的数组展开同一 Legado 口径）
+                    for (Object item : (List<?>) node) {
+                        String s = scalarString(item);
+                        if (!s.isEmpty()) {
+                            out.add(s);
+                        }
+                    }
+                } else {
+                    String s = scalarString(node);
+                    if (!s.isEmpty()) {
+                        out.add(s);
+                    }
                 }
             }
             return out;
@@ -853,6 +930,13 @@ public final class AnalyzeRule {
     private static boolean hasInlineGet(String rule) {
         int idx = rule.indexOf("@get:{");
         return idx > 0 && rule.substring(0, idx).contains("://");
+    }
+
+    /** @get 内嵌替换后的纯 URL 字面量判定：http(s) 开头且不再含规则链符号/模板。 */
+    private static boolean isUrlLiteral(String rule) {
+        String t = rule.trim();
+        return (t.startsWith("http://") || t.startsWith("https://"))
+                && !t.contains("@") && !t.contains("{{") && !t.contains("{$");
     }
 
     /** 把规则中全部 {@code @get:{key}} 替换为变量值的字符串形式（无此变量替换为空串）。 */
@@ -1294,6 +1378,21 @@ public final class AnalyzeRule {
         return evalPlainString(ctx, base, prefixRule);
     }
 
+    /**
+     * @js 代码执行前预处理（v2.3.11）：先做 {{...}} / {$...} 模板替换
+     * （以当前条目为 base——全免 bookUrl 的 @js 里 {{$.comic_id}} 此前
+     * 原样残留、md5 sign 必然算错），再替换代码内嵌的 @get:{key}
+     * （全免 chapterUrl 的 cid='@get:{cid}' 即此形态；atomic JS 规则
+     * 在外层预处理被跳过，只能在这里补）。均为 Legado 既有语义。
+     */
+    private static String prepareJsCode(RuleContext ctx, Object result, String code) {
+        String text = substituteTemplates(ctx, result, code).text;
+        if (text.contains("@get:{")) {
+            text = replaceInlineGets(ctx, text);
+        }
+        return text;
+    }
+
     /** 粗略判断文本中单/双引号是否成对（忽略转义，仅用于 @js: 边界启发）。 */
     private static boolean quotesBalanced(String s) {
         int single = 0;
@@ -1323,7 +1422,7 @@ public final class AnalyzeRule {
      */
     static TemplateResult substituteTemplates(RuleContext ctx, Object base, String rule) {
         TemplateResult out = new TemplateResult();
-        if (rule == null || !rule.contains("{{")) {
+        if (rule == null || (!rule.contains("{{") && !rule.contains("{$"))) {
             out.text = rule == null ? "" : rule;
             return out;
         }
@@ -1333,6 +1432,28 @@ public final class AnalyzeRule {
         int i = 0;
         while (i < rule.length()) {
             int start = rule.indexOf("{{", i);
+            int single = rule.indexOf("{$", i);
+            if (single >= 0 && (start < 0 || single < start)) {
+                // v2.3.11：单括号 JSONPath 模板 {$.id} / {$..fileName}
+                // （Legado URL 字段常用形态，MangaDex bookUrl/coverUrl
+                // 即此写法）——此前只认 {{}}，单括号原样残留导致 URL
+                // 拼装失败、整源搜索结果被过滤。仅处理 $ 开头的
+                // JSONPath 形态，不碰 JS 代码里的普通花括号。
+                int close = rule.indexOf('}', single + 2);
+                if (close < 0) {
+                    sb.append(rule.substring(i));
+                    outside.append(rule.substring(i));
+                    break;
+                }
+                sb.append(rule, i, single);
+                outside.append(rule, i, single);
+                String expr = rule.substring(single + 1, close).trim();
+                List<Object> nodes = evalJsonPath(base, expr);
+                sb.append(nodes.isEmpty() ? "" : scalarString(nodes.get(0)));
+                any = true;
+                i = close + 1;
+                continue;
+            }
             if (start < 0) {
                 sb.append(rule.substring(i));
                 outside.append(rule.substring(i));

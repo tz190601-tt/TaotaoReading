@@ -78,6 +78,44 @@ public final class GlassHelper {
      */
     public static final int DIALOG_MIN_BACKING_ALPHA = 0x08;
 
+    /**
+     * v2.3.10 弹窗玻璃配方收敛（唯一出处）：模糊半径 36dp、圆角 24dp
+     * 与衬底 {@link #DIALOG_MIN_BACKING_ALPHA} 共同构成「外部弹窗 UI」
+     * 的定版配方。GlassPanelView（弹窗面板）、GlassDialog（圆角取值
+     * 与 ui.Design.RADIUS_DIALOG 同为 24）与 GlassBar 的阅读器菜单栏
+     * （createReaderBar）全部引用这一组常量，禁止再各自写死数值——
+     * v2.3.1 前菜单栏衬底 0xA6、模糊 20、圆角 0 与弹窗三处皆不同，
+     * tao 真机反馈阅读内菜单栏/朗读条与外部弹窗观感不一致，根源即
+     * 配方多出处漂移。
+     */
+    public static final float DIALOG_BLUR_RADIUS_DP = 36f;
+
+    /** 弹窗圆角（dp）：与 ui.Design.RADIUS_DIALOG 同值，glass 包不反向依赖 ui 包故在此同源定版。 */
+    public static final float DIALOG_CORNER_RADIUS_DP = 24f;
+
+    /** 弹窗配方衬底色：基色与定版 tint 同系（浅 #FAFAFA / 深 #121212），alpha 取弹窗下限。 */
+    public static int dialogBackingColor(boolean darkMode) {
+        int base = darkMode ? TINT_DARK : TINT_LIGHT;
+        return Color.argb(DIALOG_MIN_BACKING_ALPHA,
+                Color.red(base), Color.green(base), Color.blue(base));
+    }
+
+    /**
+     * v2.3.10 玻璃面文字阴影兜底：衬底降到弹窗同级（0x08）后，阅读菜单
+     * 栏文字直接压在被模糊的正文/漫画画面上，花底区域对比可能不足。
+     * 兜底不用填色（那会把衬底加回去），用一层与文字反色的柔和阴影：
+     * 深字（浅色模式）垫白影、浅字（深色模式）垫黑影，半径 2dp、下移
+     * 1dp。只供浮在玻璃上的文字调用（阅读器栏/条内文字），弹窗内文字
+     * 沿用基准无阴影（弹窗背后是整页遮罩+强模糊，对比已成立）。
+     */
+    public static void applyGlassTextShadow(android.widget.TextView t, boolean darkMode) {
+        if (t == null) {
+            return;
+        }
+        float d = t.getResources().getDisplayMetrics().density;
+        t.setShadowLayer(2f * d, 0f, 1f * d, darkMode ? 0xCC000000 : 0xCCFFFFFF);
+    }
+
     /** 阅读器菜单栏最低衬底色：基色与定版 tint 同系（浅 #FAFAFA / 深 #121212），alpha 取最低衬底下限。 */
     public static int readerBarBackingColor(boolean darkMode) {
         int base = darkMode ? TINT_DARK : TINT_LIGHT;
