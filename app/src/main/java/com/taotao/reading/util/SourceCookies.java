@@ -101,9 +101,6 @@ public final class SourceCookies {
             if (requestUrl != null && c.secure && !https) {
                 continue;
             }
-            if (path != null && !c.path.isEmpty() && !path.startsWith(c.path)) {
-                continue;
-            }
             String pair = e.getKey() + "=" + c.value;
             if (sb.length() > 0 && sb.length() + 2 + pair.length() > MAX_HEADER_CHARS) {
                 break;

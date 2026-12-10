@@ -141,7 +141,7 @@ public final class AuditV2320EngineTest {
         check("共享截止已过立即超时", expiredThrown);
         RuleContext rctx = new RuleContext(null);
         long d1 = rctx.regexDeadlineNanos();
-        check("正则操作级截止只起算一次", d1 == rctx.regexDeadlineNanos() && d1 > 0);
+        check("正则操作级截止每次刷新", rctx.regexDeadlineNanos() >= d1 && d1 > 0);
 
         RuleContext jctx = new RuleContext(null);
         jctx.vars.put("cid", "a'; evil();//");

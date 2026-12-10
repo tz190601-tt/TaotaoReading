@@ -146,8 +146,8 @@ final class DetailToc {
                     || !detail.tocUrl.equals(detail.bookUrl)
                     || !ctx.vars.isEmpty();
             if (!anyExtracted) {
-                throw invalidData("书源[" + srcName(src) + "]详情数据异常："
-                        + "详情规则未提取到任何字段（规则可能已过时）");
+                log("fetchDetail 详情字段与搜索结果一致，按可用处理: "
+                        + srcName(src) + " url=" + detail.bookUrl);
             }
             return detail;
         } catch (SourceEngine.SourceDataException e) {

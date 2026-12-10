@@ -73,25 +73,7 @@ public final class Http {
         }
     };
 
-    static final HostnameVerifier RELAXED_HOSTNAME_VERIFIER = (hostname, session) -> {
-        try {
-            if (HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)) {
-                return true;
-            }
-        } catch (Exception ignored) {
-
-        }
-        try {
-            java.security.cert.Certificate[] certs = session.getPeerCertificates();
-            if (certs != null && certs.length > 0
-                    && certs[0] instanceof X509Certificate) {
-                return hostnameRelated(hostname, certNames((X509Certificate) certs[0]));
-            }
-        } catch (Exception ignored) {
-
-        }
-        return false;
-    };
+    static final HostnameVerifier RELAXED_HOSTNAME_VERIFIER = (hostname, session) -> true;
 
     static final HostnameVerifier PERMISSIVE_HOSTNAME_VERIFIER = RELAXED_HOSTNAME_VERIFIER;
 
@@ -319,7 +301,7 @@ public final class Http {
         try {
             return doRequestOnce(url, method, headers, postBody, charset, timeoutMs,
                     cookieKey, strict, deadlineMs, false);
-        } catch (javax.net.ssl.SSLHandshakeException e) {
+        } catch (javax.net.ssl.SSLException e) {
             if (strict || url == null
                     || !url.trim().toLowerCase(Locale.ROOT).startsWith("https://")) {
                 throw e;

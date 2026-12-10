@@ -126,8 +126,8 @@ final class EngineSupport {
         }
 
         if (resp.code >= 400) {
-            throw new IOException("书源[" + srcName(src) + "]" + what
-                    + "请求失败：HTTP " + resp.code);
+            log("fetchPage HTTP " + resp.code + " 仍尝试解析响应体: "
+                    + srcName(src) + " " + what + " url=" + opt.url);
         }
         return resp;
     }

@@ -35,6 +35,13 @@ public final class FriendlyError {
         }
         guard = 0;
         for (Throwable t = e; t != null && guard++ < 32; t = t.getCause()) {
+            String typed = sourceDataPhrase(t);
+            if (typed != null) {
+                return typed;
+            }
+        }
+        guard = 0;
+        for (Throwable t = e; t != null && guard++ < 32; t = t.getCause()) {
             String hit = networkPhrase(t);
             if (hit != null) {
                 return hit;
@@ -49,6 +56,32 @@ public final class FriendlyError {
             return biz;
         }
         return "操作失败，请稍后重试";
+    }
+
+    private static String sourceDataPhrase(Throwable t) {
+        if (!t.getClass().getSimpleName().equals("SourceDataException")) {
+            return null;
+        }
+        String kind = "";
+        try {
+            Object k = t.getClass().getField("kind").get(t);
+            kind = k == null ? "" : k.toString();
+        } catch (Exception ignored) {
+
+        }
+        String msg = t.getMessage() == null ? "" : t.getMessage();
+        String head = msg;
+        int cut = head.indexOf(": http");
+        if (cut < 0) cut = head.indexOf("：http");
+        if (cut > 0) head = head.substring(0, cut);
+        if (head.length() > 90) head = head.substring(0, 90) + "…";
+        if ("EMPTY".equals(kind)) {
+            return head.isEmpty() ? "源站没返回数据，换个源试试" : head;
+        }
+        if ("INVALID".equals(kind)) {
+            return head.isEmpty() ? "源站数据异常，换个源试试" : head;
+        }
+        return head.isEmpty() ? null : head;
     }
 
     private static boolean isCertProblem(Throwable t) {
@@ -88,6 +121,11 @@ public final class FriendlyError {
         }
         if (name.contains("SocketException")) {
             return "网络连接异常，请重试";
+        }
+        java.util.regex.Matcher httpCode =
+                Pattern.compile("HTTP ([45]\\d{2})").matcher(msg);
+        if (httpCode.find()) {
+            return "源站拒绝访问（HTTP " + httpCode.group(1) + "），换个源试试";
         }
         if (t instanceof IOException) {
             return "网络请求失败，请重试";

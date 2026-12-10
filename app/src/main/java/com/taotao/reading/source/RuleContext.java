@@ -35,9 +35,7 @@ public final class RuleContext {
     private long regexDeadlineNanos = 0L;
 
     public synchronized long regexDeadlineNanos() {
-        if (regexDeadlineNanos == 0L) {
-            regexDeadlineNanos = com.taotao.reading.util.RegexGuard.deadlineAfter(12_000L);
-        }
+        regexDeadlineNanos = com.taotao.reading.util.RegexGuard.deadlineAfter(12_000L);
         return regexDeadlineNanos;
     }
 

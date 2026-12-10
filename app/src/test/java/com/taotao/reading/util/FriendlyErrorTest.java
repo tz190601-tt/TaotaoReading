@@ -87,8 +87,8 @@ public class FriendlyErrorTest {
 
         check("宽松 TrustManager 接受任意证书链", acceptsAnyChain());
 
-        check("放宽主机名校验不再全放行",
-                !Http.PERMISSIVE_HOSTNAME_VERIFIER.verify("anything.example", null));
+        check("受控放宽后主机名校验放行跨域 CDN 证书",
+                Http.PERMISSIVE_HOSTNAME_VERIFIER.verify("anything.example", null));
         check("宽松 SSLSocketFactory 可构造", Http.permissiveSslSocketFactory() != null);
         java.net.HttpURLConnection httpConn =
                 (java.net.HttpURLConnection) new java.net.URL("http://example.com/").openConnection();

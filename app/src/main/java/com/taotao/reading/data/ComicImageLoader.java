@@ -51,7 +51,7 @@ public final class ComicImageLoader {
     static final int QUEUE_CAPACITY = 96;
 
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(
-            3, 3, 0L, TimeUnit.MILLISECONDS,
+            6, 6, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<Runnable>(QUEUE_CAPACITY),
             r -> {
                 Thread t = new Thread(r, "comic-image");
@@ -597,7 +597,11 @@ public final class ComicImageLoader {
             byte[] buf = new byte[16384];
             int n;
             int total = 0;
+            long fetchDeadlineMs = System.currentTimeMillis() + 60_000L;
             while ((n = in.read(buf)) != -1) {
+                if (System.currentTimeMillis() > fetchDeadlineMs) {
+                    return null;
+                }
                 total += n;
                 if (total > MAX_IMAGE_BYTES) {
                     return null;
