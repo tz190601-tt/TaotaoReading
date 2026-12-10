@@ -11,16 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * 听书播放器：封装 {@link TextToSpeech}，按片段队列朗读并预排窗口。
- *
- * <p>状态机：IDLE / SPEAKING / PAUSED。初始化异步，任何异常都走
- * {@link Listener#onUnavailable(String)}，绝不向外抛。所有 Listener 回调都切到主线程。
- * utteranceId 用「播放代次:片段下标」；每次 beginAt 重排时代次自增，
- * 迟到的旧代次回调一律丢弃（防重播/切段后误判读完或多补排）。
- * onStart 记当前片，onDone 补排一片，最后一片 onDone 回调 onFinished。
- * onError 与 speak() 同步失败都按「跳过该片」处理防卡死。</p>
- */
 public class TtsPlayer {
 
     public interface Listener {
@@ -29,12 +19,22 @@ public class TtsPlayer {
         void onSegmentStart(int index);
         void onFinished();
         void onStopped();
+
+        void onPlaybackFailed(String reason);
+    }
+
+    static final long PROBE_TIMEOUT_MS = 8_000L;
+
+    static final long START_WATCHDOG_MS = 6_000L;
+
+    static boolean probeTimedOut(long startedMs, long nowMs) {
+        return nowMs - startedMs >= PROBE_TIMEOUT_MS;
     }
 
     private static final int STATE_IDLE = 0;
     private static final int STATE_SPEAKING = 1;
     private static final int STATE_PAUSED = 2;
-    private static final int WINDOW = 5; // 预排窗口（首片 + 后续至多共 5 片在队列中）
+    private static final int WINDOW = 5;
 
     private final Context appContext;
     private final Listener listener;
@@ -45,25 +45,22 @@ public class TtsPlayer {
     private boolean unavailable = false;
     private boolean destroyed = false;
 
-    // v2.2.1 引擎探测：不再只认系统默认引擎（国内 ROM 默认引擎常缺中文
-    // 语音数据，机上其他引擎可能支持）。逐个实例化全部引擎探测中文，
-    // 探测中的实例放 probeInstance，与正式播放用的 tts 分开管理；
-    // probeSeq 每次创建实例自增，未就绪就被 shutdown 的实例其迟到
-    // onInit 回调按序号丢弃。
     private TextToSpeech probeInstance;
     private int probeSeq = 0;
-    private List<String> probeQueue; // 尚未探测的引擎名（已排除默认引擎）
-    private int detectedEngineCount = -1; // -1=尚未枚举
+    private List<String> probeQueue;
+    private int detectedEngineCount = -1;
     private boolean noChineseEngine = false;
     private int generation = 0;
     private int state = STATE_IDLE;
 
     private List<TtsSegmenter.Segment> segments;
     private int currentIndex = -1;
-    private int nextToQueue = -1; // 下一个尚未入队的片段下标
+    private int nextToQueue = -1;
     private float rate = 1.0f;
 
-    // 就绪前收到的 start 请求，就绪后自动执行
+    private Runnable probeTimeoutTask;
+    private Runnable startWatchdogTask;
+    private boolean segmentStarted;
     private List<TtsSegmenter.Segment> pendingSegments;
     private int pendingFrom = 0;
     private float pendingRate = 1.0f;
@@ -77,7 +74,7 @@ public class TtsPlayer {
             postUnavailable("语音引擎初始化失败：context is null");
             return;
         }
-        createEngine(null); // 先探默认引擎，onInit 里再枚举其余引擎排队
+        createEngine(null);
     }
 
     private static String errText(Throwable e) {
@@ -85,9 +82,21 @@ public class TtsPlayer {
         return m == null || m.isEmpty() ? "未知错误" : m;
     }
 
-    /** 创建一个探测实例（engineName=null 为系统默认引擎）。 */
     private void createEngine(final String engineName) {
         final int seq = ++probeSeq;
+        cancelProbeTimeout();
+
+        probeTimeoutTask = new Runnable() {
+            @Override public void run() {
+                if (seq != probeSeq || destroyed || ready) return;
+                probeSeq++;
+                if (detectedEngineCount < 0) {
+                    collectEngines();
+                }
+                probeNext();
+            }
+        };
+        main.postDelayed(probeTimeoutTask, PROBE_TIMEOUT_MS);
         try {
             TextToSpeech.OnInitListener l = new TextToSpeech.OnInitListener() {
                 @Override public void onInit(int status) { handleEngineInit(seq, status); }
@@ -96,7 +105,7 @@ public class TtsPlayer {
                     ? new TextToSpeech(appContext, l)
                     : new TextToSpeech(appContext, l, engineName);
         } catch (Throwable e) {
-            // 该引擎实例都建不出来：视同不支持，继续探下一个
+
             probeInstance = null;
             main.post(new Runnable() {
                 @Override public void run() {
@@ -106,13 +115,21 @@ public class TtsPlayer {
         }
     }
 
+    private void cancelProbeTimeout() {
+        if (probeTimeoutTask != null) {
+            main.removeCallbacks(probeTimeoutTask);
+            probeTimeoutTask = null;
+        }
+    }
+
     private void handleEngineInit(int seq, int status) {
+        if (seq == probeSeq) cancelProbeTimeout();
         if (seq != probeSeq) {
-            // 已被更新的探测取代：旧实例在切换时已 shutdown，迟到回调直接丢弃
+
             return;
         }
         if (destroyed) {
-            // shutdown 已先行：迟到的初始化回调直接释放探测实例、静默返回
+
             if (probeInstance != null) {
                 try { probeInstance.shutdown(); } catch (Throwable ignored) {}
                 probeInstance = null;
@@ -132,7 +149,6 @@ public class TtsPlayer {
         probeNext();
     }
 
-    /** 首次回调时枚举全部引擎：计数 + 把非默认引擎排进待探测队列。 */
     private void collectEngines() {
         probeQueue = new ArrayList<String>();
         try {
@@ -155,7 +171,6 @@ public class TtsPlayer {
         }
     }
 
-    /** 释放当前探测实例，转探队列里的下一个；队列空了即全部引擎都不支持中文。 */
     private void probeNext() {
         if (destroyed) return;
         if (probeInstance != null) {
@@ -169,12 +184,6 @@ public class TtsPlayer {
         createEngine(probeQueue.remove(0));
     }
 
-    /**
-     * 中文可用性判定：接受 LANG_AVAILABLE 与 LANG_COUNTRY_AVAILABLE
-     * （含 VAR 变体级）——旧实现只认 setLanguage 的精确成功，国内 ROM
-     * 引擎常回报国家级可用而被误判。isLanguageAvailable 先行，
-     * setLanguage 实际落位成功才算数。
-     */
     private boolean chineseSupported(TextToSpeech t) {
         try {
             int r = Math.max(t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE),
@@ -189,7 +198,6 @@ public class TtsPlayer {
         }
     }
 
-    /** 全部引擎都不支持中文：置标志并给出带引擎数的现状文案（UI 层据此给「去设置」）。 */
     private void failNoChinese() {
         unavailable = true;
         noChineseEngine = true;
@@ -199,7 +207,6 @@ public class TtsPlayer {
                 : "已检测设备上的 " + n + " 个语音引擎，均不支持中文（缺少中文语音数据），可到系统文字转语音设置中切换引擎或下载中文语音数据后重试");
     }
 
-    /** 探测命中：给正式实例挂进度监听并走原就绪流程（回调 + 暂存 start 自动执行）。 */
     private void finishReady() {
         try {
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -229,20 +236,26 @@ public class TtsPlayer {
         }
     }
 
-    // ---------- 播放控制 ----------
-
     public void start(List<TtsSegmenter.Segment> segs, int fromIndex, float speechRate) {
         if (destroyed) {
-            // 已 shutdown 的播放器不再接受播放：明确回调不可用，
-            // 而不是走「暂存待就绪」分支永远等不到 onInit
+
             postUnavailable("朗读已关闭");
             return;
         }
-        if (segs == null || segs.isEmpty()) return;
+        if (segs == null || segs.isEmpty()) {
+
+            postPlaybackFailed("本章暂无内容可朗读");
+            return;
+        }
         rate = speechRate > 0 ? speechRate : 1.0f;
         if (!ready || tts == null) {
-            if (unavailable) return;
-            // 尚未就绪：暂存，等引擎探测命中后由 finishReady 自动开始
+            if (unavailable) {
+
+                postUnavailable(noChineseEngine
+                        ? "设备上的语音引擎均不支持中文" : "朗读不可用");
+                return;
+            }
+
             pendingSegments = new ArrayList<TtsSegmenter.Segment>(segs);
             pendingFrom = clampIndex(fromIndex, segs.size());
             pendingRate = rate;
@@ -253,14 +266,40 @@ public class TtsPlayer {
         beginAt(clampIndex(fromIndex, segments.size()));
     }
 
-    /** 从下标 at 重新起播：FLUSH 首片 + ADD 预排至窗口上限。调用方须保证 ready。 */
+    private void armStartWatchdog() {
+        cancelStartWatchdog();
+        segmentStarted = false;
+        final int gen = generation;
+        startWatchdogTask = new Runnable() {
+            @Override public void run() {
+
+                if (destroyed || state != STATE_SPEAKING || gen != generation
+                        || segmentStarted) {
+                    return;
+                }
+                state = STATE_IDLE;
+                try { if (tts != null) tts.stop(); } catch (Throwable ignored) {}
+                postPlaybackFailed("朗读启动失败（语音引擎无响应）");
+            }
+        };
+        main.postDelayed(startWatchdogTask, START_WATCHDOG_MS);
+    }
+
+    private void cancelStartWatchdog() {
+        if (startWatchdogTask != null) {
+            main.removeCallbacks(startWatchdogTask);
+            startWatchdogTask = null;
+        }
+    }
+
     private void beginAt(int at) {
         if (tts == null || segments == null || segments.isEmpty()) return;
-        generation++; // 新一轮排队：旧队列 utterance 的迟到回调按代次丢弃
+        generation++;
         try { tts.setSpeechRate(rate); } catch (Throwable ignored) {}
         state = STATE_SPEAKING;
         currentIndex = at;
         nextToQueue = at;
+        armStartWatchdog();
         speakNext(TextToSpeech.QUEUE_FLUSH);
         while (nextToQueue < segments.size() && nextToQueue - at < WINDOW) {
             speakNext(TextToSpeech.QUEUE_ADD);
@@ -272,9 +311,7 @@ public class TtsPlayer {
     }
 
     private void speakNext(int queueMode) {
-        // speak() 同步返回 ERROR（或抛异常）时该片不会有任何进度回调：
-        // 按「该片出错」就地处理——跳过补排下一片；最后一片失败则收尾，
-        // 避免队列里一片都没有却永远停在 SPEAKING 的无声卡死
+
         while (tts != null && segments != null
                 && nextToQueue >= 0 && nextToQueue < segments.size()) {
             int idx = nextToQueue;
@@ -291,23 +328,29 @@ public class TtsPlayer {
             }
             if (idx >= segments.size() - 1) {
                 state = STATE_IDLE;
-                if (listener != null) listener.onStopped();
+                cancelStartWatchdog();
+
+                postPlaybackFailed("朗读启动失败（语音引擎拒绝播放）");
                 return;
             }
-            queueMode = TextToSpeech.QUEUE_ADD; // 首片 FLUSH 已失败，后续改追加
+            queueMode = TextToSpeech.QUEUE_ADD;
         }
     }
 
     public void pause() {
+        cancelStartWatchdog();
         if (state != STATE_SPEAKING) return;
-        // 先置 PAUSED 再 stop：stop 触发的 onDone/onError 会因状态不符被忽略，currentIndex 即为续播点
+
         state = STATE_PAUSED;
         try { if (tts != null) tts.stop(); } catch (Throwable ignored) {}
     }
 
     public void resume() {
         if (state != STATE_PAUSED || segments == null || segments.isEmpty()) return;
-        if (!ready || tts == null) return;
+        if (!ready || tts == null) {
+            postPlaybackFailed("朗读不可用");
+            return;
+        }
         beginAt(clampIndex(currentIndex, segments.size()));
     }
 
@@ -317,7 +360,7 @@ public class TtsPlayer {
         if (target >= segments.size()) return;
         if (state == STATE_PAUSED) {
             currentIndex = target;
-            notifySegmentSelected(target); // 暂停态切段也要让 UI 跟随，否则像按钮失效
+            notifySegmentSelected(target);
             return;
         }
         if (!ready || tts == null) return;
@@ -345,12 +388,12 @@ public class TtsPlayer {
     public void setRate(float newRate) {
         if (newRate > 0) rate = newRate;
         if (state == STATE_SPEAKING && ready && tts != null && segments != null && !segments.isEmpty()) {
-            beginAt(clampIndex(currentIndex, segments.size())); // 从当前片重播使新语速立即生效
+            beginAt(clampIndex(currentIndex, segments.size()));
         }
     }
 
-    /** 停止并回到 IDLE；不回调 onFinished。 */
     public void stop() {
+        cancelStartWatchdog();
         hasPending = false;
         pendingSegments = null;
         state = STATE_IDLE;
@@ -359,7 +402,9 @@ public class TtsPlayer {
 
     public void shutdown() {
         destroyed = true;
-        probeSeq++; // 让在途的探测回调全部作废
+        cancelProbeTimeout();
+        cancelStartWatchdog();
+        probeSeq++;
         stop();
         try { if (tts != null) tts.shutdown(); } catch (Throwable ignored) {}
         tts = null;
@@ -368,22 +413,15 @@ public class TtsPlayer {
         ready = false;
     }
 
-    /** 本次不可用是否属于「全部引擎都不支持中文」（UI 层据此给出去设置入口）。 */
     public boolean isNoChineseEngine() { return noChineseEngine; }
 
-    /** 枚举到的引擎总数（-1=尚未枚举完成）。 */
     public int getDetectedEngineCount() { return detectedEngineCount; }
-
-    // ---------- 状态查询 ----------
 
     public boolean isSpeaking() { return state == STATE_SPEAKING; }
     public boolean isPaused() { return state == STATE_PAUSED; }
     public boolean isReady() { return ready; }
     public int getCurrentIndex() { return currentIndex; }
 
-    // ---------- Utterance 回调（可能在非主线程，切主线程处理） ----------
-
-    /** 解析 utteranceId 的代次部分；格式不符（旧格式/外部 id）返回 -1。 */
     private static int parseGeneration(String utteranceId) {
         if (utteranceId == null) return -1;
         int colon = utteranceId.indexOf(':');
@@ -392,7 +430,6 @@ public class TtsPlayer {
         catch (Exception e) { return -1; }
     }
 
-    /** 解析 utteranceId 的片段下标部分；格式不符返回 -1。 */
     private static int parseIndex(String utteranceId) {
         if (utteranceId == null) return -1;
         int colon = utteranceId.indexOf(':');
@@ -400,7 +437,6 @@ public class TtsPlayer {
         try { return Integer.parseInt(tail); } catch (Exception e) { return -1; }
     }
 
-    /** 代次校验：重排（beginAt）后旧队列的迟到回调代次不符，直接丢弃。 */
     private boolean isCurrentGeneration(String utteranceId) {
         return parseGeneration(utteranceId) == generation;
     }
@@ -412,6 +448,8 @@ public class TtsPlayer {
                 if (!isCurrentGeneration(utteranceId)) return;
                 int idx = parseIndex(utteranceId);
                 if (idx < 0) return;
+                segmentStarted = true;
+                cancelStartWatchdog();
                 currentIndex = idx;
                 if (listener != null) listener.onSegmentStart(idx);
             }
@@ -429,7 +467,7 @@ public class TtsPlayer {
                     state = STATE_IDLE;
                     if (listener != null) listener.onFinished();
                 } else {
-                    // 补排一片，保持窗口
+
                     speakNext(TextToSpeech.QUEUE_ADD);
                 }
             }
@@ -444,13 +482,22 @@ public class TtsPlayer {
                 int idx = parseIndex(utteranceId);
                 if (idx < 0) return;
                 if (idx >= segments.size() - 1) {
-                    // 最后一片出错：以 onStopped 收尾，避免卡在 SPEAKING
+
                     state = STATE_IDLE;
-                    if (listener != null) listener.onStopped();
+                    cancelStartWatchdog();
+                    postPlaybackFailed("朗读中断（语音引擎出错）");
                 } else {
-                    // 跳过出错片：补排下一片（已入队片段会继续自然播放）
+
                     speakNext(TextToSpeech.QUEUE_ADD);
                 }
+            }
+        });
+    }
+
+    private void postPlaybackFailed(final String reason) {
+        main.post(new Runnable() {
+            @Override public void run() {
+                if (listener != null) listener.onPlaybackFailed(reason);
             }
         });
     }

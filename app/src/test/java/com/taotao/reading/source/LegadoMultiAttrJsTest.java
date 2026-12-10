@@ -3,10 +3,6 @@ package com.taotao.reading.source;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
-/**
- * 多命中属性 + 尾部 JS：漫畫狗书正文规则要求把全部
- * data-page-image-url 换行拼接后交给 result.split。
- */
 public final class LegadoMultiAttrJsTest {
 
     private static int failures;

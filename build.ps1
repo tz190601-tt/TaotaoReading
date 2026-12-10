@@ -267,7 +267,7 @@ if (-not $SkipTests) {
     $relativeTestInputs = $allTestCompileInputs |
         ForEach-Object { [IO.Path]::GetRelativePath($projectRoot, $_) }
     Write-ArgFile $testSourceArgs $relativeTestInputs
-    # API 26–34 的兼容分支必须保留，已知 deprecation 不参与构建告警。
+
     & $javac.Source -encoding UTF-8 -source 17 -target 17 -Xlint:all,-deprecation `
         -cp $classPath -d $testClasses "@$testSourceArgs"
     if ($LASTEXITCODE -ne 0) {

@@ -9,17 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/**
- * ReplaceRuleImport 的 JVM 自测（非单测框架，直接 javac/java 运行）。
- * 运行方式（在 app/src/main/java 目录下）：
- * javac -d /tmp/replace-import-test com/taotao/reading/util/Json.java \
- *       com/taotao/reading/data/ReplaceRule.java \
- *       com/taotao/reading/util/ReplaceRuleImport.java \
- *       com/taotao/reading/util/ReplaceRuleImportTest.java
- * java -cp /tmp/replace-import-test com.taotao.reading.util.ReplaceRuleImportTest
- * 真实数据用例读 ../testdata/clean_rules.json（可用 -Dtestdata.dir=路径 覆盖），文件不存在则 SKIP。
- * 全部断言通过打印 PASS 并以 0 退出；任一失败打印 FAIL 并以 1 退出。
- */
 public final class ReplaceRuleImportTest {
 
     private static int failures = 0;
@@ -46,7 +35,7 @@ public final class ReplaceRuleImportTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // ---- 字段映射 ----
+
         ReplaceRuleImport.Result r1 = ReplaceRuleImport.parse(
                 "[{\"name\":\"去广告\",\"pattern\":\"广告.*\",\"replacement\":\"\","
                         + "\"isRegex\":true,\"isEnabled\":false,\"order\":3}]");
@@ -58,7 +47,6 @@ public final class ReplaceRuleImportTest {
         checkEquals("字段映射 replacement", "", a.replacement);
         checkEquals("字段映射 isEnabled=false", false, a.enabled);
 
-        // ---- 缺省值：isEnabled 缺省 true、name 空用 pattern 兜底、replacement 缺失按 "" ----
         ReplaceRuleImport.Result r2 = ReplaceRuleImport.parse(
                 "[{\"pattern\":\"xyz\"},{\"name\":\"  \",\"pattern\":\"abc\",\"replacement\":\"R\"}]");
         checkEquals("缺省值 条数", 2, r2.rules.size());
@@ -67,17 +55,15 @@ public final class ReplaceRuleImportTest {
         checkEquals("replacement 缺失按空串", "", r2.rules.get(0).replacement);
         checkEquals("name 空白用 pattern 兜底", "abc", r2.rules.get(1).name);
 
-        // ---- isRegex=false：pattern 按字面量 quote 转义 ----
         ReplaceRuleImport.Result r3 = ReplaceRuleImport.parse(
                 "[{\"name\":\"字面量\",\"pattern\":\"a.b(c)\",\"replacement\":\"X\",\"isRegex\":false}]");
         checkEquals("isRegex=false 条数", 1, r3.rules.size());
         checkEquals("isRegex=false 转义存储", Pattern.quote("a.b(c)"), r3.rules.get(0).pattern);
-        // 转义后语义：只命中字面文本，不命中正则等价文本
+
         Pattern quoted = Pattern.compile(r3.rules.get(0).pattern);
         check("quote 后命中字面量", quoted.matcher("a.b(c)").find());
         check("quote 后不命中正则解释", !quoted.matcher("axb(c)").find());
 
-        // ---- 非法跳过：非法正则 / 空 pattern / 缺 pattern / 非对象条目 ----
         ReplaceRuleImport.Result r4 = ReplaceRuleImport.parse(
                 "[{\"pattern\":\"([\"},{\"pattern\":\"\"},{\"name\":\"无pattern\"},\"junk\","
                         + "{\"pattern\":\"ok.*\"}]");
@@ -85,7 +71,6 @@ public final class ReplaceRuleImportTest {
         checkEquals("非法跳过 skippedInvalid", 4, r4.skippedInvalid);
         checkEquals("非法跳过 skippedScoped", 0, r4.skippedScoped);
 
-        // ---- 带 scope 跳过计数 ----
         ReplaceRuleImport.Result r5 = ReplaceRuleImport.parse(
                 "[{\"pattern\":\"a\",\"scope\":\"某本书\"},"
                         + "{\"pattern\":\"b\",\"scopeContent\":\"标题范围\"},"
@@ -93,10 +78,9 @@ public final class ReplaceRuleImportTest {
                         + "{\"pattern\":\"d\",\"scope\":\"\",\"scopeContent\":true,\"scopeTitle\":true}]");
         checkEquals("scope 跳过 成功条数", 2, r5.rules.size());
         checkEquals("scope 跳过 skippedScoped", 2, r5.skippedScoped);
-        // 上面第 4 条：scopeContent/scopeTitle 是 Legado 布尔标志、scope 为空 → 不算带范围，应成功导入
+
         checkEquals("布尔 scope 标志不误杀", "d", r5.rules.get(1).pattern);
 
-        // ---- order 升序排序（缺失按 0，稳定排序） ----
         ReplaceRuleImport.Result r6 = ReplaceRuleImport.parse(
                 "[{\"name\":\"o3\",\"pattern\":\"p3\",\"order\":3},"
                         + "{\"name\":\"o1\",\"pattern\":\"p1\",\"order\":1},"
@@ -114,18 +98,15 @@ public final class ReplaceRuleImportTest {
         checkEquals("order 稳定排序 缺失保持原序 2", "m2", r6b.rules.get(2).name);
         checkEquals("order 稳定排序 5 在后", "o5", r6b.rules.get(3).name);
 
-        // ---- 单对象输入 ----
         ReplaceRuleImport.Result r7 = ReplaceRuleImport.parse(
                 "{\"name\":\"单条\",\"pattern\":\"solo\",\"replacement\":\"S\"}");
         checkEquals("单对象 条数", 1, r7.rules.size());
         checkEquals("单对象 name", "单条", r7.rules.get(0).name);
 
-        // ---- 整体非法输入不抛异常、返回空结果 ----
         checkEquals("非法 JSON 空结果", 0, ReplaceRuleImport.parse("{not json").rules.size());
         checkEquals("null 输入空结果", 0, ReplaceRuleImport.parse(null).rules.size());
         checkEquals("顶层字符串空结果", 0, ReplaceRuleImport.parse("\"hi\"").rules.size());
 
-        // ---- 导出再解析往返 ----
         List<ReplaceRule> src = new ArrayList<ReplaceRule>();
         ReplaceRule e1 = new ReplaceRule();
         e1.name = "规则一";
@@ -153,7 +134,6 @@ public final class ReplaceRuleImportTest {
         checkEquals("往返 enabled=false", false, rt.rules.get(1).enabled);
         checkEquals("空列表导出为 []", "[]", ReplaceRuleImport.toLegadoJson(null));
 
-        // ---- 真实数据：luanmuc 配套净化规则 ----
         String dir = System.getProperty("testdata.dir", "../testdata");
         File f = new File(dir, "clean_rules.json");
         if (f.isFile()) {
@@ -168,7 +148,6 @@ public final class ReplaceRuleImportTest {
             System.out.println("SKIP - 真实数据文件不存在: " + f.getPath());
         }
 
-        // ---- v2.0.1 导入判重 dedupe ----
         {
             ReplaceRuleImport.Result r = ReplaceRuleImport.parse(
                     "[{\"name\":\"甲\",\"pattern\":\"a\",\"replacement\":\"b\"},"
@@ -193,7 +172,6 @@ public final class ReplaceRuleImportTest {
                     rd.rules.size() == 1 && rd.skippedDuplicate == 0);
         }
 
-        // ---- 结论 ----
         if (failures == 0) {
             System.out.println("PASS");
         } else {

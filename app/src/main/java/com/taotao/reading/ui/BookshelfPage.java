@@ -35,19 +35,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/** 书架页：3 列封面网格、进度显示、长按管理、TXT 导入、空状态。 */
 public class BookshelfPage extends PageView {
 
     private final BookDao bookDao;
     private final List<Book> books = new ArrayList<>();
-    /** 整本下载状态快照（reload 时与书单一起刷新）：book_id → 下载元数据。 */
+
     private Map<Long, DownloadedStore.Meta> dlMeta = new HashMap<>();
-    /**
-     * 漫画源 URL 集合（v2.2.0）：reload 后台线程按书架书的 sourceUrl
-     * 查源并 parse 类型算好，单元格绑定只读集合判漫画（不在 getView
-     * 里查库/解析，避免滚动时主线程开销）。源被删后集合自然不含该 URL，
-     * 对应书回退文字展示，与 ReaderRouter 判定失败回退同口径。
-     */
+
     private java.util.Set<String> comicSourceUrls = new java.util.HashSet<>();
     private GridView grid;
     private ShelfAdapter adapter;
@@ -55,7 +49,7 @@ public class BookshelfPage extends PageView {
     private TextView countText;
     private LinearLayout header;
     private boolean loading;
-    /** 在途 reload 期间又被要求刷新时置位：原实现直接吞掉，完成後界面可能停在旧数据。 */
+
     private boolean pendingReload;
 
     public BookshelfPage(Context context) {
@@ -83,7 +77,7 @@ public class BookshelfPage extends PageView {
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(Widgets.pageTitle(ctx, "书架"));
         titles.addView(titleRow);
-        countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false); // v2.0.1：计数行迁 TEXT_META（令牌定位即状态行）
+        countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false);
         titles.addView(countText);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -95,7 +89,7 @@ public class BookshelfPage extends PageView {
 
         grid = new GridView(ctx);
         grid.setNumColumns(3);
-        // v2.0.0：卡片化后拉开卡间距，书架留白更舒展
+
         grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
         grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
@@ -114,8 +108,7 @@ public class BookshelfPage extends PageView {
         root.addView(grid, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        emptyView = Widgets.emptyState(ctx, Icons.BOOK_OPEN, "书架还是空的",
-                "导入一本本地 TXT，或者去「发现」用书源搜书");
+        emptyView = Widgets.emptyState(ctx, Icons.BOOK_OPEN, "书架还是空的", null);
         TextView importBtn = Widgets.primaryButton(ctx, "导入本地书籍");
         importBtn.setOnClickListener(v -> startImport());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -124,7 +117,7 @@ public class BookshelfPage extends PageView {
         blp.gravity = Gravity.CENTER_HORIZONTAL;
         emptyView.addView(importBtn, blp);
         emptyView.setVisibility(GONE);
-        // 与书源页统一：空状态进 root 纵向流占网格的剩余空间，不整页覆盖头部
+
         root.addView(emptyView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
@@ -164,14 +157,14 @@ public class BookshelfPage extends PageView {
 
     public void reload() {
         if (loading) {
-            pendingReload = true; // 在途期间的刷新请求排队，完成后补跑一次
+            pendingReload = true;
             return;
         }
         loading = true;
         App.io().execute(() -> {
             List<Book> list = bookDao.listAll();
             Map<Long, DownloadedStore.Meta> meta = new DownloadedStore(getContext()).allMeta();
-            // v2.2.0：顺带算漫画源集合（只查书架书实际引用的源，逐个 parse）
+
             java.util.Set<String> comics = new java.util.HashSet<>();
             try {
                 com.taotao.reading.data.SourceDao sdao =
@@ -188,11 +181,11 @@ public class BookshelfPage extends PageView {
                             comics.add(b.sourceUrl);
                         }
                     } catch (Exception ignored) {
-                        // 单个源解析失败不影响整架刷新，该书按文字展示
+
                     }
                 }
             } catch (Exception ignored) {
-                // 书源表不可用时漫画集合为空，书架照常展示
+
             }
             final java.util.Set<String> comicSet = comics;
             App.onMain(() -> {
@@ -217,14 +210,14 @@ public class BookshelfPage extends PageView {
 
     private void openReader(Book b) {
         if (b == null) return;
-        // v2.1.0：统一走 ReaderRouter 分流（漫画书进漫画阅读器）
+
         ReaderRouter.open(getContext(), b);
     }
 
     private void showBookMenu(Book b) {
         Context ctx = getContext();
         String[] items = {"开始阅读", "书籍信息", "删除书籍"};
-        // v2.0.0：长按菜单改底部弹出面板（圆角顶 + 上滑），条目与回调不变
+
         new GlassDialog.Builder(ctx)
                 .title(b.name)
                 .items(items, which -> {
@@ -237,7 +230,6 @@ public class BookshelfPage extends PageView {
                 .show();
     }
 
-    /** 是否漫画书（按 reload 算好的源类型集合判定）。 */
     private boolean isComicBook(Book b) {
         return b != null && b.type == 1 && b.sourceUrl != null
                 && comicSourceUrls.contains(b.sourceUrl);
@@ -253,7 +245,7 @@ public class BookshelfPage extends PageView {
             sb.append("类型：漫画\n");
         }
         sb.append("来源：").append(b.type == 0 ? "本地导入" : "在线书源").append('\n');
-        // v2.2.0：漫画按话数报，文字按章数报
+
         if (comic) {
             sb.append("话数：").append(b.totalChapters).append(" 话\n");
         } else {
@@ -294,8 +286,6 @@ public class BookshelfPage extends PageView {
                 });
     }
 
-    // ---------- 本地导入（TXT / EPUB） ----------
-
     private void startImport() {
         Context ctx = getContext();
         if (!(ctx instanceof Activity)) return;
@@ -307,7 +297,7 @@ public class BookshelfPage extends PageView {
         try {
             ((Activity) ctx).startActivityForResult(intent, MainActivity.REQ_IMPORT_TXT);
         } catch (ActivityNotFoundException e) {
-            // 无 DocumentsUI 的设备上没有文件选择器可调起，提示即可，绝不闪退
+
             Widgets.toastLong(ctx, "这台设备没有文件选择器，无法打开导入");
         }
     }
@@ -318,9 +308,13 @@ public class BookshelfPage extends PageView {
         Widgets.toast(ctx, "正在导入…");
         App.io().execute(() -> {
             try {
-                boolean isEpub = name != null
-                        && name.toLowerCase(Locale.ROOT).endsWith(".epub");
-                Book b = isEpub
+
+                int kind = TxtImporter.sniffKind(readHead(ctx, uri), name,
+                        ctx.getContentResolver().getType(uri));
+                if (kind == TxtImporter.KIND_UNKNOWN) {
+                    throw new Exception("不支持的文件类型（仅支持 TXT / EPUB）");
+                }
+                Book b = kind == TxtImporter.KIND_EPUB
                         ? EpubImporter.importUri(ctx, uri, name)
                         : TxtImporter.importUri(ctx, uri, name);
                 App.onMain(() -> {
@@ -332,6 +326,21 @@ public class BookshelfPage extends PageView {
                 App.onMain(() -> Widgets.toastLong(ctx, "导入失败：" + msg));
             }
         });
+    }
+
+    private static byte[] readHead(Context ctx, Uri uri) {
+        try (java.io.InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+            if (in == null) return new byte[0];
+            byte[] buf = new byte[8192];
+            int off = 0;
+            int n;
+            while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) {
+                off += n;
+            }
+            return java.util.Arrays.copyOf(buf, off);
+        } catch (Exception e) {
+            return new byte[0];
+        }
     }
 
     private String queryDisplayName(Context ctx, Uri uri) {
@@ -353,8 +362,6 @@ public class BookshelfPage extends PageView {
         return s == null || s.isEmpty() ? "—" : s;
     }
 
-    // ---------- 网格适配器 ----------
-
     private class ShelfAdapter extends BaseAdapter {
         private final Context ctx;
 
@@ -372,12 +379,11 @@ public class BookshelfPage extends PageView {
             if (convertView == null) {
                 cell = new LinearLayout(ctx);
                 cell.setOrientation(LinearLayout.VERTICAL);
-                // v2.0.0：书目卡片化——卡面 + 微阴影 + 内边距，封面圆角走 RADIUS_COVER 令牌
+
                 cell.setBackground(Widgets.cardBg(ctx, Design.surface));
                 int cp = Dimen.dp(ctx, Design.SPACE_SM);
                 cell.setPadding(cp, cp, cp, cp);
-                // v2.2.0：封面外包一层 FrameLayout，左上角叠「漫画」角标
-                // （仅漫画书显示），不改变封面本身的尺寸与圆角
+
                 android.widget.FrameLayout coverBox = new android.widget.FrameLayout(ctx);
                 cover = new CoverView(ctx);
                 cover.setTag("cover");
@@ -425,16 +431,14 @@ public class BookshelfPage extends PageView {
             cover.setBook(b);
             badge.setVisibility(comic ? VISIBLE : GONE);
             name.setText(b.name == null ? "" : b.name);
-            // v2.2.0：进度文案走 ComicLabels 双语义——漫画报话数
-            // （读到第 X 话 · 共 Y 话 / 共 Y 话），文字沿用百分比口径；
-            // 进度为空时回退作者、再回退本地导入（与旧口径一致）
+
             String subText = ComicLabels.shelfProgress(comic, b.lastChapterIndex, b.totalChapters);
             if (subText.isEmpty() && b.author != null && !b.author.isEmpty()) {
                 subText = b.author;
             } else if (subText.isEmpty()) {
                 subText = b.type == 0 ? "本地导入" : "";
             }
-            // 整本下载状态角标：整本下完标「已下载」，部分下载标已缓存数（单位随类型）
+
             if (b.type == 1) {
                 DownloadedStore.Meta m = dlMeta.get(b.id);
                 if (m != null && m.done > 0) {

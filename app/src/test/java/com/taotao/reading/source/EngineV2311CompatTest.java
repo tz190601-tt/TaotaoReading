@@ -4,10 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * v2.3.11 漫画书源兼容：引擎 11 项改动 + MangaDex 收尾 4 项修复的回归用例。
- * 全部离线（本地 JSON/Map 基底），不走网络。
- */
 public final class EngineV2311CompatTest {
 
     private static int failures;
@@ -30,7 +26,7 @@ public final class EngineV2311CompatTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // ---------- ① JSONPath 数组节点逐元素展开 ----------
+
         {
             RuleContext c = ctx();
             Map<String, Object> item1 = map("title", "A");
@@ -45,7 +41,6 @@ public final class EngineV2311CompatTest {
             check("① 数组后继续取字段", titles.size() == 2 && "A".equals(titles.get(0)));
         }
 
-        // ---------- ② @js 执行前 {{}} 模板预替换 + @get 内嵌 ----------
         {
             RuleContext c = ctx();
             c.vars.put("tok", "abc123");
@@ -59,14 +54,12 @@ public final class EngineV2311CompatTest {
             check("② @js 内 @get:{k} 替换", "u=abc123".equals(g));
         }
 
-        // ---------- ④ 单花括号 {$…} 模板 ----------
         {
             RuleContext c = ctx();
             String v = AnalyzeRule.getString(c, map("id", "42"), "book/{$id}/end");
             check("④ {$id} 模板替换", "book/42/end".equals(v));
         }
 
-        // ---------- ⑤ @get 拼纯 URL 短路 ----------
         {
             RuleContext c = ctx();
             c.vars.put("sign", "s3cr3t");
@@ -74,14 +67,12 @@ public final class EngineV2311CompatTest {
             check("⑤ @get:{k} 直取变量", "s3cr3t".equals(v));
         }
 
-        // ---------- ⑥ JsEngine 绑定 src ----------
         {
             RuleContext c = ctx();
             String v = AnalyzeRule.getString(c, map("title", "标题X"), "@js:result = src.title");
             check("⑥ @js 中 src 可用", "标题X".equals(v));
         }
 
-        // ---------- ⑩ init 对象换根的机制：getString 空 → getElements 取单节点 ----------
         {
             RuleContext c = ctx();
             Map<String, Object> inner = map("id", "manga-1", "type", "manga");
@@ -95,7 +86,6 @@ public final class EngineV2311CompatTest {
             check("⑩ 换根后 {$.id} 可取", "manga-1".equals(id));
         }
 
-        // ---------- ⑪ 可选链 ?. 归一化 ----------
         {
             RuleContext c = ctx();
             Map<String, Object> root = map("a", map("b", "深值"));
@@ -105,7 +95,6 @@ public final class EngineV2311CompatTest {
             check("⑪ 缺失链不抛错", miss == null || miss.isEmpty());
         }
 
-        // ---------- 本轮 A：子作用域隔离（顶层 const 不跨 eval 冲突） ----------
         {
             RuleContext c = ctx();
             String script = "@js:const list = [1,2,3]; const lang = 'zh'; result = lang + list.length";
@@ -114,7 +103,6 @@ public final class EngineV2311CompatTest {
             check("A 同脚本重复 eval 不报 const 重声明", "zh3".equals(v1) && "zh3".equals(v2));
         }
 
-        // ---------- 本轮 B：JSON.parse 容忍已解析对象 ----------
         {
             RuleContext c = ctx();
             Map<String, Object> root = map("data", map("id", "feed-9"));
@@ -124,7 +112,6 @@ public final class EngineV2311CompatTest {
             check("B JSON.parse(字符串) 仍走原生", "7".equals(s));
         }
 
-        // ---------- 本轮 C：裸 JSON 键名 ----------
         {
             RuleContext c = ctx();
             Map<String, Object> item = map("title", "第1话", "url", "https://x/1", "volume", "1");
@@ -134,7 +121,6 @@ public final class EngineV2311CompatTest {
             check("C 裸键 getElements", els.size() == 1 && "第1话".equals(els.get(0)));
         }
 
-        // ---------- 本轮 D：模板在对象根上不产生双斜杠 ----------
         {
             RuleContext c = ctx();
             Map<String, Object> inner = map("id", "a787b10a");

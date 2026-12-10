@@ -11,10 +11,6 @@ import android.graphics.drawable.Drawable;
 
 import com.taotao.reading.util.Dimen;
 
-/**
- * 全 App 统一线性图标（24x24 网格、圆头描边），程序化绘制，避免引入额外资源文件，
- * 保证风格一致、颜色可随主题切换。用法：Icons.of(ctx, Icons.SEARCH, color, 24)。
- */
 public final class Icons {
     public static final int TAB_SHELF = 1;
     public static final int TAB_DISCOVER = 2;
@@ -49,8 +45,7 @@ public final class Icons {
     private static class LineIcon extends Drawable {
         private final int type;
         private int color;
-        /** 固有尺寸（px）：构造时确定，永不依赖 bounds——框架经 ConstantState 复制出的
-         *  新实例 bounds 为空，若 intrinsic 读 bounds 会得到 0，ImageView 直接跳过绘制。 */
+
         private final int sizePx;
         private final Paint paint;
 
@@ -67,7 +62,7 @@ public final class Icons {
 
         @Override
         public Drawable mutate() {
-            // 独立实例，无共享状态，直接返回自身即可（颜色通过 setColorFilter/setTint 调整）
+
             return this;
         }
 
@@ -80,7 +75,7 @@ public final class Icons {
 
         @Override
         public ConstantState getConstantState() {
-            // 捕获 type/color/sizePx，newDrawable() 完整恢复（color 取调用时刻的当前值）
+
             final int capturedType = type;
             final int capturedColor = color;
             final int capturedSize = sizePx;
@@ -113,7 +108,7 @@ public final class Icons {
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            // bounds 为空（框架复制的新实例尚未布局）时回退到固有尺寸绘制
+
             int w = b.width() > 0 ? b.width() : sizePx;
             int left = b.width() > 0 ? b.left : 0;
             int top = b.width() > 0 ? b.top : 0;
@@ -122,7 +117,7 @@ public final class Icons {
             canvas.save();
             canvas.translate(left, top);
             canvas.scale(s, s);
-            // 在 24 网格内描边宽约 1.7 个网格单位（随图标尺寸等比缩放）
+
             paint.setStrokeWidth(1.7f);
             drawGlyph(canvas, type, paint);
             canvas.restore();
@@ -132,7 +127,7 @@ public final class Icons {
             Path path = new Path();
             switch (type) {
                 case TAB_SHELF:
-                    // 两本直立书 + 一本斜靠
+
                     c.drawRect(4.5f, 5f, 8.5f, 19f, p);
                     c.drawRect(10f, 5f, 14f, 19f, p);
                     path.moveTo(16.2f, 5.6f);
@@ -152,7 +147,7 @@ public final class Icons {
                     c.drawPath(path, p);
                     break;
                 case TAB_SOURCE:
-                    // 层叠（书源）
+
                     path.moveTo(12f, 3.8f);
                     path.lineTo(20f, 8.3f);
                     path.lineTo(12f, 12.8f);

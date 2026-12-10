@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
-/** 单点调试：对一份 JSON 响应跑 getElements + 字段规则，打印元素类型与字段值。 */
 public final class Dbg {
     public static void main(String[] args) throws Exception {
         String body = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

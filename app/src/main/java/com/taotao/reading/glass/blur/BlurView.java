@@ -11,13 +11,8 @@ import android.util.AttributeSet;
 import android.util.Log;
 import android.widget.FrameLayout;
 
-
 import com.taotao.reading.R;
 
-/**
- * FrameLayout that blurs its underlying content.
- * Can have children and draw them over blurred background.
- */
 public class BlurView extends FrameLayout {
 
     BlurController blurController = new NoOpController();
@@ -64,9 +59,7 @@ public class BlurView extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         blurController.setBlurAutoUpdate(false);
-        // 1.0 审查修复（vendor）：分离即销毁控制器释放算法资源
-        // （RenderScript 上下文/位图等），否则每次 attach/detach 循环泄漏一份；
-        // 重新 attach 后由宿主再次 setupWith 重建（本项目 GlassBars 即如此）
+
         blurController.destroy();
     }
 
@@ -80,19 +73,10 @@ public class BlurView extends FrameLayout {
         }
     }
 
-    /**
-     * @param target      the root to start blur from.
-     * @param algorithm   sets the blur algorithm. Ignored on API >= 31 where efficient hardware rendering pipeline is used.
-     * @param scaleFactor a scale factor to downscale the view snapshot before blurring.
-     *                    Helps achieving stronger blur and potentially better performance at the expense of blur precision.
-     *                    The blur radius is essentially the radius * scaleFactor.
-     * @param applyNoise  optional blue noise texture over the blurred content to make it look more natural. True by default.
-     * @return {@link BlurView} to setup needed params.
-     */
     public BlurViewFacade setupWith(BlurTarget target, BlurAlgorithm algorithm, float scaleFactor, boolean applyNoise) {
         blurController.destroy();
         if (BlurTarget.canUseHardwareRendering) {
-            // Ignores the blur algorithm, always uses RenderEffect
+
             blurController = new RenderNodeBlurController(this, target, overlayColor, scaleFactor, applyNoise);
         } else {
             blurController = new PreDrawBlurController(this, target, overlayColor, algorithm, scaleFactor, applyNoise);
@@ -101,20 +85,10 @@ public class BlurView extends FrameLayout {
         return blurController;
     }
 
-    /**
-     * @param rootView    the root to start blur from.
-     *                    BlurAlgorithm is automatically picked based on the API version.
-     *                    It uses RenderEffect on API 31+, and RenderScriptBlur on older versions.
-     * @param scaleFactor a scale factor to downscale the view snapshot before blurring.
-     *                    Helps achieving stronger blur and potentially better performance at the expense of blur precision.
-     *                    The blur radius is essentially the radius * scaleFactor.
-     * @param applyNoise  optional blue noise texture over the blurred content to make it look more natural. True by default.
-     * @return {@link BlurView} to setup needed params.
-     */
     public BlurViewFacade setupWith(BlurTarget rootView, float scaleFactor, boolean applyNoise) {
         BlurAlgorithm algorithm;
         if (BlurTarget.canUseHardwareRendering) {
-            // Ignores the blur algorithm, always uses RenderNodeBlurController and RenderEffect
+
             algorithm = null;
         } else {
             algorithm = new RenderScriptBlur(getContext());
@@ -122,46 +96,24 @@ public class BlurView extends FrameLayout {
         return setupWith(rootView, algorithm, scaleFactor, applyNoise);
     }
 
-    /**
-     * @param rootView root to start blur from.
-     *                 BlurAlgorithm is automatically picked based on the API version.
-     *                 It uses RenderEffect on API 31+, and RenderScriptBlur on older versions.
-     *                 The {@link DEFAULT_SCALE_FACTOR} scale factor for view snapshot is used.
-     *                 Blue noise texture is applied by default.
-     * @return {@link BlurView} to setup needed params.
-     */
     public BlurViewFacade setupWith(BlurTarget rootView) {
         return setupWith(rootView, DEFAULT_SCALE_FACTOR, true);
     }
 
-    // Setters duplicated to be able to conveniently change these settings outside of setupWith chain
-
-    /**
-     * @see BlurViewFacade#setBlurRadius(float)
-     */
     public BlurViewFacade setBlurRadius(float radius) {
         return blurController.setBlurRadius(radius);
     }
 
-    /**
-     * @see BlurViewFacade#setOverlayColor(int)
-     */
     public BlurViewFacade setOverlayColor(int overlayColor) {
         this.overlayColor = overlayColor;
         return blurController.setOverlayColor(overlayColor);
     }
 
-    /**
-     * @see BlurViewFacade#setBlurAutoUpdate(boolean)
-     */
     public BlurViewFacade setBlurAutoUpdate(boolean enabled) {
         this.blurAutoUpdate = enabled;
         return blurController.setBlurAutoUpdate(enabled);
     }
 
-    /**
-     * @see BlurViewFacade#setBlurEnabled(boolean)
-     */
     public BlurViewFacade setBlurEnabled(boolean enabled) {
         return blurController.setBlurEnabled(enabled);
     }

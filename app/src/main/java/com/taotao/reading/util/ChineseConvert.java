@@ -3,16 +3,6 @@ package com.taotao.reading.util;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * 繁简中文转换（逐字映射，供 Legado {@code java.t2s / java.s2t} 兼容）。
- *
- * <p>数据来源：OpenCC 官方字典 TSCharacters.txt / STCharacters.txt
- * （https://github.com/BYVoid/OpenCC，Apache-2.0）。覆盖范围如实标注：
- * 只收录「BMP 内单字键 → 单字值」的条目（t2s 2965 条、s2t 2712 条，
- * 多值条目取首选值），<b>不含词组级转换</b>（一字多义靠词组消歧的情形
- * 不在覆盖内），扩展 B 区等星平面字与值为多字的条目未收录。对漫画/小说
- * 标题与正文的常用字覆盖足够，但不等同 OpenCC 全量转换效果。</p>
- */
 public final class ChineseConvert {
 
     private ChineseConvert() {
@@ -46,12 +36,10 @@ public final class ChineseConvert {
         return map;
     }
 
-    /** 繁体 → 简体（逐字；未收录字原样保留）。 */
     public static String t2s(String s) {
         return convert(s, T2S);
     }
 
-    /** 简体 → 繁体（逐字；未收录字原样保留）。 */
     public static String s2t(String s) {
         return convert(s, S2T);
     }

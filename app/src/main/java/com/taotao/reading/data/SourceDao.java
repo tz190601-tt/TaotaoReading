@@ -8,32 +8,26 @@ import android.database.sqlite.SQLiteDatabase;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 书源 DAO（sources 表）。与 BookDao 共用同一个 DbHelper 单例与静态锁。
- * 查询异常兜底返回空列表/null/0，不向上抛。
- */
 public class SourceDao {
 
-    /** 书源行模型。 */
     public static class SourceRow {
         public String url;
         public String name;
         public String group;
         public boolean enabled;
-        /** 书源的原始 JSON 文本（Legado 格式整条）。 */
+
         public String rawJson;
-        /** 书源体检状态代码（v1.9.0，见 SourceHealth：0=未体检 1=正常 2=慢 3=失效）。 */
+
         public int healthStatus;
-        /** 书源体检探测耗时（毫秒）；-1 表示无记录。 */
+
         public long healthMs = -1;
-        /** 书源体检检查时间（毫秒时间戳）；0 表示从未体检。 */
+
         public long healthTime;
 
         public SourceRow() {
         }
     }
 
-    /** 一条体检结果（供 {@link #updateHealthBatch} 批量落库）。 */
     public static class HealthUpdate {
         public String url;
         public int statusCode;
@@ -49,11 +43,10 @@ public class SourceDao {
     }
 
     public SourceDao(Context ctx) {
-        // 确保 DbHelper 单例已初始化（与 BookDao 共用）
+
         new BookDao(ctx);
     }
 
-    /** 全部书源，按添加时间升序。 */
     public List<SourceRow> listAll() {
         synchronized (BookDao.lock()) {
             List<SourceRow> out = new ArrayList<SourceRow>();
@@ -73,7 +66,6 @@ public class SourceDao {
         }
     }
 
-    /** 按 source_url 取书源，无则 null。 */
     public SourceRow getByUrl(String url) {
         synchronized (BookDao.lock()) {
             Cursor c = null;
@@ -92,10 +84,6 @@ public class SourceDao {
         }
     }
 
-    /**
-     * 插入或覆盖书源（以 url 为主键）。已存在同一 url 时保留其原 add_time，
-     * 避免书源顺序被反复导入打乱。
-     */
     public void upsert(SourceRow row) {
         if (row == null || row.url == null) {
             return;
@@ -103,9 +91,7 @@ public class SourceDao {
         synchronized (BookDao.lock()) {
             try {
                 long addTime = System.currentTimeMillis();
-                // 已存在同一 url 时保留其原 add_time 与体检结果，避免书源顺序
-                // 被反复导入打乱、体检标记被重新导入洗掉（CONFLICT_REPLACE
-                // 是整行替换，不带过来的列会回默认值）
+
                 int healthStatus = row.healthStatus;
                 long healthMs = row.healthMs;
                 long healthTime = row.healthTime;
@@ -138,18 +124,11 @@ public class SourceDao {
                 BookDao.db().insertWithOnConflict("sources", null, v,
                         SQLiteDatabase.CONFLICT_REPLACE);
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             }
         }
     }
 
-    /**
-     * 启用/禁用书源。
-     *
-     * @return true 表示已落库（影响行数 &gt; 0）；false 表示失败或源不存在。
-     *         v1.5.1 由 void 改 boolean：调用方（书源开关）据此在失败时
-     *         回滚界面态，避免界面与数据库不一致（规则开关已有同款回滚）。
-     */
     public boolean setEnabled(String url, boolean enabled) {
         synchronized (BookDao.lock()) {
             try {
@@ -158,19 +137,12 @@ public class SourceDao {
                 return BookDao.db().update("sources", v, "source_url=?",
                         new String[]{url}) > 0;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
                 return false;
             }
         }
     }
 
-    /**
-     * 批量 upsert（单事务版，供批量导入）：语义与逐条 {@link #upsert} 一致
-     * （已存在 url 保留原 add_time、坏行跳过不影响其余行），但整批只提交
-     * 一次，避免逐条 autocommit 的 IO 往返（v1.5.1）。
-     *
-     * @return 成功写入的行数
-     */
     public int upsertAll(List<SourceRow> rows) {
         if (rows == null || rows.isEmpty()) {
             return 0;
@@ -187,7 +159,7 @@ public class SourceDao {
                     }
                     try {
                         long addTime = System.currentTimeMillis();
-                        // 同 upsert：保留原 add_time 与体检结果
+
                         int healthStatus = row.healthStatus;
                         long healthMs = row.healthMs;
                         long healthTime = row.healthTime;
@@ -218,18 +190,18 @@ public class SourceDao {
                         v.put("health_status", healthStatus);
                         v.put("health_ms", healthMs);
                         v.put("health_time", healthTime);
-                        // v2.0.1：检查返回值再计数，-1（失败）不再虚报成功行数
+
                         if (d.insertWithOnConflict("sources", null, v,
                                 SQLiteDatabase.CONFLICT_REPLACE) != -1) {
                             ok++;
                         }
                     } catch (Exception ignored) {
-                        // 单行失败跳过，与逐条 upsert 的兜底语义一致
+
                     }
                 }
                 d.setTransactionSuccessful();
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             } finally {
                 if (d != null && d.inTransaction()) {
                     d.endTransaction();
@@ -239,12 +211,6 @@ public class SourceDao {
         return ok;
     }
 
-    /**
-     * 批量落库体检结果（v1.9.0）：单事务一次提交，坏行跳过不影响其余行；
-     * 只更新 health 三列，不动 enabled 等其他字段——体检只标记、绝不禁用源。
-     *
-     * @return 成功更新的行数
-     */
     public int updateHealthBatch(List<HealthUpdate> updates) {
         if (updates == null || updates.isEmpty()) {
             return 0;
@@ -269,12 +235,12 @@ public class SourceDao {
                             ok++;
                         }
                     } catch (Exception ignored) {
-                        // 单行失败跳过
+
                     }
                 }
                 d.setTransactionSuccessful();
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             } finally {
                 if (d != null && d.inTransaction()) {
                     d.endTransaction();
@@ -284,18 +250,16 @@ public class SourceDao {
         return ok;
     }
 
-    /** 删除书源。 */
     public void delete(String url) {
         synchronized (BookDao.lock()) {
             try {
                 BookDao.db().delete("sources", "source_url=?", new String[]{url});
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             }
         }
     }
 
-    /** 书源总数。 */
     public int count() {
         synchronized (BookDao.lock()) {
             Cursor c = null;

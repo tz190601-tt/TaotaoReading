@@ -10,19 +10,13 @@ import com.taotao.reading.util.ReplaceRules;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 全局净化规则 DAO（replace_rules 表）。
- * 与 BookDao/ContentCache 共用 DbHelper 单例与静态锁；异常一律兜底，不向上抛。
- * id 升序即规则的应用顺序。
- */
 public class ReplaceDao {
 
     public ReplaceDao(Context ctx) {
-        // 确保 DbHelper 单例已初始化（与 BookDao 共用）
+
         new BookDao(ctx);
     }
 
-    /** 仅启用的规则，按 id 升序（= 应用顺序），转换为引擎 Rule。 */
     public List<ReplaceRules.Rule> enabledRules() {
         List<ReplaceRules.Rule> out = new ArrayList<ReplaceRules.Rule>();
         for (ReplaceRule r : listAll()) {
@@ -33,7 +27,6 @@ public class ReplaceDao {
         return out;
     }
 
-    /** 全部规则，按 id 升序。 */
     public List<ReplaceRule> listAll() {
         synchronized (BookDao.lock()) {
             List<ReplaceRule> out = new ArrayList<ReplaceRule>();
@@ -59,7 +52,6 @@ public class ReplaceDao {
         }
     }
 
-    /** 插入规则，成功后回填 rule.id 并返回；失败返回 -1。 */
     public long insert(ReplaceRule rule) {
         if (rule == null) {
             return -1;
@@ -77,14 +69,6 @@ public class ReplaceDao {
         }
     }
 
-    /**
-     * 批量插入（单事务版，供批量导入）：语义与逐条 {@link #insert} 一致
-     * （成功回填 rule.id、单行失败跳过计数），整批只提交一次（v1.5.1）。
-     * 注意这是「部分提交」语义：失败行跳过、其余行照常提交，不是全有全无；
-     * 调用方须按返回计数判断是否全量成功（v2.0.1 注释纠偏）。
-     *
-     * @return 成功插入的行数
-     */
     public int insertAll(List<ReplaceRule> rules) {
         if (rules == null || rules.isEmpty()) {
             return 0;
@@ -106,12 +90,12 @@ public class ReplaceDao {
                             ok++;
                         }
                     } catch (Exception ignored) {
-                        // 单行失败跳过，与逐条 insert 返回 -1 的语义一致
+
                     }
                 }
                 db.setTransactionSuccessful();
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             } finally {
                 if (db != null && db.inTransaction()) {
                     db.endTransaction();
@@ -121,8 +105,6 @@ public class ReplaceDao {
         return ok;
     }
 
-    /** 按 rule.id 更新整行。v2.0.1：返回成败——原 void 版吞异常，UI 侧的
-     * 失败回滚分支永远触发不了，开关/保存会假报成功。 */
     public boolean update(ReplaceRule rule) {
         if (rule == null) {
             return false;
@@ -132,26 +114,24 @@ public class ReplaceDao {
                 return BookDao.db().update("replace_rules", toValues(rule), "id=?",
                         new String[]{String.valueOf(rule.id)}) > 0;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
                 return false;
             }
         }
     }
 
-    /** 按 id 删除规则。v2.0.1：返回成败（同 update 的理由）。 */
     public boolean delete(long id) {
         synchronized (BookDao.lock()) {
             try {
                 return BookDao.db().delete("replace_rules", "id=?",
                         new String[]{String.valueOf(id)}) > 0;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
                 return false;
             }
         }
     }
 
-    /** 在同一事务中删除一组规则；全部成功才提交。 */
     public boolean deleteAll(List<ReplaceRule> rules) {
         if (rules == null || rules.isEmpty()) {
             return true;

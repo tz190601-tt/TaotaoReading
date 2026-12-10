@@ -9,17 +9,13 @@ import java.security.cert.CertificateException;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
 
-/**
- * FriendlyError + Http 宽松 SSL 的 JVM 自测（无网络）：
- * 异常→人话映射、干净业务文案保留、原始技术碎屑拦截、宽松 SSL 配置确实生效。
- */
 public class FriendlyErrorTest {
 
     private static int passed = 0;
     private static int failed = 0;
 
     public static void main(String[] args) throws Exception {
-        // ---- 证书链异常（快书网真机形态：Trust anchor not found） ----
+
         CertPathValidatorException cpv = new CertPathValidatorException(
                 "Trust anchor for certification path not found.");
         SSLHandshakeException hs = new SSLHandshakeException("握手失败");
@@ -27,7 +23,6 @@ public class FriendlyErrorTest {
         checkEq("证书链异常→网站证书异常", "网站证书异常，无法建立安全连接",
                 FriendlyError.of(new Exception("书源[快书网]发现加载失败", hs)));
 
-        // ---- BoringSSL 记录层错误（得奇小说网真机形态） ----
         String boring = "Read error: ssl=0xb4000078e1731fd8: Failure in SSL library, "
                 + "usually a protocol error error:1e000065:Cipher functions:"
                 + "OPENSSL_internal:BAD_DECRYPT error:1000008b:SSL routines:"
@@ -35,7 +30,6 @@ public class FriendlyErrorTest {
         checkEq("BoringSSL BAD_DECRYPT→加密连接中断", "与网站的加密连接中断，请重试",
                 FriendlyError.of(new SSLException(boring)));
 
-        // ---- 超时 / 解析 / 拒绝 / 重置 / 一般 IO ----
         checkEq("超时", "连接超时，请检查网络后重试",
                 FriendlyError.of(new SocketTimeoutException("Read timed out")));
         checkEq("域名解析失败", "无法解析网站地址，请检查网络",
@@ -45,13 +39,11 @@ public class FriendlyErrorTest {
         checkEq("一般 IO", "网络请求失败，请重试",
                 FriendlyError.of(new IOException("something io")));
 
-        // ---- 干净的中文业务文案原样保留 ----
         checkEq("目录为空文案保留", "书源[速读谷]目录为空: https://www.sudugu.cc/1659/",
                 FriendlyError.of(new Exception("书源[速读谷]目录为空: https://www.sudugu.cc/1659/")));
         checkEq("引擎包装后的友好文案保留", "书源[快书网]发现加载失败: 网站证书异常，无法建立安全连接",
                 FriendlyError.of(new Exception("书源[快书网]发现加载失败: 网站证书异常，无法建立安全连接")));
 
-        // ---- v2.2.6：超长纯文本业务文案（目录为空取证摘要）透传/截断 ----
         String tocSummary = "书源[酸奶漫画]目录为空: https://m.1kkk.com/manhua444/"
                 + "（HTTP 200，最终地址: https://m.1kkk.com/manhua444/，响应 87248 字节，"
                 + "开头: <!DOCTYPE html> <html lang=\"en\"> <head> "
@@ -84,7 +76,6 @@ public class FriendlyErrorTest {
         checkEq("超长文案含堆栈行仍被兜底替换", "操作失败，请稍后重试",
                 FriendlyError.of(new Exception(longWithStack)));
 
-        // ---- 原始技术碎屑不得透出 ----
         String junk = FriendlyError.of(new RuntimeException(
                 "java.security.cert.CertPathValidatorException: Trust anchor for certification path not found."));
         check("类名原文被拦截", !junk.contains("CertPathValidatorException"));
@@ -94,14 +85,14 @@ public class FriendlyErrorTest {
         checkEq("无消息异常退回通用文案", "操作失败，请稍后重试",
                 FriendlyError.of(new IllegalStateException()));
 
-        // ---- 宽松 SSL 配置确实生效 ----
         check("宽松 TrustManager 接受任意证书链", acceptsAnyChain());
-        check("宽松主机名校验恒通过",
-                Http.PERMISSIVE_HOSTNAME_VERIFIER.verify("anything.example", null));
+
+        check("放宽主机名校验不再全放行",
+                !Http.PERMISSIVE_HOSTNAME_VERIFIER.verify("anything.example", null));
         check("宽松 SSLSocketFactory 可构造", Http.permissiveSslSocketFactory() != null);
         java.net.HttpURLConnection httpConn =
                 (java.net.HttpURLConnection) new java.net.URL("http://example.com/").openConnection();
-        Http.relaxSsl(httpConn); // HTTP 连接应安全跳过（不抛异常即通过）
+        Http.relaxSsl(httpConn);
         check("relaxSsl 对 HTTP 连接无副作用", true);
         javax.net.ssl.HttpsURLConnection httpsConn =
                 (javax.net.ssl.HttpsURLConnection) new java.net.URL("https://example.com/").openConnection();

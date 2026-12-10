@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 编译主源码+teststubs+Driver 到 build/driver/classes（离线四环驱动用）
+
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export JAVA_HOME="$HOME/tools/jdk"
@@ -17,7 +17,7 @@ if [ ! -f "$OUT/deps/slf4j-nop-1.7.36.jar" ]; then
     "https://repo1.maven.org/maven2/org/slf4j/slf4j-nop/1.7.36/slf4j-nop-1.7.36.jar"
 fi
 LIBS=$(ls "$OUT"/deps/*.jar | tr '\n' ':')
-# 生成 R 类（aapt2 link 的 --java 产物在正式构建里；驱动只需主源码引用的 R，用既有 build/manual-v2310/gen 若存在）
+
 GEN=""
 if [ -d build/manual-v2310/gen ]; then GEN=build/manual-v2310/gen; fi
 find app/src/main/java teststubs tools-driver ${GEN} -name '*.java' > "$OUT/sources.txt"

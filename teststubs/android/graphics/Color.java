@@ -1,11 +1,5 @@
 package android.graphics;
 
-/**
- * JVM 自测专用桩：android.jar 里的 Color 方法全是抛 "Stub!" 的占位实现，
- * 凡静态初始化调用了 Color.rgb/argb 的类（如 AppThemes 的色板）在 JVM 上
- * 连类初始化都过不了。本桩按 Android 官方语义实现位运算版本，仅供自测
- * 编译时放在 android.jar 之前遮蔽原类——绝不进 app/src、绝不打进 APK。
- */
 public final class Color {
     public static final int WHITE = 0xFFFFFFFF;
     public static final int BLACK = 0xFF000000;
@@ -26,9 +20,6 @@ public final class Color {
         return (0xFF << 24) | (red << 16) | (green << 8) | blue;
     }
 
-    // v2.2.0：Api33Effects 的高光 shader 接线用到 Color.valueOf——本桩
-    // 不保存浮点分量（自测从不执行该路径），仅为编译期签名存在而补，
-    // 返回的实例不得用于任何数值断言
     public static Color valueOf(float red, float green, float blue, float alpha) {
         return new Color();
     }

@@ -10,29 +10,35 @@ import com.taotao.reading.util.Prefs;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
-/**
- * 真机四环健康统计的落盘层（v2.3.16，漫画根治 D 包第 3 件）。
- *
- * <p>存储口径：沿用 App 既有 Prefs（SharedPreferences）习惯，不改
- * 数据库表——每源一条记录，key 为 {@code srcstats_v1_} + 源 URL 的
- * MD5，value 为 {@link SourceStats#serialize} 的紧凑串。读写全程
- * 同步锁内完成（引擎观察者从任意抓取线程回调进来），单次记账只是
- * 一次 SP 读改写，开销可忽略。</p>
- *
- * <p>数据只来自真实使用的四环调用（经 SourceEngine 的观察者钩子），
- * 不做主动探测、不做手动体检页。统计只用于搜索折叠、换源候选排序
- * 与书源页的状态展示，绝不据此禁用/删除书源。</p>
- */
 public final class SourceStatsStore {
 
     private static final String KEY_PREFIX = "srcstats_v1_";
     private static final Object LOCK = new Object();
     private static volatile boolean observerInstalled;
+
+    static final int MAX_KEYS = 1024;
+    private static final long FLUSH_DELAY_MS = 2000L;
+    private static final Map<String, SourceStats.Record> cache =
+            new HashMap<String, SourceStats.Record>();
+    private static final Set<String> dirtyKeys = new HashSet<String>();
+    private static final Set<String> removedKeys = new HashSet<String>();
+    private static boolean cacheLoaded;
+    private static boolean flushScheduled;
+    private static Context appContext;
+    private static ScheduledExecutorService flusher;
 
     private SourceStatsStore() {
     }
@@ -52,7 +58,128 @@ public final class SourceStatsStore {
         }
     }
 
-    /** 记一次四环结果（线程安全；ctx 为 null 直接跳过）。 */
+    private static void ensureLoadedLocked(Context app) {
+        appContext = app;
+        if (cacheLoaded) {
+            return;
+        }
+        cacheLoaded = true;
+        try {
+            Map<String, ?> all = Prefs.sp(app).getAll();
+            for (Map.Entry<String, ?> e : all.entrySet()) {
+                if (e.getKey() != null && e.getKey().startsWith(KEY_PREFIX)
+                        && e.getValue() instanceof String) {
+                    cache.put(e.getKey(), SourceStats.parse((String) e.getValue()));
+                }
+            }
+        } catch (Exception ignored) {
+
+        }
+        pruneLocked();
+    }
+
+    private static void pruneLocked() {
+        List<String> doomed = selectPruneKeys(cache, MAX_KEYS);
+        for (String k : doomed) {
+            cache.remove(k);
+            dirtyKeys.remove(k);
+            removedKeys.add(k);
+        }
+        if (!doomed.isEmpty()) {
+            scheduleFlushLocked();
+        }
+    }
+
+    static List<String> selectPruneKeys(Map<String, SourceStats.Record> records, int max) {
+        List<String> out = new ArrayList<String>();
+        if (records == null || max < 0 || records.size() <= max) {
+            return out;
+        }
+        List<String> keys = new ArrayList<String>(records.keySet());
+        Collections.sort(keys, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                long ta = lastActivity(records.get(a));
+                long tb = lastActivity(records.get(b));
+                if (ta != tb) return ta < tb ? -1 : 1;
+                return a.compareTo(b);
+            }
+        });
+        out.addAll(keys.subList(0, records.size() - max));
+        return out;
+    }
+
+    private static long lastActivity(SourceStats.Record r) {
+        if (r == null) return 0L;
+        long m = 0L;
+        for (long t : r.lastAt) {
+            if (t > m) m = t;
+        }
+        return m;
+    }
+
+    static SourceStats.Record copyOf(SourceStats.Record r) {
+        SourceStats.Record c = new SourceStats.Record();
+        if (r == null) return c;
+        System.arraycopy(r.ok, 0, c.ok, 0, r.ok.length);
+        System.arraycopy(r.fail, 0, c.fail, 0, r.fail.length);
+        System.arraycopy(r.consecFail, 0, c.consecFail, 0, r.consecFail.length);
+        System.arraycopy(r.lastKind, 0, c.lastKind, 0, r.lastKind.length);
+        System.arraycopy(r.lastAt, 0, c.lastAt, 0, r.lastAt.length);
+        return c;
+    }
+
+    private static void scheduleFlushLocked() {
+        if (flushScheduled) {
+            return;
+        }
+        flushScheduled = true;
+        try {
+            if (flusher == null) {
+                flusher = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "srcstats-flush");
+                    t.setDaemon(true);
+                    return t;
+                });
+            }
+            flusher.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    flushPending(null);
+                }
+            }, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+        } catch (Exception ignored) {
+            flushScheduled = false;
+        }
+    }
+
+    public static void flushPending(Context ctx) {
+        synchronized (LOCK) {
+            flushScheduled = false;
+            Context app = ctx != null ? ctx.getApplicationContext() : appContext;
+            if (app == null || (dirtyKeys.isEmpty() && removedKeys.isEmpty())) {
+                return;
+            }
+            try {
+                android.content.SharedPreferences.Editor ed = Prefs.sp(app).edit();
+                for (String k : dirtyKeys) {
+                    SourceStats.Record r = cache.get(k);
+                    if (r != null) {
+                        ed.putString(k, SourceStats.serialize(r));
+                    }
+                }
+                for (String k : removedKeys) {
+                    ed.remove(k);
+                }
+                ed.apply();
+                dirtyKeys.clear();
+                removedKeys.clear();
+            } catch (Exception ignored) {
+
+            }
+        }
+    }
+
     public static void record(Context ctx, String sourceUrl, SourceStats.Ring ring,
                               boolean success, SourceStats.FailKind kind) {
         if (ctx == null || sourceUrl == null || sourceUrl.isEmpty() || ring == null) {
@@ -60,33 +187,40 @@ public final class SourceStatsStore {
         }
         synchronized (LOCK) {
             try {
-                Context app = ctx.getApplicationContext();
+                ensureLoadedLocked(ctx.getApplicationContext());
                 String key = keyOf(sourceUrl);
-                SourceStats.Record r = SourceStats.parse(Prefs.getString(app, key, ""));
+                SourceStats.Record r = cache.get(key);
+                if (r == null) {
+                    r = new SourceStats.Record();
+                    cache.put(key, r);
+                    removedKeys.remove(key);
+                }
                 r.record(ring, success, kind, System.currentTimeMillis());
-                Prefs.putString(app, key, SourceStats.serialize(r));
+                dirtyKeys.add(key);
+                if (cache.size() > MAX_KEYS) {
+                    pruneLocked();
+                }
+                scheduleFlushLocked();
             } catch (Exception ignored) {
-                // 统计落盘失败不影响任何主流程
+
             }
         }
     }
 
-    /** 读单源记录；无记录返回空记录（非 null）。 */
     public static SourceStats.Record load(Context ctx, String sourceUrl) {
         if (ctx == null || sourceUrl == null) {
             return new SourceStats.Record();
         }
         synchronized (LOCK) {
             try {
-                return SourceStats.parse(Prefs.getString(
-                        ctx.getApplicationContext(), keyOf(sourceUrl), ""));
+                ensureLoadedLocked(ctx.getApplicationContext());
+                return copyOf(cache.get(keyOf(sourceUrl)));
             } catch (Exception e) {
                 return new SourceStats.Record();
             }
         }
     }
 
-    /** 批量读（搜索折叠 / 换源候选排序用）：只收有数据的源，省内存。 */
     public static Map<String, SourceStats.Record> loadAll(Context ctx, List<String> urls) {
         Map<String, SourceStats.Record> out = new HashMap<String, SourceStats.Record>();
         if (ctx == null || urls == null) {
@@ -94,28 +228,23 @@ public final class SourceStatsStore {
         }
         synchronized (LOCK) {
             try {
-                Context app = ctx.getApplicationContext();
+                ensureLoadedLocked(ctx.getApplicationContext());
                 for (String u : urls) {
                     if (u == null || u.isEmpty()) {
                         continue;
                     }
-                    SourceStats.Record r = SourceStats.parse(
-                            Prefs.getString(app, keyOf(u), ""));
-                    if (r.hasData()) {
-                        out.put(u, r);
+                    SourceStats.Record r = cache.get(keyOf(u));
+                    if (r != null && r.hasData()) {
+                        out.put(u, copyOf(r));
                     }
                 }
             } catch (Exception ignored) {
-                // 读不到统计按无数据处理，调用方有中性口径兜底
+
             }
         }
         return out;
     }
 
-    /**
-     * 注册引擎四环观察者（AppContext.onCreate 调用，全进程一次）：
-     * 回调里取 ApplicationContext 落盘，不持有任何 Activity。
-     */
     public static void installObserver() {
         if (observerInstalled) {
             return;
@@ -129,10 +258,6 @@ public final class SourceStatsStore {
             }
         });
     }
-
-    // ------------------------------------------------------------------
-    // 展示
-    // ------------------------------------------------------------------
 
     private static String kindLabel(SourceStats.FailKind kind) {
         if (kind == null) {
@@ -152,11 +277,6 @@ public final class SourceStatsStore {
         }
     }
 
-    /**
-     * 书源页行副标题用的真机统计一行：无数据返回空串；有数据给
-     * 「真机：正文 成功 A · 失败 B」式摘要，不健康时点名连续失败的环
-     * 与最近失败分型。只报正文/目录两环（阅读链），搜索环噪声大不展示。
-     */
     public static String summaryLine(SourceStats.Record r) {
         if (r == null || !r.hasData()) {
             return "";

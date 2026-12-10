@@ -17,13 +17,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-/**
- * v2.3.17 分类聚合离线验证驱动（不进 APK）：
- * 1) 对书源包全部启用源预解析 exploreKinds（静态/本地JS 并发 4，
- *    含网络 JS 串行），统计覆盖率与统一分类覆盖；
- * 2) 实测一个统一分类的聚合抓取合并（参数指定，默认漫画「热血」）。
- * 用法: AggDriver <sources.json> [分类名] [comic|text]
- */
 public final class AggDriver {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
@@ -108,7 +101,6 @@ public final class AggDriver {
         for (BookSource s2 : withExplore) { List<SourceEngine.ExploreKind> k2 = kindsByUrl.get(s2.bookSourceUrl); System.out.println("  KINDS_COUNT " + s2.bookSourceName + " " + (k2==null?0:k2.size())); }
         System.out.println("COVERAGE parsed=" + parsed + "/" + withExplore.size() + " empty=" + empty);
 
-        // 未映射标题清单（归「其他」的原始叫法）
         Map<String, Integer> unmapped = new TreeMap<>();
         for (ExploreCategories.SourceKinds sk : sks) {
             for (SourceEngine.ExploreKind k : sk.kinds) {
@@ -134,7 +126,7 @@ public final class AggDriver {
             System.out.println("TARGET_NOT_FOUND " + wantCat);
             return;
         }
-        // 聚合抓取实测：目标分类全部源第 1 页并发 6，合并去重
+
         System.out.println("AGG_FETCH " + target.displayName() + " entries=" + target.entries.size());
         ExploreAggregate.Pager pager = new ExploreAggregate.Pager(target.entries);
         List<SearchBook> results = new ArrayList<>();

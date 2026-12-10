@@ -13,17 +13,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
-/**
- * 离线自愈链驱动（v2.3.16 验收专用，不进 APK）：在引擎层复刻
- * ComicSourceHealer 的决策链（Android 落库部分由 JVM 契约测试与
- * 模拟器覆盖）：
- *  A) 触发端：大魔兔经发现页拿书→目录→正文，预期 fetchComicImages
- *     抛 INVALID（.htm 分页页假通现形）；
- *  B) 换源端：以包子《火影忍者》目录为旧书、当前源假定为大魔兔，
- *     跨全部漫画源搜索同名书 → rank → 健康排序（无统计中性）→
- *     逐家 详情→目录→章节对齐→抓本章图片，首家成功即 HEAL_OK。
- * 用法: HealDriver <sources.json>
- */
 public final class HealDriver {
 
     private static final String NARUTO = "火影忍者";
@@ -49,7 +38,6 @@ public final class HealDriver {
         System.out.println("PACK comicSources=" + comics.size()
                 + " damotu=" + (damotu != null) + " baozi=" + (baozi != null));
 
-        // ---------- A) 触发端：大魔兔正文必失败 ----------
         if (damotu != null) {
             try {
                 SearchBook book = null;
@@ -84,7 +72,6 @@ public final class HealDriver {
             }
         }
 
-        // ---------- B) 换源端：旧书（包子《火影忍者》）→ 跨源自愈 ----------
         if (baozi == null) {
             System.out.println("HEAL NO_BAOZI_STOP");
             return;
@@ -107,9 +94,6 @@ public final class HealDriver {
         System.out.println("HEAL oldBook=" + oldBook.name + " toc=" + oldTitles.size()
                 + " oldIndex=" + oldIndex + " chapter=" + oldTitles.get(oldIndex));
 
-        // 跨源搜索候选：当前源假定为大魔兔；同时排除包子本身——
-        // 旧书目录取自包子，若不排除它，换源会平凡地落回原源，
-        // 证明不了「落到另一家健康源」
         String exclude = baozi.bookSourceUrl;
         List<SearchBook> found = new ArrayList<SearchBook>();
         for (BookSource s : comics) {
@@ -123,7 +107,7 @@ public final class HealDriver {
                     found.addAll(rs);
                 }
             } catch (Throwable ignored) {
-                // 单源失败忽略，与 App 候选搜索同口径
+
             }
         }
         List<SourceChanger.Scored> ranked = SourceChanger.rank(found, NARUTO, "", exclude);

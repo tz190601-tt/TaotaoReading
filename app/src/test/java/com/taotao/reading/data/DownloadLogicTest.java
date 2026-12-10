@@ -5,12 +5,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * DownloadLogic 的 JVM 自测，运行：{@code .\build.ps1 -SkipBuild}。
- *
-     * 覆盖整本下载的纯逻辑：本地优先读取判定（已下载 > 缓存 > 网络）、
- * 待下载队列规划（跳过已下、断点续下）、进度与完成判定、失败章 CSV 往返。
- */
 public final class DownloadLogicTest {
 
     private static int failures = 0;
@@ -36,7 +30,7 @@ public final class DownloadLogicTest {
     }
 
     public static void main(String[] args) {
-        // --- 本地优先读取判定 ---
+
         checkEquals("已下载+有缓存 → 用已下载",
                 DownloadLogic.Source.DOWNLOADED, DownloadLogic.chooseSource(true, true));
         checkEquals("已下载+无缓存 → 用已下载",
@@ -46,7 +40,6 @@ public final class DownloadLogicTest {
         checkEquals("未下载+无缓存 → 走网络（缺章回退）",
                 DownloadLogic.Source.NETWORK, DownloadLogic.chooseSource(false, false));
 
-        // --- 待下载队列规划 ---
         checkEquals("全未下：队列为全部章节",
                 Arrays.asList(0, 1, 2, 3), DownloadLogic.pending(4, new HashSet<Integer>()));
         Set<Integer> done = new HashSet<Integer>(Arrays.asList(0, 2));
@@ -59,7 +52,6 @@ public final class DownloadLogicTest {
         checkEquals("done 为 null：按全未下处理",
                 Arrays.asList(0, 1), DownloadLogic.pending(2, null));
 
-        // --- 完成与进度 ---
         check("isComplete(10,10)", DownloadLogic.isComplete(10, 10));
         check("isComplete(10,11) 超额也算完成", DownloadLogic.isComplete(10, 11));
         check("!isComplete(10,9)", !DownloadLogic.isComplete(10, 9));
@@ -69,7 +61,6 @@ public final class DownloadLogicTest {
         checkEquals("percent(0,0)=0", 0, DownloadLogic.percent(0, 0));
         checkEquals("percent(10,15) 钳到 100", 100, DownloadLogic.percent(10, 15));
 
-        // --- 失败章 CSV 往返 ---
         checkEquals("joinFailed 升序去重", "2,5,9",
                 DownloadLogic.joinFailed(Arrays.asList(9, 2, 5, 2)));
         checkEquals("joinFailed 空列表", "", DownloadLogic.joinFailed(Arrays.asList()));
@@ -84,7 +75,6 @@ public final class DownloadLogicTest {
         checkEquals("CSV 往返一致", roundTrip,
                 DownloadLogic.parseFailed(DownloadLogic.joinFailed(roundTrip)));
 
-        // --- 失败汇总文案 ---
         checkEquals("failedSummary 空", "", DownloadLogic.failedSummary(Arrays.asList()));
         String s = DownloadLogic.failedSummary(Arrays.asList(4, 11));
         check("failedSummary 含章号（1 起）", s.contains("第 5 章") && s.contains("第 12 章"));

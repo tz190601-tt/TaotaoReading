@@ -27,41 +27,32 @@ import android.graphics.RectF;
 import android.opengl.GLSurfaceView;
 import android.opengl.GLU;
 
-/**
- * Actual renderer class.
- * 
- * @author harism
- */
 public class CurlRenderer implements GLSurfaceView.Renderer {
 
-	// Constant for requesting left page rect.
 	public static final int PAGE_LEFT = 1;
-	// Constant for requesting right page rect.
+
 	public static final int PAGE_RIGHT = 2;
-	// Constants for changing view mode.
+
 	public static final int SHOW_ONE_PAGE = 1;
 	public static final int SHOW_TWO_PAGES = 2;
-	// Set to true for checking quickly how perspective projection looks.
+
 	private static final boolean USE_PERSPECTIVE_PROJECTION = false;
-	// Background fill color.
+
 	private int mBackgroundColor;
-	// Curl meshes used for static and dynamic rendering.
+
 	private Vector<CurlMesh> mCurlMeshes;
 	private RectF mMargins = new RectF();
 	private CurlRenderer.Observer mObserver;
-	// Page rectangles.
+
 	private RectF mPageRectLeft;
 	private RectF mPageRectRight;
-	// View mode.
+
 	private int mViewMode = SHOW_ONE_PAGE;
-	// Screen size.
+
 	private int mViewportWidth, mViewportHeight;
-	// Rect for render area.
+
 	private RectF mViewRect = new RectF();
 
-	/**
-	 * Basic constructor.
-	 */
 	public CurlRenderer(CurlRenderer.Observer observer) {
 		mObserver = observer;
 		mCurlMeshes = new Vector<CurlMesh>();
@@ -69,18 +60,11 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		mPageRectRight = new RectF();
 	}
 
-	/**
-	 * Adds CurlMesh to this renderer.
-	 */
 	public synchronized void addCurlMesh(CurlMesh mesh) {
 		removeCurlMesh(mesh);
 		mCurlMeshes.add(mesh);
 	}
 
-	/**
-	 * Returns rect reserved for left or right page. Value page should be
-	 * PAGE_LEFT or PAGE_RIGHT.
-	 */
 	public RectF getPageRect(int page) {
 		if (page == PAGE_LEFT) {
 			return mPageRectLeft;
@@ -151,25 +135,15 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		mObserver.onSurfaceCreated();
 	}
 
-	/**
-	 * Removes CurlMesh from this renderer.
-	 */
 	public synchronized void removeCurlMesh(CurlMesh mesh) {
 		while (mCurlMeshes.remove(mesh))
 			;
 	}
 
-	/**
-	 * Change background/clear color.
-	 */
 	public void setBackgroundColor(int color) {
 		mBackgroundColor = color;
 	}
 
-	/**
-	 * Set margins or padding. Note: margins are proportional. Meaning a value
-	 * of .1f will produce a 10% margin.
-	 */
 	public synchronized void setMargins(float left, float top, float right,
 			float bottom) {
 		mMargins.left = left;
@@ -179,10 +153,6 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		updatePageRects();
 	}
 
-	/**
-	 * Sets visible page count to one or two. Should be either SHOW_ONE_PAGE or
-	 * SHOW_TWO_PAGES.
-	 */
 	public synchronized void setViewMode(int viewmode) {
 		if (viewmode == SHOW_ONE_PAGE) {
 			mViewMode = viewmode;
@@ -193,17 +163,11 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		}
 	}
 
-	/**
-	 * Translates screen coordinates into view coordinates.
-	 */
 	public void translate(PointF pt) {
 		pt.x = mViewRect.left + (mViewRect.width() * pt.x / mViewportWidth);
 		pt.y = mViewRect.top - (-mViewRect.height() * pt.y / mViewportHeight);
 	}
 
-	/**
-	 * Recalculates page rectangles.
-	 */
 	private void updatePageRects() {
 		if (mViewRect.width() == 0 || mViewRect.height() == 0) {
 			return;
@@ -241,26 +205,12 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		}
 	}
 
-	/**
-	 * Observer for waiting render engine/state updates.
-	 */
 	public interface Observer {
-		/**
-		 * Called from onDrawFrame called before rendering is started. This is
-		 * intended to be used for animation purposes.
-		 */
+
 		public void onDrawFrame();
 
-		/**
-		 * Called once page size is changed. Width and height tell the page size
-		 * in pixels making it possible to update textures accordingly.
-		 */
 		public void onPageSizeChanged(int width, int height);
 
-		/**
-		 * Called from onSurfaceCreated to enable texture re-initialization etc
-		 * what needs to be done when this happens.
-		 */
 		public void onSurfaceCreated();
 	}
 }

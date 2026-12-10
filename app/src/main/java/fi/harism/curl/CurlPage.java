@@ -20,12 +20,6 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.RectF;
 
-/**
- * Storage class for page textures, blend colors and possibly some other values
- * in the future.
- * 
- * @author harism
- */
 public class CurlPage {
 
 	public static final int SIDE_BACK = 2;
@@ -38,16 +32,10 @@ public class CurlPage {
 	private Bitmap mTextureFront;
 	private boolean mTexturesChanged;
 
-	/**
-	 * Default constructor.
-	 */
 	public CurlPage() {
 		reset();
 	}
 
-	/**
-	 * Getter for color.
-	 */
 	public int getColor(int side) {
 		switch (side) {
 		case SIDE_FRONT:
@@ -57,23 +45,11 @@ public class CurlPage {
 		}
 	}
 
-	/**
-	 * Returns the source bitmap directly. TaoTaoReading minSdk is 26 and all
-	 * texture consumers use CLAMP_TO_EDGE without mipmaps, the OpenGL ES 2.0
-	 * NPOT restrictions are satisfied. Avoiding a power-of-two copy removes a
-	 * transient 32 MB allocation for a 1080x2400 page on this project.
-	 */
 	private Bitmap getTexture(Bitmap bitmap, RectF textureRect) {
 		textureRect.set(0f, 0f, 1f, 1f);
 		return bitmap;
 	}
 
-	/**
-	 * Getter for textures. Creates Bitmap sized to nearest power of two, copies
-	 * original Bitmap into it and returns it. RectF given as parameter is
-	 * filled with actual texture coordinates in this new upscaled texture
-	 * Bitmap.
-	 */
 	public Bitmap getTexture(RectF textureRect, int side) {
 		switch (side) {
 		case SIDE_FRONT:
@@ -83,24 +59,14 @@ public class CurlPage {
 		}
 	}
 
-	/**
-	 * Returns true if textures have changed.
-	 */
 	public boolean getTexturesChanged() {
 		return mTexturesChanged;
 	}
 
-	/**
-	 * Returns true if back siding texture exists and it differs from front
-	 * facing one.
-	 */
 	public boolean hasBackTexture() {
 		return !mTextureFront.equals(mTextureBack);
 	}
 
-	/**
-	 * Recycles and frees underlying Bitmaps.
-	 */
 	public void recycle() {
 		if (mTextureFront != null && !mTextureFront.isRecycled()) {
 			mTextureFront.recycle();
@@ -115,18 +81,12 @@ public class CurlPage {
 		mTexturesChanged = false;
 	}
 
-	/**
-	 * Resets this CurlPage into its initial state.
-	 */
 	public void reset() {
 		mColorBack = Color.WHITE;
 		mColorFront = Color.WHITE;
 		recycle();
 	}
 
-	/**
-	 * Setter blend color.
-	 */
 	public void setColor(int color, int side) {
 		switch (side) {
 		case SIDE_FRONT:
@@ -141,9 +101,6 @@ public class CurlPage {
 		}
 	}
 
-	/**
-	 * Setter for textures.
-	 */
 	public void setTexture(Bitmap texture, int side) {
 		if (texture == null) {
 			texture = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);

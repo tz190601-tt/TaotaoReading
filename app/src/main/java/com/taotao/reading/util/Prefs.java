@@ -3,9 +3,6 @@ package com.taotao.reading.util;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/**
- * 应用设置存储（SharedPreferences，文件名 taotao_settings）与便捷读写方法。
- */
 public final class Prefs {
 
     public static final String FILE_NAME = "taotao_settings";
@@ -17,9 +14,6 @@ public final class Prefs {
         return ctx.getApplicationContext()
                 .getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE);
     }
-
-    // 各 getter 均兜底 ClassCastException：存量值类型与读取类型不一致
-    // （如旧版本以其它类型存过同 key）时返回默认值而不是崩溃。
 
     public static int getInt(Context ctx, String key, int def) {
         try {
@@ -67,5 +61,37 @@ public final class Prefs {
 
     public static void putLong(Context ctx, String key, long value) {
         sp(ctx).edit().putLong(key, value).apply();
+    }
+
+    public static boolean putBoolSync(Context ctx, String key, boolean value) {
+        try {
+            return sp(ctx).edit().putBoolean(key, value).commit();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean putStringSync(Context ctx, String key, String value) {
+        try {
+            return sp(ctx).edit().putString(key, value).commit();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean putIntSync(Context ctx, String key, int value) {
+        try {
+            return sp(ctx).edit().putInt(key, value).commit();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean flush(Context ctx) {
+        try {
+            return sp(ctx).edit().commit();
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

@@ -4,12 +4,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * SearchRanker 的 JVM 自测（v1.0.7 新增）。
- * 场景来自 tao 真机实测：发现页搜「活着」返回 185 本，正版《活着》
- * （余华）被不相干的书压在第 5 位。
- * 全部断言通过打印 PASS 并以 0 退出；任一失败以 1 退出。
- */
 public final class SearchRankerTest {
 
     private static int failures = 0;
@@ -44,7 +38,7 @@ public final class SearchRankerTest {
     }
 
     public static void main(String[] args) {
-        // 等级判定
+
         check("书名精确匹配 = 0", SearchRanker.rankOf(book("活着", "余华"), "活着") == 0);
         check("书名带书名号也算精确", SearchRanker.rankOf(book("《活着》", "余华"), "活着") == 0);
         check("书名包含 = 1", SearchRanker.rankOf(book("活着的每一天", "某"), "活着") == 1);
@@ -53,7 +47,6 @@ public final class SearchRankerTest {
         check("空关键词 = 3", SearchRanker.rankOf(book("活着", "余华"), "") == 3);
         check("null 书 = 3", SearchRanker.rankOf(null, "活着") == 3);
 
-        // 截图场景复刻：不相干在前、正版在第 5 位 → 重排后正版第一
         List<SearchBook> list = new ArrayList<>(Arrays.asList(
                 book("带着仓库到大明", "迪巴拉爵士"),
                 book("重生之女将星", "千山茶客"),
@@ -67,28 +60,21 @@ public final class SearchRankerTest {
                 names(list).equals(Arrays.asList(
                         "活着", "带着仓库到大明", "重生之女将星", "仙寥", "重启末世", "花千骨")));
 
-        // 混合等级：精确 > 包含 > 作者 > 其余
         List<SearchBook> mixed = new ArrayList<>(Arrays.asList(
-                book("无关书", "活着作者"),       // 作者包含关键词 → 2
-                book("活着的每一天", "某"),       // 书名包含 → 1
-                book("活着", "余华"),             // 精确 → 0
-                book("另一本无关", "路人")));     // → 3
+                book("无关书", "活着作者"),
+                book("活着的每一天", "某"),
+                book("活着", "余华"),
+                book("另一本无关", "路人")));
         SearchRanker.sortByRelevance(mixed, "活着");
         check("四级顺序正确",
                 names(mixed).equals(Arrays.asList(
                         "活着", "活着的每一天", "无关书", "另一本无关")));
 
-        // 空关键词不重排
         List<SearchBook> untouched = new ArrayList<>(Arrays.asList(
                 book("乙", "a"), book("甲", "b")));
         SearchRanker.sortByRelevance(untouched, "");
         check("空关键词不重排", names(untouched).equals(Arrays.asList("乙", "甲")));
 
-        // ---- v1.1.3（B+C 组）：tao 截图场景复刻 ----
-        // 关键词「活着」，到达顺序故意把蹭词长标题放前面（流式阶段原样）：
-        // 精确档：余华版 ×3 源（其中 1 源需登录）、无路可桃版 ×1 源；
-        // 包含档：长标题蹭词若干。排序键：相关性 → 登录层级 →
-        // 精确档频次降序 / 包含档名长升序。
         SearchRanker.LoginTierLookup tiers =
                 url -> "loginSrc".equals(url) ? SearchRanker.TIER_LOGIN : SearchRanker.TIER_FREE;
         List<SearchBook> tao = new ArrayList<>(Arrays.asList(
@@ -113,7 +99,6 @@ public final class SearchRankerTest {
                         && seq.get(5).startsWith("荒野之活着就变强")
                         && seq.get(6).startsWith("得知战神还活着"));
 
-        // 频次只在精确档内比较：包含档不因频次受益（同名同作者出现多次也不越级）
         List<SearchBook> freqScope = new ArrayList<>(Arrays.asList(
                 book("活着就要美", "同人", "srcA"),
                 book("活着就要美", "同人", "srcB"),
@@ -123,7 +108,6 @@ public final class SearchRankerTest {
         check("精确档优先于高频包含档",
                 "活着".equals(freqScope.get(0).name) && "路人".equals(freqScope.get(0).author));
 
-        // tierLookup 为 null 时等价于全免登录，不抛异常
         List<SearchBook> nullTier = new ArrayList<>(Arrays.asList(
                 book("活着的每一天", "某"), book("活着", "余华")));
         SearchRanker.sortForSearch(nullTier, "活着", null);

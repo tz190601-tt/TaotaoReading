@@ -2,19 +2,6 @@ package com.taotao.reading.source;
 
 import com.taotao.reading.util.Http;
 
-/**
- * WebView 兜底加强回归（v2.2.9）：
- *
- * <p>v2.2.8 真机仍空且取证是盲的：兜底失败抛原异常，截图分不清
- * 「没触发/超时/拿到空页」。本测试守：①轮询收尾决策
- * {@code WebViewFetcher.pollDecision}（标记即停、稳定+最短等待才停、
- * 最长等待强制停）；②章节容器标记判定 {@code containsTocMarker}；
- * ③WebView 结局取证段 {@code SourceEngine.summarizeWebViewOutcome}
- * （未触发/失败类别/成功三态）；④「目录为空」全文拼装
- * {@code buildEmptyTocMessage} 在真机同构输入（长 tocUrl 带选项
- * JSON、75KB 级响应、WV 段在尾）下总长 ≤390——不被 FriendlyError
- * 的 400 字透传上限整句吞掉，且 WV 段不被截掉。</p>
- */
 public final class WebViewForensicTest {
 
     private static int failures = 0;
@@ -32,7 +19,7 @@ public final class WebViewForensicTest {
     }
 
     public static void main(String[] args) {
-        // ---------- 1) 轮询决策 ----------
+
         check("有标记立即停", WebViewFetcher.pollDecision(true, 0, 300)
                 == WebViewFetcher.POLL_STOP);
         check("刚开始长度未稳继续等", WebViewFetcher.pollDecision(false, 0, 300)
@@ -46,7 +33,6 @@ public final class WebViewForensicTest {
         check("未稳未到最长等待继续等", WebViewFetcher.pollDecision(false, 1, 5000)
                 == WebViewFetcher.POLL_CONTINUE);
 
-        // ---------- 2) 章节标记判定 ----------
         check("含 chapterlistload",
                 WebViewFetcher.containsTocMarker("<div id=\"chapterlistload\">x</div>"));
         check("含 detail-list-select",
@@ -54,7 +40,6 @@ public final class WebViewForensicTest {
         check("空页无标记", !WebViewFetcher.containsTocMarker("<html><body></body></html>"));
         check("null 无标记", !WebViewFetcher.containsTocMarker(null));
 
-        // ---------- 3) WV 取证段三态 ----------
         check("未触发", "｜WV:未触发".equals(
                 SourceEngine.summarizeWebViewOutcome(null, 80)));
         check("超时类别", "｜WV:timeout".equals(SourceEngine.summarizeWebViewOutcome(
@@ -74,7 +59,6 @@ public final class WebViewForensicTest {
                         "https://www.dm5.com/manhua-x/"), null), 80);
         check("成功段含标记=否", noSeg.contains("含章节标记 否"));
 
-        // ---------- 4) 全文拼装长度与完整性（真机同构输入） ----------
         String tocUrl = "https://www.dm5.com/manhua-huoyingrenzhe-naruto/,"
                 + "{\"headers\":{\"User-Agent\":\"Mozilla/5.0 (Windows NT 10.0; "
                 + "Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "

@@ -7,23 +7,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * v2.2.1 全套内置净化规则（脚本生成，勿手改）：数据源为 tao 定版的
- * taotao-rules-latest-v4.json（1182 条），生成时按 ReplaceRuleImport
- * 的条目语义逐条转换（scope 条目跳过、无效 pattern 跳过、字面量
- * pattern 转义、空名以 pattern 兜底），但不做 order 排序——严格
- * 保持文件顺序，播种按序追加插入，执行顺序即文件顺序。生成集与
- * 手动导入的落库集合一致，故存量设备按 (name, pattern) 判重后
- * 零增长。每条为 {name, pattern, replacement, enabled(1/0)}。
- */
 public final class BuiltinRulePack {
 
  private BuiltinRulePack() {}
 
- /** 内置条数（自测用）。 */
  public static int builtinSize() { return 1132;}
 
- /** 全部内置规则的新实例（文件顺序，id 未赋值）。 */
  public static List<ReplaceRule> builtinRules() {
  List<ReplaceRule> out = new ArrayList<ReplaceRule>();
  addAll(out, chunk0());
@@ -52,11 +41,6 @@ public final class BuiltinRulePack {
 }
 }
 
- /**
- * 按 (name, pattern) 组合判重算出缺失的待播种列表（保持文件顺序）；
- * 已有同组合（不论启用状态、不论 replacement）即视为已播种，
- * 不重复插、不改其状态。null 安全。
- */
  public static List<ReplaceRule> missingFrom(List<ReplaceRule> existing) {
  Set<String> keys = new HashSet<String>();
  if (existing!= null) {

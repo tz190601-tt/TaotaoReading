@@ -18,7 +18,6 @@ import android.widget.Toast;
 
 import com.taotao.reading.util.Dimen;
 
-/** 通用小组件工厂：保证各页标题、按钮、空状态等样式统一。 */
 public final class Widgets {
     private Widgets() {}
 
@@ -32,11 +31,6 @@ public final class Widgets {
         return t;
     }
 
-    /**
-     * 「漫画」胶囊徽标（v2.2.0）：发现结果卡、书源行、书架封面角标共用
-     * 同一造型——accent 实底 + 白字 + 全圆角，保证漫画在各页面一眼可辨、
-     * 视觉语言一致。默认 GONE 语义由调用方控制可见性。
-     */
     public static TextView comicBadge(Context ctx) {
         TextView t = text(ctx, "漫画", Design.TEXT_CAPTION, 0xFFFFFFFF, true);
         t.setGravity(Gravity.CENTER);
@@ -58,10 +52,6 @@ public final class Widgets {
         return text(ctx, s, Design.TEXT_HEADING, Design.textPrimary, true);
     }
 
-    /**
-     * 圆角填充背景。主题带卡片描边色（Design.cardStroke）时，
-     * 仅给卡片级圆角（≥8dp）加 1dp 描边；整行铺满的 radius=0 行背景不描边，避免与分隔线重影。
-     */
     public static GradientDrawable roundedBg(int color, float radiusDp, Context ctx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -72,18 +62,12 @@ public final class Widgets {
         return d;
     }
 
-    /** 带按压波纹的圆角背景（卡片/按钮）。 */
     public static RippleDrawable pressBg(Context ctx, int color, float radiusDp) {
         GradientDrawable bg = roundedBg(color, radiusDp, ctx);
         int ripple = Design.dark ? 0x33FFFFFF : 0x1A000000;
         return new RippleDrawable(ColorStateList.valueOf(ripple), bg, bg);
     }
 
-    /**
-     * 卡片背景（v2.0.0）：pressBg 之上叠一层向下偏移 2dp 的微阴影层（Design.cardShadowColor），
-     * 给平面卡片一点浮起感；阴影画在卡片自身 bounds 内（底层满幅、上层底部内缩），
-     * 不依赖 elevation/outline，列表与网格里都不会被父容器裁剪出硬边。
-     */
     public static android.graphics.drawable.LayerDrawable cardBg(Context ctx, int color) {
         GradientDrawable shadow = new GradientDrawable();
         shadow.setColor(Design.cardShadowColor());
@@ -96,10 +80,6 @@ public final class Widgets {
         return ld;
     }
 
-    /**
-     * 分组卡片容器（v2.0.0「我的」式分组）：surface 卡面 + 大圆角，子行自带透明波纹即可。
-     * clipToOutline 让首/末行波纹不溢出圆角（背景 drawable 提供 outline）。
-     */
     public static LinearLayout groupCard(Context ctx) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -108,12 +88,11 @@ public final class Widgets {
             card.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
             card.setClipToOutline(true);
         } catch (Throwable ignored) {
-            // 个别 ROM 上 outline 失败不影响卡面本身
+
         }
         return card;
     }
 
-    /** 卡内行间分隔线：左缩进与行内文字对齐（SPACE_PAGE），不再整行通栏。 */
     public static View insetDivider(Context ctx) {
         View v = new View(ctx);
         v.setBackgroundColor(Design.divider);
@@ -124,10 +103,6 @@ public final class Widgets {
         return v;
     }
 
-    /**
-     * 现代胶囊开关（v2.0.0）：系统 Switch 只换着色——开态轨道品牌色、关态轨道次级面，
-     * 滑块开态白、关态次级文字色；行为与回调与原生 Switch 完全一致。
-     */
     public static android.widget.Switch modernSwitch(Context ctx) {
         android.widget.Switch sw = new android.widget.Switch(ctx);
         int[][] states = new int[][]{
@@ -140,7 +115,6 @@ public final class Widgets {
         return sw;
     }
 
-    /** 主按钮（品牌色填充、白字、胶囊全圆角）。 */
     public static TextView primaryButton(Context ctx, String label) {
         TextView b = text(ctx, label, Design.TEXT_BODY, 0xFFFFFFFF, true);
         b.setGravity(Gravity.CENTER);
@@ -151,7 +125,6 @@ public final class Widgets {
         return b;
     }
 
-    /** 次按钮（浅底、主文字、胶囊全圆角）。 */
     public static TextView ghostButton(Context ctx, String label) {
         TextView b = text(ctx, label, Design.TEXT_BODY, Design.textPrimary, false);
         b.setGravity(Gravity.CENTER);
@@ -162,7 +135,6 @@ public final class Widgets {
         return b;
     }
 
-    /** 设置行：左标题（+副标题），右值/箭头，整行可点带波纹。 */
     public static LinearLayout settingRow(Context ctx, String title, String subtitle) {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -187,7 +159,6 @@ public final class Widgets {
         return row;
     }
 
-    /** 在设置行右侧追加一个值文本（tag="value" 便于后续更新）。 */
     public static TextView rowValue(Context ctx, LinearLayout row, String value) {
         TextView v = text(ctx, value, Design.TEXT_SUB, Design.textSecondary, false);
         v.setTag("value");
@@ -200,7 +171,6 @@ public final class Widgets {
         return v;
     }
 
-    /** 空状态：线性图标插图 + 主文案 + 副文案，居中。 */
     public static LinearLayout emptyState(Context ctx, int iconType, String main, String sub) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -218,7 +188,7 @@ public final class Widgets {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         mlp.topMargin = Dimen.dp(ctx, 14);
         box.addView(m, mlp);
-        if (sub != null) {
+        if (sub != null && !sub.isEmpty()) {
             TextView s = text(ctx, sub, Design.TEXT_SUB, Design.textTertiary, false);
             s.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -239,10 +209,6 @@ public final class Widgets {
 
     private static final String IN_APP_TOAST_TAG = "widgets_in_app_toast";
 
-    /**
-     * App 内胶囊提示条：挂在 Activity 的 DecorView 底部中央，与当前主题反衬配色，
-     * 同一 Activity 同时只保留一个（新提示替换旧的）。非 Activity 上下文或任何异常回退系统 Toast。
-     */
     private static void inAppToast(final Context ctx, final String msg,
                                    final long stayMs, final int fallbackLength) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -277,7 +243,7 @@ public final class Widgets {
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.bottomMargin = Dimen.dp(ctx, 96); // 避开玻璃底栏
+            lp.bottomMargin = Dimen.dp(ctx, 96);
             frame.addView(tip, lp);
 
             tip.setAlpha(0f);
@@ -285,7 +251,7 @@ public final class Widgets {
             tip.animate().alpha(1f).translationY(0f)
                     .setDuration(200).setInterpolator(new DecelerateInterpolator()).start();
             tip.postDelayed(() -> {
-                // 宿主已销毁/提示条已分离时直接放弃移除动作，不对死窗口做动画
+
                 if (!tip.isAttachedToWindow()) return;
                 try {
                     tip.animate().alpha(0f).setDuration(200)
@@ -316,6 +282,4 @@ public final class Widgets {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
-    // v2.0.1：原 divider()（通栏全宽线）全仓零调用已删除——卡内分隔线
-    // 统一用 insetDivider（缩进口径），弹窗内见 GlassDialog.dividerView
 }

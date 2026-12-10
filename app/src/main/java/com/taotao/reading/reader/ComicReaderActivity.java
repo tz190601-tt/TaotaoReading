@@ -3,6 +3,7 @@ package com.taotao.reading.reader;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -46,27 +47,10 @@ import com.taotao.reading.util.Prefs;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 漫画阅读器（v2.1.0）：只服务 bookSourceType=2 的在线漫画书，入口由
- * ui.ReaderRouter 分流，文字书绝不进这里。
- *
- * <p>形态：默认竖读滚动（图片纵向拼接、按宽高比先占位后加载），可切
- * 分页模式（一页一图、点按左右/滑动翻页）。点按中央呼出玻璃菜单栏
- * （与文字阅读器同风格）：目录、竖读/分页切换、上一话/下一话。</p>
- *
- * <p>数据：章节图片清单复用文字书的正文缓存通道——DownloadedStore /
- * ContentCache 里漫画章节存的是「每行一个图片 URL」的清单文本
- * （语义借用，见 {@link ComicPages} 类注释），打开章节时拆行成页；
- * 清单未命中才走 {@link SourceEngine#fetchComicImages} 在线抓取。
- * 图片本体走 {@link ComicImageLoader}（内存+磁盘两级缓存、带防盗链
- * 请求头）。进度：章序走 BookDao.updateProgress，页位置编码串
- * （{@link ComicProgress}）存 Prefs，零改表。</p>
- */
 public class ComicReaderActivity extends Activity {
 
-    /** 阅读模式：竖读滚动。 */
     private static final int MODE_SCROLL = 0;
-    /** 阅读模式：分页。 */
+
     private static final int MODE_PAGE = 1;
     private static final String PREF_MODE = "comic_reader_mode";
 
@@ -79,10 +63,14 @@ public class ComicReaderActivity extends Activity {
     private List<Chapter> chapters = new ArrayList<>();
     private int chapterIndex;
     private List<String> pageUrls = new ArrayList<>();
-    private int loadSeq;
+    private volatile int loadSeq;
 
-    // v2.3.16 自愈（D 包）：本章内容是否来自整本下载（本地书不触发换源）、
-    // 本章是否已试过自动换源（防失败循环）、分页模式下失败过的页集合
+    private Object imageOwner = new Object();
+
+    private final ProgressCoalescer progressSaver =
+            new ProgressCoalescer(r -> App.io().execute(r));
+    private GlassDialog.Handle tocDialog;
+
     private boolean chapterFromDownload;
     private volatile boolean healTriedForChapter;
     private final java.util.Set<Integer> pagedFailedPages = new java.util.HashSet<>();
@@ -95,7 +83,6 @@ public class ComicReaderActivity extends Activity {
     private boolean restorePending;
     private ComicProgress.Pos restorePos;
 
-    // UI
     private BlurTarget blurTarget;
     private ScrollView scrollView;
     private LinearLayout pageList;
@@ -112,7 +99,6 @@ public class ComicReaderActivity extends Activity {
 
     private final List<PageSlot> slots = new ArrayList<>();
 
-    /** 竖读模式下单页的视图槽：占位高度先行，尺寸/位图到位后校正。 */
     private static class PageSlot {
         FrameLayout box;
         ImageView image;
@@ -120,10 +106,12 @@ public class ComicReaderActivity extends Activity {
         String url;
         int width;
         int height;
+        int rawWidth;
+        int rawHeight;
         boolean sizeKnown;
         boolean loaded;
         boolean loadRequested;
-        /** v2.3.16：终局失败标记（加载器内部重试后仍失败），供整章失败率统计。 */
+
         boolean failed;
     }
 
@@ -166,24 +154,18 @@ public class ComicReaderActivity extends Activity {
         return !destroyed && !isFinishing();
     }
 
-    // ------------------------------------------------------------------
-    // UI 构建
-    // ------------------------------------------------------------------
-
     private TextView btn(String text) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(14);
         t.setGravity(Gravity.CENTER);
-        // v2.2.1：与文字阅读器同口径——强制单行不折行，横向 padding 收到
-        // SPACE_XS，防「上一话」等三字标签被均分窄钮挤折行
+
         t.setSingleLine(true);
         t.setMaxLines(1);
         t.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM),
                 dp(Design.SPACE_XS), dp(Design.SPACE_SM));
         t.setTextColor(0xFFEDEDED);
-        // v2.3.10：同文字阅读器——菜单栏衬底降到弹窗同级 0x08 后，
-        // 栏内文字（纸面恒黑、恒浅字）统一带黑影兜底对比
+
         GlassHelper.applyGlassTextShadow(t, true);
         t.setClickable(true);
         return t;
@@ -196,7 +178,6 @@ public class ComicReaderActivity extends Activity {
         blurTarget = new BlurTarget(this);
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
 
-        // 竖读层
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
         pageList = new LinearLayout(this);
@@ -208,7 +189,7 @@ public class ComicReaderActivity extends Activity {
                 onScrollSettled(sy, true);
             }
         });
-        // 点按中央呼出菜单：手势监听只观察不拦截，滚动照常
+
         final android.view.GestureDetector tapDetector = new android.view.GestureDetector(this,
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
@@ -230,7 +211,6 @@ public class ComicReaderActivity extends Activity {
         });
         blurTarget.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
 
-        // 分页层
         pageBox = new FrameLayout(this);
         pageBox.setBackgroundColor(Color.BLACK);
         pageImage = new ImageView(this);
@@ -240,8 +220,7 @@ public class ComicReaderActivity extends Activity {
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
                     public boolean onDown(MotionEvent e) {
-                        // 必须消费 DOWN：pageBox 是普通 FrameLayout，不消费 DOWN
-                        // 就收不到后续 UP，onSingleTapUp/onFling 永不触发
+
                         return true;
                     }
 
@@ -277,7 +256,6 @@ public class ComicReaderActivity extends Activity {
         pageBox.setVisibility(View.GONE);
         blurTarget.addView(pageBox, new FrameLayout.LayoutParams(-1, -1));
 
-        // 顶栏：v2.3.1 起与文字阅读器共用 GlassBar.createReaderBar 统一装配（漫画纸面恒黑传 dark=true）
         topBar = GlassBar.createReaderBar(this, blurTarget, true);
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
@@ -291,13 +269,13 @@ public class ComicReaderActivity extends Activity {
         titleTv.setText(book.name == null ? "" : book.name);
         titleTv.setTextSize(16);
         titleTv.setTextColor(0xFFEDEDED);
-        GlassHelper.applyGlassTextShadow(titleTv, true); // v2.3.10 同 btn()
+        GlassHelper.applyGlassTextShadow(titleTv, true);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         chapterTv = new TextView(this);
         chapterTv.setTextSize(12);
         chapterTv.setTextColor(0xFFBDBDBD);
-        GlassHelper.applyGlassTextShadow(chapterTv, true); // v2.3.10 同 btn()
+        GlassHelper.applyGlassTextShadow(chapterTv, true);
         chapterTv.setSingleLine(true);
         chapterTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(titleTv);
@@ -306,15 +284,14 @@ public class ComicReaderActivity extends Activity {
         pageIndicator = new TextView(this);
         pageIndicator.setTextSize(12);
         pageIndicator.setTextColor(0xFFBDBDBD);
-        GlassHelper.applyGlassTextShadow(pageIndicator, true); // v2.3.10 同 btn()
+        GlassHelper.applyGlassTextShadow(pageIndicator, true);
         topIn.addView(pageIndicator);
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         tp.setMargins(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), 0);
         root.addView(topBar, tp);
 
-        // 底栏
-        bottomBar = GlassBar.createReaderBar(this, blurTarget, true); // v2.3.1 同顶栏
+        bottomBar = GlassBar.createReaderBar(this, blurTarget, true);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView prevB = btn("上一话");
@@ -335,7 +312,6 @@ public class ComicReaderActivity extends Activity {
         bp.setMargins(dp(Design.SPACE_ITEM), 0, dp(Design.SPACE_ITEM), dp(Design.SPACE_SECTION));
         root.addView(bottomBar, bp);
 
-        // 加载/错误层
         loadingBar = new ProgressBar(this);
         loadingBar.setVisibility(View.GONE);
         root.addView(loadingBar, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -361,11 +337,7 @@ public class ComicReaderActivity extends Activity {
         topBar.setVisibility(View.GONE);
         bottomBar.setVisibility(View.GONE);
         setContentView(root);
-        // v2.2.2：顶栏状态栏避让（与文字阅读器同口径，此前漫画阅读器缺
-        // 这一段）：菜单展开会 showSystemBars，顶栏固定 SPACE_SM 顶边距
-        // 会直接顶到状态栏/挖孔区下方甚至重叠。insets 到达时把顶边距
-        // 改为 状态栏高 + SPACE_SM，标题行留出安全间距；操作行（上一话/
-        // 目录/分页/下一话）本就在底部栏，不受影响。
+
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int top = Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(WindowInsets.Type.statusBars()).top
@@ -378,10 +350,6 @@ public class ComicReaderActivity extends Activity {
         });
         root.requestApplyInsets();
     }
-
-    // ------------------------------------------------------------------
-    // 沉浸/菜单
-    // ------------------------------------------------------------------
 
     private void hideSystemBars() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -423,10 +391,6 @@ public class ComicReaderActivity extends Activity {
         topBar.setVisibility(menuVisible ? View.VISIBLE : View.GONE);
         bottomBar.setVisibility(menuVisible ? View.VISIBLE : View.GONE);
     }
-
-    // ------------------------------------------------------------------
-    // 数据加载
-    // ------------------------------------------------------------------
 
     private void setLoading(boolean on) {
         if (loadingBar != null) {
@@ -490,8 +454,7 @@ public class ComicReaderActivity extends Activity {
         }
         BookSource src = BookSource.parse(row.rawJson);
         String tocUrl = book.tocUrl != null ? book.tocUrl : book.bookUrl;
-        // 存量 tocUrl 若其实是详情页地址（源把 tocUrl 藏在详情页规则里），
-        // 重新推导，避免拿详情页当目录页解析出空目录且永不自愈
+
         SearchBook sb = new SearchBook();
         sb.name = book.name;
         sb.author = book.author;
@@ -520,25 +483,28 @@ public class ComicReaderActivity extends Activity {
         }
         chapterIndex = idx;
         final int seq = ++loadSeq;
+        ComicImageLoader.cancelOwner(imageOwner);
+        imageOwner = new Object();
         final Chapter ch = chapters.get(idx);
+        final String cacheKey = ch.url == null ? null : ContentCache.key(
+                ContentCache.scope("comic", bookId, book.sourceUrl), ch.url);
         if (chapterTv != null) {
             chapterTv.setText(ch.title == null ? "" : ch.title);
         }
-        // 恢复位置：本章的页位置编码串（与章序分开存，见 ComicProgress）
+
         restorePos = ComicProgress.decode(
                 Prefs.getString(this, posKey(idx), ""));
         restorePending = true;
         userScrolled = false;
-        healTriedForChapter = false; // v2.3.16：每章给一次自动换源机会
+        healTriedForChapter = false;
         setLoading(true);
         App.io().execute(() -> {
             try {
-                // 与文字阅读器同优先级：整本下载 > 正文缓存 > 在线抓取；
-                // 三处存的都是图片清单文本（语义借用，见 ComicPages 注释）
+
                 String dlText = downloadedStore.get(bookId, idx);
                 final boolean fromDownload = dlText != null && !dlText.isEmpty();
                 String listText = fromDownload ? dlText
-                        : (ch.url == null ? null : contentCache.get(ch.url));
+                        : (cacheKey == null ? null : contentCache.get(cacheKey));
                 List<String> urls = ComicPages.splitImages(listText);
                 if (urls.isEmpty()) {
                     SourceDao.SourceRow row = book.sourceUrl == null
@@ -549,8 +515,9 @@ public class ComicReaderActivity extends Activity {
                     }
                     BookSource src = BookSource.parse(row.rawJson);
                     urls = SourceEngine.fetchComicImages(src, book.bookUrl, ch.url);
-                    if (ch.url != null) {
-                        contentCache.put(ch.url, ComicPages.joinImages(urls));
+
+                    if (cacheKey != null && seq == loadSeq) {
+                        contentCache.put(cacheKey, ComicPages.joinImages(urls));
                     }
                 }
                 final List<String> fUrls = urls;
@@ -562,9 +529,7 @@ public class ComicReaderActivity extends Activity {
                     }
                 });
             } catch (final Exception e) {
-                // v2.3.16 自愈（D 包第 1 件）：在线抓取失败先自动换源，
-                // 换到健康源读出本章才算过；全败才把原始错误给用户，
-                // 不让自愈通道吞掉任何错误信息
+
                 final ComicSourceHealer.Result healed = tryHeal(idx, seq);
                 App.onMain(() -> {
                     if (!alive() || seq != loadSeq) {
@@ -580,12 +545,8 @@ public class ComicReaderActivity extends Activity {
         });
     }
 
-    /**
-     * 尝试自动换源（后台线程调用）：成功返回已落库的结果，失败返回
-     * null（汇总原因不外抛，调用方回落原始错误）。每章只试一次。
-     */
     private ComicSourceHealer.Result tryHeal(int idx, int seq) {
-        // v2.3.19 审查 H3：用户已切章时旧章换源不再启动、不吃新章机会
+
         if (seq != loadSeq || healTriedForChapter) {
             return null;
         }
@@ -597,12 +558,11 @@ public class ComicReaderActivity extends Activity {
         }
     }
 
-    /** 自动换源成功后的界面落点（主线程）：切章节表与标题、提示、直接呈现已验证的本章图片。 */
     private void applyHealResult(ComicSourceHealer.Result r) {
         book = r.book;
         chapters = r.chapters;
         chapterIndex = r.chapterIndex;
-        healTriedForChapter = true; // 新源本章若再坏，不循环换源
+        healTriedForChapter = true;
         chapterFromDownload = false;
         if (chapterTv != null && chapterIndex >= 0 && chapterIndex < chapters.size()) {
             Chapter c = chapters.get(chapterIndex);
@@ -611,16 +571,13 @@ public class ComicReaderActivity extends Activity {
         restorePos = new ComicProgress.Pos(0, 0f);
         restorePending = true;
         userScrolled = false;
+        ComicImageLoader.cancelOwner(imageOwner);
+        imageOwner = new Object();
         setLoading(false);
         Widgets.toast(this, "原书源读取失败，已自动换到「" + r.sourceName + "」续读");
         showChapter(r.imageUrls);
     }
 
-    /**
-     * 图片大面积失败触发的自动换源（主线程调用，竖读/分页共用）：
-     * 后台换源，成功走 applyHealResult，失败只提示、不动当前页
-     * （已加载出来的图还能看，失败页保留点击重试）。
-     */
     private void triggerImageHeal() {
         if (healTriedForChapter || chapterFromDownload) {
             return;
@@ -636,11 +593,11 @@ public class ComicReaderActivity extends Activity {
             try {
                 healed = ComicSourceHealer.heal(this, bookSnap, chaptersSnap, idx);
             } catch (Exception ignored) {
-                // 全败：回主线程只提示，原始失败页保留
+
             }
             final ComicSourceHealer.Result fr = healed;
             App.onMain(() -> {
-                // v2.3.19 审查 H3：换源期间已切章，旧结果不得劫持界面
+
                 if (!alive() || seq != loadSeq) {
                     if (alive()) setLoading(false);
                     return;
@@ -655,7 +612,6 @@ public class ComicReaderActivity extends Activity {
         });
     }
 
-    /** 竖读：每页终局后评估整章失败率，达门槛触发换源（主线程调用）。 */
     private void evaluateChapterImageHealth() {
         if (healTriedForChapter || chapterFromDownload || slots.isEmpty()) {
             return;
@@ -670,11 +626,13 @@ public class ComicReaderActivity extends Activity {
                 failed++;
             }
         }
-        // 必须全部页终局落定才评估：阅读中途的暂时失败不抢跑换源
-        if (resolved < slots.size()) {
-            return;
-        }
-        if (ComicHealPolicy.shouldHealChapter(slots.size(), failed)) {
+
+        if (resolved >= slots.size()) {
+            if (ComicHealPolicy.shouldHealChapter(slots.size(), failed)) {
+                triggerImageHeal();
+            }
+        } else if (resolved >= 6 && failed >= 3
+                && ComicHealPolicy.shouldHealChapter(resolved, failed)) {
             triggerImageHeal();
         }
     }
@@ -683,33 +641,30 @@ public class ComicReaderActivity extends Activity {
         return "comic_pos_" + bookId + "_" + chapterIdx;
     }
 
-    // ------------------------------------------------------------------
-    // 章节呈现
-    // ------------------------------------------------------------------
-
     private void showChapter(List<String> urls) {
         if (urls == null || urls.isEmpty()) {
-            // v2.3.19 审查 M7：图片清单为空判失败，不展示空白章
+
             setLoading(false);
             showError("本话没有可读的图片（源站未返回内容）");
             return;
         }
         errorBox.setVisibility(View.GONE);
-        pagedFailedPages.clear(); // v2.3.16：分页失败计数按章重置
+        pagedFailedPages.clear();
         pageUrls = urls == null ? new ArrayList<>() : urls;
         currentPage = restorePos != null ? Math.min(restorePos.page,
                 Math.max(0, pageUrls.size() - 1)) : 0;
         buildPageViews();
         applyModeVisibility();
         if (mode == MODE_PAGE) {
-            restorePending = false; // 分页模式按页号直接定位，无滚动恢复过程
+            restorePending = false;
             showPagedImage(currentPage);
         } else {
-            // 竖读：先让目标页尺寸探明再定位，避免占位高度估算带偏恢复位置
+
             if (currentPage > 0 && currentPage < pageUrls.size()) {
-                ComicImageLoader.loadSize(this, pageUrls.get(currentPage),
+                final int seq = loadSeq;
+                ComicImageLoader.loadSize(this, pageUrls.get(currentPage), imageOwner,
                         (url, wdt, hgt) -> {
-                            if (alive() && restorePending && !userScrolled) {
+                            if (alive() && seq == loadSeq && restorePending && !userScrolled) {
                                 scrollToRestorePos();
                             }
                         });
@@ -719,8 +674,7 @@ public class ComicReaderActivity extends Activity {
                     scrollToRestorePos();
                 }
             });
-            // 首帧布局完成后再补一次恢复尝试（post 时机可能早于布局，
-            // 那次 scrollTo 会被钳到 0 且已由 scrollToRestorePos 保留 pending）
+
             scrollView.getViewTreeObserver().addOnGlobalLayoutListener(
                     new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
                         @Override
@@ -748,7 +702,7 @@ public class ComicReaderActivity extends Activity {
             PageSlot slot = new PageSlot();
             slot.url = url;
             slot.width = width;
-            slot.height = width * 4 / 3; // 尺寸未知前的默认占位（3:4）
+            slot.height = width * 4 / 3;
             slot.box = new FrameLayout(this);
             slot.box.setBackgroundColor(0xFF1A1A1A);
             slot.image = new ImageView(this);
@@ -760,28 +714,21 @@ public class ComicReaderActivity extends Activity {
             slot.label.setTextColor(0xFF888888);
             slot.label.setGravity(Gravity.CENTER);
             slot.box.addView(slot.label, new FrameLayout.LayoutParams(-1, -1));
+
+            int[] known = ComicImageLoader.peekSize(url);
+            if (known != null && known[0] > 0 && known[1] > 0) {
+                slot.sizeKnown = true;
+                slot.rawWidth = known[0];
+                slot.rawHeight = known[1];
+                slot.height = clampSlotHeight((long) width * known[1] / known[0]);
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, slot.height);
             pageList.addView(slot.box, lp);
             slots.add(slot);
-            ComicImageLoader.loadSize(this, url, (u, wdt, hgt) -> {
-                if (!alive() || wdt <= 0 || hgt <= 0) {
-                    return;
-                }
-                slot.sizeKnown = true;
-                int h = clampSlotHeight((long) slot.width * hgt / wdt);
-                if (h != slot.height) {
-                    slot.height = h;
-                    LinearLayout.LayoutParams p =
-                            (LinearLayout.LayoutParams) slot.box.getLayoutParams();
-                    p.height = h;
-                    slot.box.setLayoutParams(p);
-                }
-                loadSlotBitmap(slot);
-            });
-            // 尺寸探不到也要尝试直接加载（load 内部会自行量尺寸解码）
-            loadSlotBitmap(slot);
         }
-        // 章末：下一话入口
+
+        ensureSlotWindow(currentPage);
+
         if (chapterIndex + 1 < chapters.size()) {
             TextView footer = btn("下一话 →");
             footer.setTextColor(0xFFBDBDBD);
@@ -791,24 +738,60 @@ public class ComicReaderActivity extends Activity {
         }
     }
 
-    private void loadSlotBitmap(final PageSlot slot) {
-        if (slot.loadRequested) {
-            return; // 同一页只发一次加载，避免尺寸回调与首发并发写同一缓存文件
+    private void ensureSlotWindow(int center) {
+        if (mode != MODE_SCROLL) return;
+        int from = Math.max(0, center - 2);
+        int to = Math.min(slots.size() - 1, center + 6);
+        for (int i = from; i <= to; i++) {
+            ensureSlot(slots.get(i));
         }
+    }
+
+    private void ensureSlot(final PageSlot slot) {
+        if (slot.loaded || slot.loadRequested) return;
         slot.loadRequested = true;
-        ComicImageLoader.load(this, slot.url, slot.width, new ComicImageLoader.Callback() {
+        final int seq = loadSeq;
+        if (slot.sizeKnown) {
+            loadSlotBitmap(slot, seq);
+            return;
+        }
+        ComicImageLoader.loadSize(this, slot.url, imageOwner, (u, wdt, hgt) -> {
+            if (!alive() || seq != loadSeq) return;
+            if (wdt > 0 && hgt > 0) {
+                slot.sizeKnown = true;
+                slot.rawWidth = wdt;
+                slot.rawHeight = hgt;
+                int h = clampSlotHeight((long) slot.width * hgt / wdt);
+                if (h != slot.height) {
+                    slot.height = h;
+                    LinearLayout.LayoutParams p =
+                            (LinearLayout.LayoutParams) slot.box.getLayoutParams();
+                    if (p != null) {
+                        p.height = h;
+                        slot.box.setLayoutParams(p);
+                    }
+                }
+            }
+            loadSlotBitmap(slot, seq);
+        });
+    }
+
+    private void loadSlotBitmap(final PageSlot slot, final int seq) {
+        ComicImageLoader.load(this, slot.url, slot.width, imageOwner, new ComicImageLoader.Callback() {
             @Override
             public void onLoaded(String url, Bitmap bitmap) {
-                if (!alive() || bitmap == null) {
+                if (!alive() || bitmap == null || seq != loadSeq) {
                     return;
                 }
+                slot.rawWidth = bitmap.getWidth();
+                slot.rawHeight = bitmap.getHeight();
                 slot.loaded = true;
                 slot.failed = false;
-                // v2.3.19 审查 M1：成功收尾也要评估整章失败率
+
                 evaluateChapterImageHealth();
                 slot.image.setImageBitmap(bitmap);
                 slot.label.setVisibility(View.GONE);
-                // 位图实际比例与占位不符时以位图为准校正高度，减少滚动跳动
+
                 int h = clampSlotHeight((long) slot.width * bitmap.getHeight()
                         / Math.max(1, bitmap.getWidth()));
                 if (Math.abs(h - slot.height) > 2) {
@@ -824,23 +807,22 @@ public class ComicReaderActivity extends Activity {
 
             @Override
             public void onFailed(String url) {
-                if (!alive()) {
+                if (!alive() || seq != loadSeq) {
                     return;
                 }
                 slot.failed = true;
-                slot.loadRequested = false; // 允许点击重试重新发起
+                slot.loadRequested = false;
                 slot.label.setText("加载失败，点击重试");
                 slot.box.setOnClickListener(v -> {
                     slot.label.setText("…");
-                    loadSlotBitmap(slot);
+                    ensureSlot(slot);
                 });
-                // v2.3.16：终局失败计入整章失败率，全页落定后评估是否换源
+
                 evaluateChapterImageHealth();
             }
         });
     }
 
-    /** slot 高度钳制（审查 L1：极端宽高比防 int 溢出为负布局高）。 */
     private int clampSlotHeight(long h) {
         long max = (long) getResources().getDisplayMetrics().heightPixels * 20;
         return (int) Math.max(1, Math.min(h, Math.max(1, max)));
@@ -860,7 +842,7 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void toggleMode() {
-        // 切换模式时保持当前页：竖读取当前页，分页直接定位到该页
+
         if (mode == MODE_SCROLL) {
             currentPage = computeCurrentPage(scrollView.getScrollY());
         }
@@ -871,15 +853,12 @@ public class ComicReaderActivity extends Activity {
         if (mode == MODE_PAGE) {
             showPagedImage(currentPage);
         } else {
+            ensureSlotWindow(currentPage);
             scrollView.post(() -> scrollToPage(currentPage, 0f));
         }
         updateIndicator();
         saveProgress();
     }
-
-    // ------------------------------------------------------------------
-    // 分页模式
-    // ------------------------------------------------------------------
 
     private void turnPage(int delta) {
         int target = currentPage + delta;
@@ -911,8 +890,8 @@ public class ComicReaderActivity extends Activity {
         final String url = pageUrls.get(page);
         final int seq = loadSeq;
         pageImage.setImageBitmap(null);
-        ComicImageLoader.load(this, url, contentWidth(), new ComicImageLoader.Callback() {
-            // v2.3.19 审查 H2：回调校验代次+URL，旧章迟到图不串到新章同页号
+        ComicImageLoader.load(this, url, contentWidth(), imageOwner, new ComicImageLoader.Callback() {
+
             private boolean stale() {
                 return seq != loadSeq || page >= pageUrls.size()
                         || !url.equals(pageUrls.get(page));
@@ -934,8 +913,7 @@ public class ComicReaderActivity extends Activity {
                 if (!alive() || stale()) {
                     return;
                 }
-                // v2.3.16：分页模式按不同页失败数触发换源（逐页看，
-                // 不能用整章比例）；未达门槛仍走原单页提示
+
                 pagedFailedPages.add(page);
                 if (ComicHealPolicy.shouldHealPaged(pagedFailedPages.size())
                         && !healTriedForChapter && !chapterFromDownload) {
@@ -949,11 +927,6 @@ public class ComicReaderActivity extends Activity {
         });
     }
 
-    // ------------------------------------------------------------------
-    // 竖读滚动跟踪
-    // ------------------------------------------------------------------
-
-    /** 按滚动偏移算当前页：视口中线落在哪一页即哪一页。 */
     private int computeCurrentPage(int scrollY) {
         if (slots.isEmpty()) {
             return 0;
@@ -976,6 +949,7 @@ public class ComicReaderActivity extends Activity {
             prefetchAround(p);
             updateIndicator();
         }
+        ensureSlotWindow(p);
         saveProgress();
     }
 
@@ -998,9 +972,7 @@ public class ComicReaderActivity extends Activity {
         }
         scrollToPage(Math.min(restorePos.page, Math.max(0, slots.size() - 1)),
                 restorePos.ratio);
-        // 布局未完成时 scrollTo 会被钳回 0：目标页非 0 却纹丝没动说明
-        // 这次恢复没生效——保持 restorePending，等首帧布局/尺寸回调再试，
-        // 否则 toggleMode 等按 scrollY 反推当前页的逻辑会误判回第 1 页
+
         if (restorePos.page > 0 && scrollView.getScrollY() == 0) {
             int total = 0;
             for (PageSlot s : slots) {
@@ -1013,17 +985,12 @@ public class ComicReaderActivity extends Activity {
         restorePending = false;
     }
 
-    // ------------------------------------------------------------------
-    // 预加载 / 指示 / 进度
-    // ------------------------------------------------------------------
-
-    /** 以当前页为中心预加载：后 3 页（阅读方向）+ 前 1 页落盘备读。 */
     private void prefetchAround(int page) {
         for (int i = page + 1; i <= page + 3 && i < pageUrls.size(); i++) {
-            ComicImageLoader.prefetch(this, pageUrls.get(i));
+            ComicImageLoader.prefetch(this, pageUrls.get(i), imageOwner);
         }
         if (page - 1 >= 0) {
-            ComicImageLoader.prefetch(this, pageUrls.get(page - 1));
+            ComicImageLoader.prefetch(this, pageUrls.get(page - 1), imageOwner);
         }
     }
 
@@ -1036,8 +1003,7 @@ public class ComicReaderActivity extends Activity {
 
     private void saveProgress() {
         if (chapters.isEmpty() || restorePending) {
-            // 恢复定位未完成前不落盘：此刻 scrollY 还是 0，按它算出的
-            // 页内比例是假的，会把已存的恢复点冲掉（页号本身不受影响）
+
             return;
         }
         float ratio = 0f;
@@ -1055,16 +1021,13 @@ public class ComicReaderActivity extends Activity {
         final int ci = chapterIndex;
         final int pg = currentPage;
         final float r = ratio;
-        App.io().execute(() -> {
+
+        progressSaver.submit(() -> {
             bookDao.updateProgress(bookId, ci, 0);
             Prefs.putString(ComicReaderActivity.this, posKey(ci),
                     ComicProgress.encode(pg, r));
         });
     }
-
-    // ------------------------------------------------------------------
-    // 章节切换 / 目录
-    // ------------------------------------------------------------------
 
     private void prevChapter() {
         if (chapterIndex <= 0) {
@@ -1072,7 +1035,7 @@ public class ComicReaderActivity extends Activity {
             return;
         }
         saveProgress();
-        restorePos = new ComicProgress.Pos(0, 0f);
+
         loadChapter(chapterIndex - 1);
     }
 
@@ -1082,7 +1045,6 @@ public class ComicReaderActivity extends Activity {
             return;
         }
         saveProgress();
-        restorePos = new ComicProgress.Pos(0, 0f);
         loadChapter(chapterIndex + 1);
     }
 
@@ -1095,18 +1057,17 @@ public class ComicReaderActivity extends Activity {
             String t = chapters.get(i).title;
             items[i] = (t == null || t.isEmpty()) ? ("第 " + (i + 1) + " 话") : t;
         }
-        GlassDialog.Handle d = new GlassDialog.Builder(this)
+        tocDialog = new GlassDialog.Builder(this)
                 .title("目录（共 " + chapters.size() + " 话）")
                 .items(items, which -> {
                     if (which != chapterIndex) {
                         saveProgress();
-                        restorePos = new ComicProgress.Pos(0, 0f);
                         loadChapter(which);
                     }
                 })
                 .show();
-        d.setOnDismissListener(dialog -> {
-            // 目录是覆盖层，关掉后恢复沉浸（菜单栏仍开着时不重复处理）
+        tocDialog.setOnDismissListener(dialog -> {
+
             if (!menuVisible) {
                 hideSystemBars();
             }
@@ -1114,14 +1075,67 @@ public class ComicReaderActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (slots.isEmpty()) return;
+        final int page = currentPage;
+        float ratio = 0f;
+        if (mode == MODE_SCROLL && page >= 0 && page < slots.size()) {
+            int acc = 0;
+            for (int i = 0; i < page; i++) acc += slots.get(i).height;
+            int h = slots.get(page).height;
+            if (h > 0) {
+                ratio = Math.max(0f, Math.min(1f,
+                        (scrollView.getScrollY() - acc) / (float) h));
+            }
+        }
+        final float keepRatio = ratio;
+        int width = contentWidth();
+        for (PageSlot slot : slots) {
+            slot.width = width;
+            if (slot.rawWidth > 0 && slot.rawHeight > 0) {
+                slot.height = clampSlotHeight((long) width * slot.rawHeight / slot.rawWidth);
+            } else if (!slot.sizeKnown) {
+                slot.height = width * 4 / 3;
+            }
+            LinearLayout.LayoutParams p =
+                    (LinearLayout.LayoutParams) slot.box.getLayoutParams();
+            if (p != null) {
+                p.width = width;
+                p.height = slot.height;
+                slot.box.setLayoutParams(p);
+            }
+            if (slot.loaded) {
+                slot.loaded = false;
+                slot.loadRequested = false;
+            }
+        }
+        if (mode == MODE_PAGE) {
+            showPagedImage(page);
+        } else {
+            ensureSlotWindow(page);
+            scrollView.post(() -> scrollToPage(page, keepRatio));
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         saveProgress();
+        progressSaver.flush();
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
+        saveProgress();
+        progressSaver.flush();
+        ComicImageLoader.cancelOwner(imageOwner);
+
+        if (tocDialog != null) {
+            try { tocDialog.dismiss(); } catch (Exception ignored) {}
+            tocDialog = null;
+        }
         super.onDestroy();
     }
 }

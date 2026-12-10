@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
-/** Dbg6 <sources.json> <index> <bodyFile> — 对 body 跑 ruleToc.chapterList 并逐条取 chapterName/chapterUrl */
 public final class Dbg6 {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

@@ -7,28 +7,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * v1.0.3 一次性存量迁移（纯 JVM）：剔除旧版导入逻辑误入全局净化规则的
- * 「标题/目录专用」规则（Legado 里 scopeContent=false 的那批）。
- *
- * <p>背景：v1.0.2 及更早的导入只看 scope 字符串，这批规则 scope 为空被放行，
- * 但它们是给章节标题排版用的（如 pattern 为 [\S\s]+ 的标题脚本），作用到正文
- * 会把正文搅乱。存量规则的持久化模型（replace_rules 表）只有
- * name/pattern/replacement/enabled，没有保留 scopeContent，无法按标记迁移，
- * 故内置这批规则在 luanmuc 配套 clean_rules.json 中的 (name, pattern) 名单，
- * 按名+式精确匹配剔除。名单内 28 条的 pattern 在全集 1176 条中互不重复、
- * 且与正文规则零碰撞（已离线核对），不会误删正文规则。</p>
- *
- * <p>幂等：名单匹配只认现存规则，删完再跑结果为空集；调用方另有
- * SharedPreferences 一次性标记双保险。今后导入走 {@link ReplaceRuleImport}
- * 已在源头跳过 scopeContent=false，不会再引入这类规则。</p>
- */
 public final class ReplaceRuleMigration {
 
     private ReplaceRuleMigration() {
     }
 
-    /** luanmuc clean_rules.json 中 scopeContent=false 的 28 条（name, pattern）。 */
     private static final String[][] TITLE_ONLY_BLOCKLIST = {
             {"\u672a\u5339\u914d\u76ee\u5f55\u524d\u624b\u52a8\u6dfb\u52a0\u7684\u7279\u6b8a\u5b57\u7b26\u51c0\u5316", "^(\\s{0,4})[\\p{So}#\u00b7]\\s{0,1}"},
             {"\u76ee\u5f55\u5c55\u793a\u5ffd\u7565\u7f29\u8fdb", "^\\s{1,}"},
@@ -72,17 +55,14 @@ public final class ReplaceRuleMigration {
         return (name == null ? "" : name) + "\u0000" + (pattern == null ? "" : pattern);
     }
 
-    /** 名单条数（自测用）。 */
     public static int blocklistSize() {
         return TITLE_ONLY_BLOCKLIST.length;
     }
 
-    /** 该存量规则是否命中标题专用名单（name 与 pattern 须同时精确相等）。 */
     public static boolean isTitleOnly(ReplaceRule r) {
         return r != null && KEYS.contains(key(r.name, r.pattern));
     }
 
-    /** 从全部存量规则中筛出待剔除的标题专用规则（保持原顺序）；无命中返回空列表。 */
     public static List<ReplaceRule> filterTitleOnly(List<ReplaceRule> all) {
         List<ReplaceRule> out = new ArrayList<ReplaceRule>();
         if (all != null) {

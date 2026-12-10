@@ -1,55 +1,7 @@
 /*
- * AGSL shader strings ported from Kyant0/AndroidLiquidGlass (the "Backdrop" library),
- * file: backdrop/src/commonMain/kotlin/com/kyant/backdrop/internal/Shaders.kt
- * (default branch "kmp", fetched 2026-12-08).
- *
  * Copyright 2025 Kyant
  * Licensed under the Apache License, Version 2.0. See
  * docs/third-party/android-liquid-glass/NOTICES.md in this project.
- * Ported into TaotaoReading v2.2.0 from the verified GlassSpike prototype.
- *
- * Porting notes (Java / native View adaptation):
- *  - The AGSL sources below (RoundedRectSDF, RoundedRectRefractionShaderString,
- *    DefaultHighlightShaderString) are reproduced verbatim; AGSL is
- *    platform-neutral shader code and needs no Kotlin/Compose runtime.
- *  - Uniform wiring follows backdrop/src/commonMain/kotlin/com/kyant/backdrop/
- *    effects/Lens.kt: refractionAmount is negated, cornerRadii order is
- *    [topLeft, topRight, bottomRight, bottomLeft], highlight defaults follow
- *    highlight/HighlightStyle.kt (white, angle 45 degrees, falloff 1).
- *  - In Compose the backdrop is captured into a graphics layer; here the
- *    backdrop is drawn by a plain View (see LiquidGlassView), so the
- *    "offset" uniform is (0, 0) and "size" is the glass view's own size.
- *  - v2.2.3 deviation (only in gradSdRoundedRect): the verbatim Kyant code
- *    normalizes max(cornerCoord, 0) unconditionally. On a full capsule
- *    (cornerRadius == halfHeight, e.g. GlassTabBar) gradRadius resolves to
- *    halfHeight, so along the horizontal center line between the two cap
- *    centers cornerCoord == (negative, 0) and max() is the zero vector;
- *    normalize((0,0)) is undefined (Skia yields NaN/0), the highlight
- *    intensity collapses to 0 on exactly that row while it is ~0.707 on
- *    the rows above/below — a 1px dark seam across the capsule's middle
- *    (real-device verified, present only between the cap centers, absent
- *    inside the caps where max() == (cx, 0)). The port therefore guards
- *    the zero-length case with a vertical fallback gradient whose
- *    |dot(grad, lightNormal)| equals the neighbouring rows' value, making
- *    the field continuous. All other shader code remains verbatim.
- *  - v2.2.4 deviation (only in the highlight shader's intensity): the
- *    verbatim Kyant model intensity = pow(abs(dot(grad, lightNormal)), falloff)
- *    collapses to exactly 0 wherever the SDF gradient is perpendicular to
- *    the 45-degree light. In a rounded corner the gradient is radial and
- *    constant along rays from the corner centre, so that zero is not a
- *    point but a full ray, and the low-intensity cone between the corner
- *    centre and the arc reads as a discrete black triangular wedge
- *    (real-device verified in dark mode on the TR/BL corners of dialogs
- *    and on both caps of the tab bar — exactly the corners whose diagonal
- *    is perpendicular to the light; TL/BR, whose diagonals are not, stay
- *    clean). In dark mode the highlight (white, alpha 0.5) is the glass
- *    surface's dominant visible fill, so the dropout falls to the
- *    near-black backdrop. The port therefore wraps the dot product
- *    (half-Lambert style): intensity = 0.5 + 0.5 * pow(abs(d), falloff),
- *    which keeps the directional sheen but bounds intensity to [0.5, 1]
- *    with no zero ray and no discrete wedge. The refraction shader is
- *    unaffected (its gradient only steers the sampling direction; the
- *    displacement magnitude comes from the SDF itself).
  */
 package com.taotao.reading.glass;
 
@@ -57,7 +9,6 @@ public final class GlassShaders {
 
     private GlassShaders() {}
 
-    // ---- Verbatim from Kyant Shaders.kt: RoundedRectSDF ----
     private static final String ROUNDED_RECT_SDF =
             "float radiusAt(float2 centeredCoord, float4 radii) {\n" +
             "    if (centeredCoord.x >= 0.0) {\n" +
@@ -89,7 +40,6 @@ public final class GlassShaders {
             "    }\n" +
             "}";
 
-    // ---- Verbatim from Kyant Shaders.kt: RoundedRectRefractionShaderString ----
     public static final String REFRACTION_AGSL =
             "uniform shader content;\n" +
             "\n" +
@@ -125,8 +75,6 @@ public final class GlassShaders {
             "    return content.eval(refractedCoord);\n" +
             "}";
 
-    // ---- From Kyant Shaders.kt: DefaultHighlightShaderString ----
-    // (intensity line carries the v2.2.4 wrap-lighting deviation noted above)
     public static final String HIGHLIGHT_AGSL =
             "uniform float2 size;\n" +
             "uniform float4 cornerRadii;\n" +

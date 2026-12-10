@@ -2,16 +2,6 @@ package com.taotao.reading.source;
 
 import java.util.Map;
 
-/**
- * WebView 兜底抓取回归（v2.2.8）：
- *
- * <p>WebView 本身依赖 Android 运行时，JVM 测不了；本测试守可测的纯
- * 逻辑部分：①{@code WebViewFetcher.decodeJsString} 对 evaluateJavascript
- * 返回值（JSON 字符串字面量）的去引号/反转义；②{@code UrlOptions}
- * 对 Legado {@code {"webView":true}} 选项的解析；③fetchToc 的兜底
- * 触发判定（只第一页、只 0 章、WebView 直抓不再兜底）；④兜底请求头
- * 合并口径与 fetchPage 一致。</p>
- */
 public final class WebViewFallbackTest {
 
     private static int failures = 0;
@@ -29,7 +19,7 @@ public final class WebViewFallbackTest {
     }
 
     public static void main(String[] args) {
-        // ---------- 1) decodeJsString ----------
+
         check("null 输入", WebViewFetcher.decodeJsString(null) == null);
         check("JS null 字面量", WebViewFetcher.decodeJsString("null") == null);
         check("空字符串字面量", "".equals(WebViewFetcher.decodeJsString("\"\"")));
@@ -51,7 +41,6 @@ public final class WebViewFallbackTest {
         check("坏 unicode 转义不崩",
                 WebViewFetcher.decodeJsString("\"\\uzzzz\"") != null);
 
-        // ---------- 2) UrlOptions.webView 解析 ----------
         CharsetDecider.UrlOptions o1 = CharsetDecider.parseUrlOptions(
                 "https://example.com/toc,{\"webView\":true}");
         check("webView:true 布尔", o1.webView && "https://example.com/toc".equals(o1.url));
@@ -72,7 +61,6 @@ public final class WebViewFallbackTest {
         check("非法选项 JSON 按无选项处理", !o6.webView
                 && "https://example.com/toc,{webView:true}".equals(o6.url));
 
-        // ---------- 3) 兜底触发判定 ----------
         check("第一页 0 章触发",
                 SourceEngine.shouldTryWebViewFallback(true, false, 0, 0));
         check("第一页有章不触发",
@@ -82,7 +70,6 @@ public final class WebViewFallbackTest {
         check("WebView 直抓不再兜底",
                 !SourceEngine.shouldTryWebViewFallback(true, true, 0, 0));
 
-        // ---------- 4) 兜底请求头合并 ----------
         BookSource src = new BookSource();
         src.header = "{\"User-Agent\":\"SourceUA\",\"Referer\":\"https://a.com/\"}";
         CharsetDecider.UrlOptions o7 = CharsetDecider.parseUrlOptions(

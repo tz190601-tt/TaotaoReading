@@ -7,14 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * v2.3.16 漫画根治 D 包第 1/2 件回归：自愈触发策略（整章失败率
- * 门槛、分页失败门槛、候选上限）与换源决策链的离线模拟——夹具
- * 候选经「过滤漫画源 → 健康排序 → 取前 3 → 章节标题对齐」全链
- * 走通，证明正文失败时换源落点可算出；另以反射钉住
- * ComicSourceHealer 的公开契约（Android 落库部分由模拟器覆盖，
- * 与 SourceSwitchPersistTest 同口径）。
- */
 public final class ComicHealPolicyTest {
 
     private static int failures = 0;
@@ -43,7 +35,7 @@ public final class ComicHealPolicyTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // ---------- 整章失败率门槛 ----------
+
         check("无图不触发", !ComicHealPolicy.shouldHealChapter(0, 0));
         check("全成功不触发", !ComicHealPolicy.shouldHealChapter(20, 0));
         check("少量失败不触发", !ComicHealPolicy.shouldHealChapter(20, 9));
@@ -53,14 +45,10 @@ public final class ComicHealPolicyTest {
         check("3 页坏 1 不触发", !ComicHealPolicy.shouldHealChapter(3, 1));
         check("3 页坏 2 触发", ComicHealPolicy.shouldHealChapter(3, 2));
 
-        // ---------- 分页门槛 / 候选上限 ----------
         check("分页坏 2 页不触发", !ComicHealPolicy.shouldHealPaged(2));
         check("分页坏 3 页触发", ComicHealPolicy.shouldHealPaged(3));
         check("候选上限 3 家", ComicHealPolicy.MAX_CANDIDATES == 3);
 
-        // ---------- 决策链模拟：正文失败 → 候选过滤/排序/对齐 ----------
-        // 候选池（模拟 SourceChanger.rank 的产出序）：坏源匹配分最高、
-        // 文字源混入、无记录漫画源、健康漫画源各一
         List<SourceChanger.Scored> ranked = new ArrayList<SourceChanger.Scored>(Arrays.asList(
                 new SourceChanger.Scored(book("火影忍者", "https://bad.example", 2), 95),
                 new SourceChanger.Scored(book("火影忍者", "https://text.example", 0), 90),
@@ -76,7 +64,6 @@ public final class ComicHealPolicyTest {
         good.record(SourceStats.Ring.CONTENT, true, null, 1L);
         stats.put("https://good.example", good);
 
-        // 与 ComicSourceHealer 同口径：只留漫画源 → 健康排序 → 取前 3
         List<SourceChanger.Scored> cands = new ArrayList<SourceChanger.Scored>();
         for (SourceChanger.Scored s : ranked) {
             if (s.book.sourceType == 2) {
@@ -90,7 +77,6 @@ public final class ComicHealPolicyTest {
         check("首选健康源", cands.get(0).book.sourceUrl.equals("https://good.example"));
         check("坏源排最后试", cands.get(attempts - 1).book.sourceUrl.equals("https://bad.example"));
 
-        // 章节对齐：旧目录第 11 章（下标 10）在新源目录里按标题精确命中
         List<String> oldTitles = new ArrayList<String>();
         List<String> newTitles = new ArrayList<String>();
         for (int i = 1; i <= 20; i++) {
@@ -100,7 +86,6 @@ public final class ComicHealPolicyTest {
         SourceChanger.MapResult map = SourceChanger.mapChapter(oldTitles, 10, newTitles);
         check("章节对齐精确命中", map.index == 10 && map.exact);
 
-        // ---------- ComicSourceHealer 公开契约（反射钉住） ----------
         Method heal = ComicSourceHealer.class.getMethod("heal",
                 android.content.Context.class, com.taotao.reading.data.Book.class,
                 List.class, int.class);

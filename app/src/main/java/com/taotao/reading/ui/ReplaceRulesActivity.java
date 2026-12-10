@@ -38,17 +38,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/** 全局净化规则管理：列表 / 启停 / 添加 / 编辑 / 删除。规则按列表顺序在正文显示前执行。 */
 public class ReplaceRulesActivity extends Activity {
 
-    // 本 Activity 自己的请求码（独立 Activity，不与 MainActivity 的常量共用）
     private static final int REQ_IMPORT_RULES = 0x51;
     private static final int REQ_EXPORT_RULES = 0x52;
 
     private ReplaceDao dao;
-    // 1.0 审查修复：原实现把全部规则行一次性建进 ScrollView，导入千条规则后
-    // 每次渲染/切换开关都全量重建上千个 View（卡顿+内存）。改 ListView 回收：
-    // 数据存 rules 列表，行视图按需复用，开关切换只刷新可见行
+
     private final List<ReplaceRule> rules = new ArrayList<>();
     private ListView ruleList;
     private View emptyView;
@@ -70,7 +66,7 @@ public class ReplaceRulesActivity extends Activity {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            // 先强制安装 DecorView，避免 setContentView 前 getInsetsController 抛 NPE（同 BookDetailActivity）
+
             w.getDecorView();
             if (w.getInsetsController() != null) {
                 int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -92,8 +88,6 @@ public class ReplaceRulesActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Design.bg);
 
-        // 内容列直接占满根布局：规则列表（ListView）用 weight 吃掉剩余高度滚动，
-        // 不再整页 ScrollView（列表千行时 ScrollView 无法回收行视图）
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
@@ -101,7 +95,6 @@ public class ReplaceRulesActivity extends Activity {
         root.addView(content, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 顶部栏：返回 + 标题
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -124,15 +117,7 @@ public class ReplaceRulesActivity extends Activity {
         topLp.gravity = Gravity.TOP;
         root.addView(topBar, topLp);
 
-        TextView desc = Widgets.text(this, "应用于正文显示前，按列表顺序执行。点击规则可编辑，开关即时生效。",
-                Design.TEXT_SUB, Design.textSecondary, false);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = Dimen.dp(this, 2);
-        content.addView(desc, dlp);
-
-        emptyView = Widgets.emptyState(this, Icons.LIST,
-                "还没有净化规则", "添加规则后，正文中的广告与杂质会被自动替换");
+        emptyView = Widgets.emptyState(this, Icons.LIST, "还没有净化规则", null);
         emptyView.setVisibility(View.GONE);
         LinearLayout.LayoutParams evlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -148,7 +133,7 @@ public class ReplaceRulesActivity extends Activity {
         LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         lblp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
-        // 列表抵到页面边距外侧，与设置行（自带页面内边距）对齐
+
         lblp.leftMargin = -padH;
         lblp.rightMargin = -padH;
         content.addView(ruleList, lblp);
@@ -160,10 +145,6 @@ public class ReplaceRulesActivity extends Activity {
         alp.topMargin = Dimen.dp(this, Design.SPACE_SECTION);
         content.addView(addBtn, alp);
 
-        // 导入/导出行：从文件导入 / 粘贴导入 / 导出（Legado 格式互通）
-        // 1.0.1 对齐修复：原三按钮 WRAP_CONTENT 高度 + 默认横向内边距，
-        // 「从文件导入」在等宽三等分下放不下而折行、按钮被撑高，整排不齐。
-        // 改为三按钮统一固定高度、单行、收紧横向内边距，与上方主按钮同高同距。
         LinearLayout ioRow = new LinearLayout(this);
         ioRow.setOrientation(LinearLayout.HORIZONTAL);
         int ioBtnH = Dimen.dp(this, 48);
@@ -202,14 +183,12 @@ public class ReplaceRulesActivity extends Activity {
         root.requestApplyInsets();
     }
 
-    // ------------------------------------------------------------------ 列表
-
     private void reload() {
         final int seq = ++reloadSeq;
         App.io().execute(() -> {
             final List<ReplaceRule> loaded = dao.listAll();
             App.onMain(() -> {
-                // v2.3.19 审查 M13：旧 reload 后到不覆盖新列表
+
                 if (isFinishing() || isDestroyed() || seq != reloadSeq) return;
                 rules.clear();
                 if (loaded != null) rules.addAll(loaded);
@@ -221,7 +200,6 @@ public class ReplaceRulesActivity extends Activity {
         });
     }
 
-    /** 规则行回收适配器：行骨架与 Widgets.settingRow 一致，标题/摘要/开关按下标重绑。 */
     private class RuleAdapter extends BaseAdapter {
         @Override public int getCount() { return rules.size(); }
         @Override public Object getItem(int position) { return rules.get(position); }
@@ -231,7 +209,7 @@ public class ReplaceRulesActivity extends Activity {
         public View getView(int position, View convertView, ViewGroup parent) {
             RowHolder h;
             if (convertView == null) {
-                // 用带占位摘要的 settingRow 建骨架，保证标题/摘要两行结构齐全
+
                 LinearLayout row = Widgets.settingRow(ReplaceRulesActivity.this, " ", " ");
                 LinearLayout texts = (LinearLayout) row.getChildAt(0);
                 h = new RowHolder();
@@ -247,8 +225,7 @@ public class ReplaceRulesActivity extends Activity {
             final ReplaceRule r = rules.get(position);
             h.title.setText(r.name == null || r.name.isEmpty() ? "未命名规则" : r.name);
             h.summary.setText(summaryOf(r));
-            // v2.0.1：开关换 modernSwitch（与书源页/我的页统一，此前是全 App
-            // 唯一自制文字胶囊）；重绑先置空监听再 setChecked，防回收复用误触发
+
             h.toggle.setOnCheckedChangeListener(null);
             h.toggle.setChecked(r.enabled);
             h.toggle.setOnCheckedChangeListener((btn, checked) -> toggleEnabled(r, checked));
@@ -265,19 +242,16 @@ public class ReplaceRulesActivity extends Activity {
     }
 
     private static String summaryOf(ReplaceRule r) {
-        // 仅显示层转可读预览（\\uXXXX 解码、不可见字符占位），存储值不变；preview(null) 返回 ""
+
         String p = PatternPreview.preview(r.pattern);
         String rep = PatternPreview.preview(r.replacement);
         String s = p + "  →  " + (rep.isEmpty() ? "（删除）" : rep);
-        // 截断必须代理安全：按 60 码元硬截断曾切断表情代理对产生孤代理
-        // （坏字形 + 无障碍读取抛 Bad surrogate pair），统一走 TextTruncate
+
         return TextTruncate.ellipsize(s, 60);
     }
 
     private void toggleEnabled(final ReplaceRule r, final boolean checked) {
-        // 先本地翻转，落库失败再回滚提示（与书源开关同模板）。
-        // v2.0.1：dao.update 已改回返回成败——原 void 版内部吞异常，
-        // 这里的 try/catch 永远等不到异常，回滚分支是死代码、失败假报成功
+
         r.enabled = checked;
         App.io().execute(() -> {
             boolean ok = dao.update(r);
@@ -292,9 +266,6 @@ public class ReplaceRulesActivity extends Activity {
         });
     }
 
-    // ------------------------------------------------------------------ 编辑
-
-    /** rule 为 null 表示新建。 */
     private void showEdit(final ReplaceRule rule) {
         final boolean isNew = rule == null;
         LinearLayout box = new LinearLayout(this);
@@ -361,8 +332,7 @@ public class ReplaceRulesActivity extends Activity {
             r.enabled = true;
         }
         App.io().execute(() -> {
-            // v2.0.1：检查落库成败再提示——原先 insert 返回 -1 被丢弃、
-            // update 无返回值，失败也无条件报「已保存」
+
             final boolean ok = isNew ? dao.insert(r) > 0 : dao.update(r);
             App.onMain(() -> {
                 if (isFinishing()) return;
@@ -381,7 +351,7 @@ public class ReplaceRulesActivity extends Activity {
         GlassDialog.confirmDanger(this, "删除规则",
                 "确定删除" + label + "吗？删除后正文将不再应用它。",
                 "删除", () -> App.io().execute(() -> {
-                    // v2.0.1：检查删除成败再提示（dao.delete 已改回返回成败）
+
                     final boolean ok = dao.delete(rule.id);
                     App.onMain(() -> {
                         if (isFinishing()) return;
@@ -395,8 +365,6 @@ public class ReplaceRulesActivity extends Activity {
                 }));
     }
 
-    // ------------------------------------------------------------------ 导入 / 导出
-
     private void startFileImport() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -406,7 +374,7 @@ public class ReplaceRulesActivity extends Activity {
         try {
             startActivityForResult(intent, REQ_IMPORT_RULES);
         } catch (ActivityNotFoundException e) {
-            // 无 DocumentsUI 的设备上没有文件选择器可调起，提示即可，绝不闪退
+
             Widgets.toastLong(this, "这台设备没有文件选择器，无法打开导入");
         }
     }
@@ -462,7 +430,6 @@ public class ReplaceRulesActivity extends Activity {
         }
     }
 
-    /** 读文本文件（限 20MB，读法与 SourcesPage.handleImportResult 一致）。在后台线程调用。 */
     private String readText(Uri uri) throws Exception {
         try (InputStream in = getContentResolver().openInputStream(uri)) {
             if (in == null) throw new Exception("无法打开文件");
@@ -501,11 +468,9 @@ public class ReplaceRulesActivity extends Activity {
                 .show();
     }
 
-    /** 解析并整批入库（在后台线程调用；v1.5.1 改单事务批量插入），完成后 toast 汇总并刷新列表。 */
     private void importText(String text) {
         ReplaceRuleImport.Result res = ReplaceRuleImport.parse(text);
-        // v2.0.1：入库前判重（与存量/本批三元组全同的剔除），重复导入同一
-        // 规则包不再整批重复入库
+
         ReplaceRuleImport.dedupe(res, dao.listAll());
         int ok = dao.insertAll(res.rules);
         final int okCount = ok;
@@ -528,9 +493,6 @@ public class ReplaceRulesActivity extends Activity {
         });
     }
 
-    // ------------------------------------------------------------------ 小工具
-
-    /** 导入/导出行专用次按钮：单行不折行、横向内边距收紧，高度由布局固定为与主按钮一致。 */
     private TextView ioButton(String label) {
         TextView b = Widgets.ghostButton(this, label);
         b.setSingleLine(true);

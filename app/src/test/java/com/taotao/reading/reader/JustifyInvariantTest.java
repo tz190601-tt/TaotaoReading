@@ -2,13 +2,6 @@ package com.taotao.reading.reader;
 
 import java.util.List;
 
-/**
- * 问题 A 端到端不变量自测（v1.0.9 新增）：用与 tao 截图同量级的参数
- * （字宽 41px、版心 764、段首缩进 82）对一段长正文分页，逐行断言
- * 「测算宽 + 缩进 + 计划 letterSpacing 总量 <= 版心宽」，且全文无丢字。
- * 测宽用定宽字模型（每字 41px，与截图满行 18 字 * 41 = 738 一致）。
- * 全部断言通过以 0 退出；任一失败以 1 退出。
- */
 public final class JustifyInvariantTest {
 
     private static int failures = 0;
@@ -26,8 +19,8 @@ public final class JustifyInvariantTest {
 
     public static void main(String[] args) {
         final int charW = 41;
-        final int width = 764;      // 版心宽（截图量级）
-        final int indent = 82;      // 段首缩进 = 2 字
+        final int width = 764;
+        final int indent = 82;
         final float textSize = 41f;
 
         Paginator.Measurer m = new Paginator.Measurer() {
@@ -36,7 +29,6 @@ public final class JustifyInvariantTest {
             }
         };
 
-        // 与截图同题材的长段落（整段无换行）+ 一段对话短段
         String para = "一位真正的作家，只有内心才会真实地告诉他，他的自私、"
                 + "他的高尚是多么突出。内心让他真实地了解了自己也就了解了世界。"
                 + "很多年前我立志要捍卫这个原则，必须付出艰辛的劳动和长时期的痛苦。"
@@ -67,9 +59,7 @@ public final class JustifyInvariantTest {
                 float em = ln.paraLast ? 0f
                         : Justify.letterSpacingEm(natural, avail, n, textSize);
                 float total = ln.indentPx + Justify.drawnWidthPx(natural, n, em, textSize);
-                // 不变量：字距绝不新增溢出——自然宽未超限的行，计划总宽必须
-                // <= 版心宽；自然宽已超限的行（Paginator 禁则合并把行首标点
-                // 并入上一行，定宽模型下的既有行为）字距必须为 0、不再雪上加霜
+
                 if (natural <= avail) {
                     if (total > width + 0.01f) widthOk = false;
                 } else {
@@ -86,7 +76,6 @@ public final class JustifyInvariantTest {
         check("无丢字（覆盖 = 原文去换行）",
                 covered.toString().equals(para + "「走吧。」他说。"));
 
-        // 段首行专项：缩进后可用宽 682、每行 16 字；首行计划总宽不得超版心
         Paginator.Line first = pages.get(0).lines.get(0);
         check("段首行带缩进", first.paraFirst && first.indentPx == indent);
         float firstNatural = (first.end - first.start) * charW;

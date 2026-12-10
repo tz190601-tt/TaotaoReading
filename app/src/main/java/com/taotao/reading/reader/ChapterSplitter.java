@@ -4,10 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/**
- * 本地 TXT 智能分章（纯 Java，无 Android 依赖，可 JVM 独立测试）。
- * 规则见类注释：标题正则 / 特殊独占行 / 不足 3 章时按约 8000 字段落边界切分。
- */
 public final class ChapterSplitter {
 
     public static class Part {
@@ -20,11 +16,10 @@ public final class ChapterSplitter {
 
     private ChapterSplitter() {}
 
-    // 第X章/回/节/卷/集/部/篇 开头
     private static final Pattern P_NUM = Pattern.compile(
             "^第[0-9零一二三四五六七八九十百千两]+[章回节卷集部篇].*");
     private static final Pattern P_CHAPTER = Pattern.compile("(?i)^chapter\\s+\\d+.*");
-    // 特殊标题独占行（可带冒号后缀，如「番外：xxx」「番外篇」等宽松处理）
+
     private static final Pattern P_SPECIAL = Pattern.compile(
             "^(序章|楔子|前言|引子|番外|尾声|后记|大结局)(篇|卷)?([：:、·\\s].*)?$");
 
@@ -41,14 +36,13 @@ public final class ChapterSplitter {
         List<Part> out = new ArrayList<Part>();
         if (text == null || text.isEmpty()) return out;
 
-        // 按行扫描，记录每行起始偏移
         List<Hit> hits = new ArrayList<Hit>();
         int n = text.length();
         int lineStart = 0;
         while (lineStart <= n) {
             int nl = text.indexOf('\n', lineStart);
             int lineEnd = (nl < 0) ? n : nl;
-            // 去掉行尾 \r
+
             int effEnd = lineEnd;
             if (effEnd > lineStart && text.charAt(effEnd - 1) == '\r') effEnd--;
             String raw = text.substring(lineStart, effEnd);
@@ -59,7 +53,7 @@ public final class ChapterSplitter {
             if (nl < 0) break;
             lineStart = nl + 1;
             if (lineStart == n) {
-                // 末尾空行，无需再扫
+
                 break;
             }
             if (lineStart > n) break;
@@ -73,12 +67,12 @@ public final class ChapterSplitter {
                 if (preamble.length() > 200) {
                     out.add(new Part("前言", 0, firstStart));
                 } else {
-                    // 前置内容并入第一章：第一章从 0 开始
+
                     Hit h = hits.get(0);
                     Part p = new Part(h.title, 0, 0);
                     out.add(p);
                     idx = 1;
-                    // 后续章节正常追加
+
                     for (int i = 1; i < hits.size(); i++) {
                         out.add(new Part(hits.get(i).title, hits.get(i).start, 0));
                     }
@@ -91,7 +85,6 @@ public final class ChapterSplitter {
             return out;
         }
 
-        // 章节不足：按约 8000 字在段落边界切分
         final int CHUNK = 8000;
         if (n <= CHUNK) {
             out.add(new Part("第1节", 0, n));

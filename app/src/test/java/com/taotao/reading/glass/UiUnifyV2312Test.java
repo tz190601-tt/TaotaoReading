@@ -8,17 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-/**
- * v2.3.12 全 App UI 统一结构性回归自测：tao 要求所有窗口/菜单栏/底栏/
- * 面板保持统一，基准是 tao 2026-12-10 已确认的阅读器菜单栏配方
- * （衬底 0x08、模糊 36dp、圆角 24dp，GlassHelper DIALOG 组常量）。
- *
- * <p>断言分三层：① 标杆常量本身未被改动（菜单栏配方禁动）；
- * ② 全仓扫描无绕过统一入口的窗口装配（系统 AlertDialog/PopupWindow/
- * PopupMenu/裸 Dialog 零命中、实色 Design.surface 整栏填充零命中）；
- * ③ 本轮统一接线在位：主页底栏 GlassTabBar 模糊对齐 36dp（BlurView
- * 与液态两条路径）、书籍详情页顶/底栏走 GlassBar.createReaderBar。</p>
- */
 public final class UiUnifyV2312Test {
 
     private static int failures = 0;
@@ -54,12 +43,11 @@ public final class UiUnifyV2312Test {
     }
 
     public static void main(String[] args) throws Exception {
-        // ① 标杆配方禁动（tao 2026-12-10 确认的阅读器菜单栏配方）
+
         check("标杆模糊 36dp 未动", GlassHelper.DIALOG_BLUR_RADIUS_DP == 36f);
         check("标杆圆角 24dp 未动", GlassHelper.DIALOG_CORNER_RADIUS_DP == 24f);
         check("标杆衬底 0x08 未动", GlassHelper.DIALOG_MIN_BACKING_ALPHA == 0x08);
 
-        // ② 全仓扫描：无绕过统一入口的窗口/栏装配
         Path root = new File("app/src/main/java").toPath();
         List<Path> files = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(root)) {
@@ -71,8 +59,7 @@ public final class UiUnifyV2312Test {
         boolean anyRawDialog = false, anySolidSurfaceBar = false;
         for (Path p : files) {
             String raw = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
-            // 剥注释后再扫：GlassDialog 文档里提及「不再用系统 AlertDialog」等
-            // 历史说明不算装配，扫的是实际代码口径
+
             String src = raw.replaceAll("(?s)/\\*.*?\\*/", " ")
                     .replaceAll("(?m)//.*$", " ");
             all.append(src).append('\n');
@@ -90,7 +77,6 @@ public final class UiUnifyV2312Test {
         check("GlassDialog 为弹窗统一入口（多页调用在位）",
                 countOccurrences(all.toString(), "GlassDialog.") >= 30);
 
-        // ③ 本轮统一接线
         String base = "app/src/main/java/com/taotao/reading/";
         String tabBar = read(base + "glass/GlassTabBar.java");
         check("主页底栏 BlurView 模糊对齐标杆 36dp",

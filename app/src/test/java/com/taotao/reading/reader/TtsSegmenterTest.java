@@ -2,11 +2,6 @@ package com.taotao.reading.reader;
 
 import java.util.List;
 
-/**
- * TtsSegmenter JVM 自测：
- * javac -encoding UTF-8 -d /tmp/tts-seg TtsSegmenter.java TtsSegmenterTest.java
- * &amp;&amp; java -cp /tmp/tts-seg com.taotao.reading.reader.TtsSegmenterTest
- */
 public class TtsSegmenterTest {
 
     private static int passed = 0;
@@ -22,7 +17,6 @@ public class TtsSegmenterTest {
         }
     }
 
-    /** 每片偏移精确：原文在 startOffset 处截取应恰好还原片文本；且偏移严格递增。 */
     private static void checkOffsetsExact(String text, List<TtsSegmenter.Segment> segs, String label) {
         boolean ok = true;
         int prev = -1;
@@ -50,7 +44,7 @@ public class TtsSegmenterTest {
     }
 
     public static void main(String[] args) {
-        // 1) 多段落偏移正确（含空段跳过）
+
         String t1 = "第一句。第二句！\n第二段开始？继续说；结束。\n\n第三段只有一句。";
         List<TtsSegmenter.Segment> s1 = TtsSegmenter.segment(t1);
         check(s1.size() == 6, "多段落应切 6 片，实际 " + s1.size());
@@ -64,7 +58,6 @@ public class TtsSegmenterTest {
         }
         check(stripWs(concat(s1)).equals(stripWs(t1)), "多段落拼接去空白后还原原文");
 
-        // 2) 长段切分：每片 <= 上限且拼接还原（带标点的长句）
         StringBuilder lb = new StringBuilder();
         for (int i = 0; i < 30; i++) lb.append("这是一个比较长的句子，用来测试超长切分逻辑是否正确，");
         lb.append("结束。");
@@ -77,7 +70,6 @@ public class TtsSegmenterTest {
         checkOffsetsExact(t2, s2, "长段每片偏移精确还原");
         check(stripWs(concat(s2)).equals(stripWs(t2)), "长段拼接去空白后还原原文");
 
-        // 3) 无标点超长硬切
         StringBuilder hb = new StringBuilder();
         for (int i = 0; i < 500; i++) hb.append('字');
         String t3 = hb.toString();
@@ -88,12 +80,10 @@ public class TtsSegmenterTest {
         check(concat(s3).equals(t3), "硬切拼接精确还原原文");
         checkOffsetsExact(t3, s3, "硬切每片偏移精确还原");
 
-        // 4) 空文本 / 纯空白
         check(TtsSegmenter.segment("").isEmpty(), "空文本返回空");
         check(TtsSegmenter.segment("   \n \n\t  ").isEmpty(), "纯空白返回空");
         check(TtsSegmenter.segment(null).isEmpty(), "null 返回空");
 
-        // 5) 标点边界：句末标点与引号收尾组合不被拆散
         String t5 = "他说：“走吧。”她笑了！真的吗？好的；走吧…出发!OK?yes;完。";
         List<TtsSegmenter.Segment> s5 = TtsSegmenter.segment(t5);
         check(s5.size() == 9, "标点边界应切 9 片，实际 " + s5.size());
@@ -111,7 +101,6 @@ public class TtsSegmenterTest {
         }
         check(stripWs(concat(s5)).equals(stripWs(t5)), "标点样例拼接去空白后还原原文");
 
-        // 6) 首尾空白片跳过、偏移指向首个非空白字
         String t6 = "   \n  有内容的一句。  \n   ";
         List<TtsSegmenter.Segment> s6 = TtsSegmenter.segment(t6);
         check(s6.size() == 1 && s6.get(0).startOffset == t6.indexOf("有内容的一句。"),

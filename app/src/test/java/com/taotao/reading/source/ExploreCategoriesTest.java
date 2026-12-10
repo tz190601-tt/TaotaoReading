@@ -4,12 +4,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * v2.3.17 发现页分类聚合回归：分类名同义词映射（复合名多归属、
- * 排序+题材拆解、未知分类归其他）、统一分类构建（同源同分类只留
- * 一条且 exact 优先、单源题材并入其他、分区排序）、含网络 JS
- * 的预解析限流判定。
- */
 public final class ExploreCategoriesTest {
 
     private static int failures = 0;
@@ -52,7 +46,7 @@ public final class ExploreCategoriesTest {
     }
 
     public static void main(String[] args) {
-        // ---------- 归一化 ----------
+
         check("归一化剥 emoji 与后缀",
                 "玄幻".equals(ExploreCategories.normalizeTitle("⚔️玄幻小说")));
         check("归一化剥消歧尾巴",
@@ -60,7 +54,6 @@ public final class ExploreCategoriesTest {
         check("归一化复合名去分隔符",
                 "完本青春校园".equals(ExploreCategories.normalizeTitle("完本-青春校园")));
 
-        // ---------- 同义词映射 ----------
         check("玄幻小说→玄幻",
                 ExploreCategories.mapTitle("玄幻小说", false).genres.contains("玄幻"));
         ExploreCategories.Mapped m1 = ExploreCategories.mapTitle("玄幻奇幻", false);
@@ -98,7 +91,6 @@ public final class ExploreCategoriesTest {
         check("男频映射为空（归其他）",
                 ExploreCategories.mapTitle("男生分类", false).isEmpty());
 
-        // ---------- 聚合构建 ----------
         BookSource a = source("源A", "https://a.example", 0, "x");
         BookSource b = source("源B", "https://b.example", 0, "x");
         BookSource c = source("源C", "https://c.example", 2, "x");
@@ -133,7 +125,6 @@ public final class ExploreCategoriesTest {
                 cats.indexOf(xuanhuan) < cats.indexOf(rexue)
                         && cats.indexOf(rexue) < cats.indexOf(hot));
 
-        // ---------- 含网络 JS 判定 ----------
         check("静态分类不含网络",
                 !ExploreCategories.kindsJsMayUseNetwork(
                         source("s", "u", 0, "玄幻::https://x.example/1")));

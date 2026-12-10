@@ -6,11 +6,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * v2.3.17 分类聚合合并/分页回归：跨源同名同作者去重（作者为空不
- * 跨源合并）、重复时健康源顶替不健康源、分页轮换（空页/失败退出、
- * 全部结束判定、页码推进）。
- */
 public final class ExploreAggregateTest {
 
     private static int failures = 0;
@@ -46,7 +41,7 @@ public final class ExploreAggregateTest {
     }
 
     public static void main(String[] args) {
-        // ---------- 合并去重 ----------
+
         List<SearchBook> results = new ArrayList<>();
         Map<String, Integer> index = ExploreAggregate.newIndex();
         int added = ExploreAggregate.merge(results, index, Arrays.asList(
@@ -64,7 +59,6 @@ public final class ExploreAggregateTest {
                 book("无名书", "", "https://b.example")), null);
         check("作者为空不跨源合并", r2.size() == 2);
 
-        // 健康顶替：先到不健康源，后到健康源同书 → 原位替换
         Map<String, SourceStats.Record> stats = new HashMap<>();
         stats.put("https://bad.example", unhealthy());
         stats.put("https://bad2.example", unhealthy());
@@ -83,7 +77,6 @@ public final class ExploreAggregateTest {
         check("健康度相同保留先到",
                 "https://bad.example".equals(r3.get(1).sourceUrl));
 
-        // ---------- 分页轮换 ----------
         BookSource s1 = new BookSource();
         s1.bookSourceUrl = "https://a.example";
         BookSource s2 = new BookSource();
@@ -98,8 +91,8 @@ public final class ExploreAggregateTest {
         check("初始全部存活且页码 1",
                 pager.activeCount() == 3 && pager.pageAt(0) == 1 && !pager.allDone());
         pager.mark(0, 20, false);
-        pager.mark(1, 0, false);   // 空页退出
-        pager.mark(2, 0, true);    // 失败退出
+        pager.mark(1, 0, false);
+        pager.mark(2, 0, true);
         check("空页与失败源退出轮换",
                 pager.activeCount() == 1 && pager.failedCount() == 1
                         && pager.emptiedCount() == 1);

@@ -41,16 +41,11 @@ import com.taotao.reading.util.Dimen;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 搜索结果书籍详情：封面/作者/简介/最新章节 + 加入书架 / 开始阅读。 */
 public class BookDetailActivity extends Activity {
 
     private String sourceUrl, bookUrl, name, author, coverUrl, intro, lastChapter;
     private String tocUrl;
-    /**
-     * 是否漫画（v2.2.0）：先由发现页透传的 sourceType 定初值，
-     * fetchDetail 拿到书源后以 src.isComic() 为准修正——详情页的
-     * 话数语义、总话数与分类行都据此渲染。
-     */
+
     private boolean comicBook;
     private TextView typeLine;
     private TextView lastChapterLine;
@@ -63,7 +58,7 @@ public class BookDetailActivity extends Activity {
     private TextView dlStatus;
     private BookDao bookDao;
     private long shelfBookId = -1;
-    /** 点了「下载整本」但书还没入架：入架成功后自动接着打开下载。 */
+
     private boolean pendingDownload = false;
 
     @Override
@@ -96,8 +91,7 @@ public class BookDetailActivity extends Activity {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            // 同 MainActivity：先强制安装 DecorView，避免 getInsetsController() 在
-            // setContentView 前因 PhoneWindow.mDecor==null 抛 NPE
+
             w.getDecorView();
             if (w.getInsetsController() != null) {
                 int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -125,17 +119,13 @@ public class BookDetailActivity extends Activity {
         int padH = Dimen.dp(this, Design.SPACE_PAGE);
         content.setPadding(padH, Dimen.dp(this, Design.SPACE_ITEM), padH, Dimen.dp(this, 110));
         scroll.addView(content);
-        // v2.3.12 UI 统一：内容层包 BlurTarget，供下方玻璃顶/底栏采样
+
         BlurTarget blurTarget = new BlurTarget(this);
         blurTarget.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(blurTarget, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 顶部栏：返回 + 标题
-        // v2.3.12 UI 统一：原为无背景裸栏（文字直接压在滚动内容上），改走
-        // 与阅读器菜单栏同一入口 GlassBar.createReaderBar 的浮动玻璃栏
-        // （标杆配方：衬底 0x08 / 模糊 36dp / 圆角 24dp，tao 2026-12-10 确认）
         final GlassBar topBar = GlassBar.createReaderBar(this, blurTarget, Design.dark);
         LinearLayout topIn = new LinearLayout(this);
         topIn.setOrientation(LinearLayout.HORIZONTAL);
@@ -165,7 +155,6 @@ public class BookDetailActivity extends Activity {
                 Dimen.dp(this, Design.SPACE_ITEM), 0);
         root.addView(topBar, topLp);
 
-        // 头部：封面 + 基本信息
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         Book coverBook = new Book();
@@ -184,9 +173,7 @@ public class BookDetailActivity extends Activity {
         nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         info.addView(nameTv);
         info.addView(infoLine("作者：" + (author.isEmpty() ? "佚名" : author)));
-        // v2.2.0：漫画详情按话数语义——「类型：漫画」行 + 最新行叫「最新话」；
-        // 类型行恒建、按 comicBook 控制可见性（fetchDetail 以书源为准
-        // 修正 comicBook 时同步切换），总话数/分类行回来后填充
+
         typeLine = infoLine("类型：漫画");
         typeLine.setVisibility(comicBook ? View.VISIBLE : View.GONE);
         info.addView(typeLine);
@@ -218,10 +205,6 @@ public class BookDetailActivity extends Activity {
         inlp.topMargin = Dimen.dp(this, Design.SPACE_SM);
         content.addView(introText, inlp);
 
-        // 底部操作条
-        // v2.3.12 UI 统一：原为 Design.surface 实色直角贴边条（全 App 唯一
-        // 实色底栏），改走 GlassBar.createReaderBar 浮动玻璃栏，与阅读器
-        // 菜单栏/详情顶栏同一入口同一配方；四钮与回调不变，只换栏装配。
         final GlassBar bottomBar = GlassBar.createReaderBar(this, blurTarget, Design.dark);
         LinearLayout bottomIn = new LinearLayout(this);
         bottomIn.setOrientation(LinearLayout.HORIZONTAL);
@@ -235,10 +218,7 @@ public class BookDetailActivity extends Activity {
         dlBtn.setOnClickListener(v -> onDownloadClicked());
         readBtn = Widgets.primaryButton(this, "开始阅读");
         readBtn.setOnClickListener(v -> addToShelf(true));
-        // v1.0.7：四钮统一 MATCH_PARENT 高度——原 WRAP_CONTENT 时各钮按自身
-        // 文字行数定高，两行字的「加入书架/下载整本/开始阅读」高、单行字的
-        // 「换源」明显矮一截（真机截图实证）。等高后由最高者决定行高，
-        // 文字已在 Widgets 按钮里 Gravity.CENTER 居中。
+
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         b2.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
@@ -328,7 +308,7 @@ public class BookDetailActivity extends Activity {
         App.io().execute(() -> {
             BookSource src = loadSource();
             if (src == null) {
-                // 书源已被删除/损坏：给出明确文案，别让界面永远停在「正在加载详情…」
+
                 App.onMain(() -> {
                     if (!isFinishing() && !isDestroyed() && intro.isEmpty()) {
                         introText.setText("书源不可用，暂无简介");
@@ -346,10 +326,7 @@ public class BookDetailActivity extends Activity {
             sb.sourceUrl = sourceUrl;
             try {
                 BookDetail d = SourceEngine.fetchDetail(src, sb);
-                // v2.2.0：漫画详情顺手补总话数与更新状态——在同一后台
-                // 任务里多拉一次目录数话数（仅漫画源，文字书零额外开销）；
-                // 更新状态没有独立字段，取详情的 kind（常含连载/完结与
-                // 题材标签）展示。目录拉取失败不影响详情主体，静默跳过。
+
                 final boolean comic = src.isComic();
                 int tocCount = -1;
                 if (comic) {
@@ -374,7 +351,7 @@ public class BookDetailActivity extends Activity {
                         introText.setText("暂无简介");
                     }
                     if (comic && !comicBook) {
-                        // 透传类型与书源不一致时以书源为准修正展示
+
                         comicBook = true;
                         typeLine.setVisibility(View.VISIBLE);
                         if (lastChapterLine != null) {
@@ -413,8 +390,7 @@ public class BookDetailActivity extends Activity {
         readBtn.setEnabled(false);
         App.io().execute(() -> {
             try {
-                // v2.3.19 审查 M1：入架前在 IO 线程复查已存在（checkShelf
-                // 异步未回时连点会重复入架），已有则直接认领
+
                 for (Book exist : bookDao.listAll()) {
                     if (exist.type == 1 && bookUrl != null
                             && bookUrl.equals(exist.bookUrl)
@@ -449,7 +425,7 @@ public class BookDetailActivity extends Activity {
                 App.onMain(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (id <= 0) {
-                        // 审查 M1：insert 失败不假报成功，恢复按钮可重试
+
                         addBtn.setEnabled(true);
                         readBtn.setEnabled(true);
                         pendingDownload = false;
@@ -464,7 +440,7 @@ public class BookDetailActivity extends Activity {
                     refreshDownloadStatus();
                     if (pendingDownload) {
                         pendingDownload = false;
-                        // v1.5.1：取书记录挪 IO 线程（原在主线程回调里同步读库）
+
                         App.io().execute(() -> {
                             final Book shelf = bookDao.get(id);
                             App.onMain(() -> {
@@ -478,8 +454,7 @@ public class BookDetailActivity extends Activity {
                     if (thenRead) openReader(id);
                 });
             } catch (Exception e) {
-                // 1.0 审查修复：原实现无 try/catch，入库失败时异常被线程池吞掉，
-                // 两个按钮已置灰、界面永久卡死。失败必须恢复按钮并提示
+
                 App.onMain(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     pendingDownload = false;
@@ -491,8 +466,6 @@ public class BookDetailActivity extends Activity {
         });
     }
 
-    // ---------- 换源 ----------
-    /** 不可取消的加载弹窗（ProgressBar + 文案）。 */
     private GlassDialog.Handle loadingDialog(String msg) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
@@ -566,7 +539,7 @@ public class BookDetailActivity extends Activity {
 
     private void onCandidateChosen(final SearchBook target) {
         if (shelfBookId <= 0) {
-            // 未在书架：直接以新源候选打开新的详情页
+
             Intent i = new Intent(this, BookDetailActivity.class);
             i.putExtra("sourceUrl", target.sourceUrl);
             i.putExtra("bookUrl", target.bookUrl);
@@ -580,7 +553,7 @@ public class BookDetailActivity extends Activity {
             finish();
             return;
         }
-        // 已在书架：走与阅读页相同的切换落库逻辑
+
         final GlassDialog.Handle loading = loadingDialog("正在切换书源…");
         App.io().execute(() -> {
             try {
@@ -606,7 +579,7 @@ public class BookDetailActivity extends Activity {
                 App.onMain(() -> {
                     loading.dismiss();
                     if (!isFinishing()) {
-                        e.printStackTrace(); // 原始异常只进日志
+                        e.printStackTrace();
                         Widgets.toast(this, "换源失败：" + com.taotao.reading.util.FriendlyError.of(e));
                     }
                 });
@@ -615,19 +588,17 @@ public class BookDetailActivity extends Activity {
     }
 
     private void openReader(long bookId) {
-        // v2.1.0：统一走 ReaderRouter 分流（漫画书进漫画阅读器）
+
         ReaderRouter.open(this, bookId);
     }
 
-    // ---------- 整本下载 ----------
-    /** 「下载整本」：未入架先入架（下载按书架记录落盘），再走统一下载入口。 */
     private void onDownloadClicked() {
         if (shelfBookId <= 0) {
             pendingDownload = true;
             addToShelf(false);
             return;
         }
-        // v1.5.1：取书记录挪 IO 线程（原在点击主线程同步读库），回主线程再弹下载窗
+
         final long id = shelfBookId;
         App.io().execute(() -> {
             final Book shelf = bookDao.get(id);
@@ -642,7 +613,6 @@ public class BookDetailActivity extends Activity {
         });
     }
 
-    /** 刷新头部「下载：…」状态行（无下载记录时隐藏）。 */
     private void refreshDownloadStatus() {
         if (dlStatus == null) return;
         if (shelfBookId <= 0) {
@@ -658,7 +628,7 @@ public class BookDetailActivity extends Activity {
                     return;
                 }
                 dlStatus.setVisibility(View.VISIBLE);
-                // v2.2.0：计数单位随类型走（漫画=话、文字=章），与书架角标同口径
+
                 String unit = comicBook ? "话" : "章";
                 if (m.status == DownloadedStore.STATUS_COMPLETE) {
                     dlStatus.setText("下载：已全部下载（共 " + m.total + " " + unit + "）");
@@ -674,7 +644,7 @@ public class BookDetailActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // 从阅读器删/下完回来时同步状态行
+
         refreshDownloadStatus();
     }
 }

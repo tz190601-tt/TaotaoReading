@@ -9,11 +9,6 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 书籍与章节的 DAO。DbHelper 用 static 单例持有，避免多实例打开同一数据库。
- * 所有方法以静态锁串行化，可在任意线程调用（耗时操作请放后台线程）。
- * 查询异常一律兜底：返回空列表/null，不向上抛，保证 UI 不崩溃。
- */
 public class BookDao {
 
     private static DbHelper helper;
@@ -31,12 +26,6 @@ public class BookDao {
         }
     }
 
-    /**
-     * v2.3.19 审查 H1：删书时只删 App 自有目录下的文件。在线书的
-     * coverUrl/localPath 可能来自书源数据（file:// 指向任意路径），
-     * 不校验目录就 delete 会连带删掉数据库/其他本地书。canonical
-     * 路径必须落在 files/<subdir>/ 内才允许删。
-     */
     static boolean isUnderAppFiles(String path, String subdir) {
         if (path == null || appContext == null) return false;
         try {
@@ -49,16 +38,64 @@ public class BookDao {
     }
 
     static SQLiteDatabase db() {
+        synchronized (LOCK) {
+            if (helper == null && appContext != null) {
+                helper = new DbHelper(appContext);
+            }
+        }
         return helper.getWritableDatabase();
+    }
+
+    static final String[] ORPHAN_CLEANUP_SQL = {
+            "DELETE FROM chapters WHERE book_id IS NULL OR book_id NOT IN (SELECT id FROM books)",
+            "DELETE FROM downloaded_chapters WHERE book_id IS NULL OR book_id NOT IN (SELECT id FROM books)",
+            "DELETE FROM downloads WHERE book_id IS NULL OR book_id NOT IN (SELECT id FROM books)",
+    };
+
+    public int cleanupOrphans() {
+        synchronized (LOCK) {
+            SQLiteDatabase d = null;
+            Cursor probe = null;
+            try {
+                d = db();
+
+                probe = d.rawQuery("SELECT COUNT(*) FROM books", null);
+                if (!probe.moveToFirst()) {
+                    return -1;
+                }
+                probe.close();
+                probe = null;
+                int removed = 0;
+                d.beginTransaction();
+                try {
+                    for (String sql : ORPHAN_CLEANUP_SQL) {
+                        android.database.sqlite.SQLiteStatement st =
+                                d.compileStatement(sql);
+                        try {
+                            removed += st.executeUpdateDelete();
+                        } finally {
+                            st.close();
+                        }
+                    }
+                    d.setTransactionSuccessful();
+                } finally {
+                    if (d.inTransaction()) {
+                        d.endTransaction();
+                    }
+                }
+                return removed;
+            } catch (Exception e) {
+                return -1;
+            } finally {
+                closeQuietly(probe);
+            }
+        }
     }
 
     static Object lock() {
         return LOCK;
     }
 
-    // ------------------------------------------------------------------ 书籍
-
-    /** 插入书籍，成功后回填 book.id 并返回；失败返回 -1。 */
     public long insert(Book book) {
         synchronized (LOCK) {
             try {
@@ -73,22 +110,18 @@ public class BookDao {
         }
     }
 
-    /** 按 book.id 更新整行。v2.0.1：改回返回成败（影响行数 &gt; 0 为成功）——
-     * 原 void 版内部吞异常，导入链靠它回填 localPath/totalChapters，失败时
-     * 导入仍返回成功、书行却是坏的。忽略返回值的旧调用方不受影响。 */
     public boolean update(Book book) {
         synchronized (LOCK) {
             try {
                 return db().update("books", toValues(book), "id=?",
                         new String[]{String.valueOf(book.id)}) > 0;
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
                 return false;
             }
         }
     }
 
-    /** 删除书籍：同时删章节、整本下载与本地文件。 */
     public boolean delete(long bookId) {
         Book book = get(bookId);
         boolean removed = false;
@@ -106,7 +139,7 @@ public class BookDao {
                     int bookRows = d.delete("books", "id=?",
                             new String[]{String.valueOf(bookId)});
                     d.setTransactionSuccessful();
-                    // v2.0.1：以 books 行实际删到为准，删不存在的书不再假报 true
+
                     removed = bookRows > 0;
                 } finally {
                     d.endTransaction();
@@ -119,11 +152,11 @@ public class BookDao {
             try {
                 File f = new File(book.localPath);
                 if (f.exists()) {
-                    // 删除本地正文文件（失败不影响删书结果）
+
                     f.delete();
                 }
             } catch (Exception ignored) {
-                // 忽略文件删除异常
+
             }
         }
         if (removed && book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")
@@ -131,17 +164,16 @@ public class BookDao {
             try {
                 File cf = new File(book.coverUrl.substring("file://".length()));
                 if (cf.exists()) {
-                    // 删除本地封面文件（如 EPUB 导入落盘的封面，失败不影响删书结果）
+
                     cf.delete();
                 }
             } catch (Exception ignored) {
-                // 忽略文件删除异常
+
             }
         }
         return removed;
     }
 
-    /** 全部书籍：最近阅读优先，其次最近添加优先。 */
     public List<Book> listAll() {
         synchronized (LOCK) {
             List<Book> out = new ArrayList<Book>();
@@ -161,7 +193,6 @@ public class BookDao {
         }
     }
 
-    /** 按 id 取书，无则 null。 */
     public Book get(long id) {
         synchronized (LOCK) {
             Cursor c = null;
@@ -180,24 +211,6 @@ public class BookDao {
         }
     }
 
-    /**
-     * 换源落库（三步合一，单事务）：更新 Book 行 + 替换整本章 + 写进度，
-     * 全部成功才提交，任一步失败整笔回滚并返回 false。
-     *
-     * <p>v1.5.1 修复：原先 SourceSwitchHelper.switchBook 依次调用
-     * update / saveChapters / updateProgress，三者各自提交且都是 void
-     * 静默兜底——中途失败时界面仍按换源成功继续，书源、章节、进度
-     * 三者可不一致。本方法照 delete() 的事务 + boolean 模板合并：
-     * Book 行不存在（update 影响 0 行）也算失败回滚。进度列与
-     * last_read_time 的写入口径与 updateProgress 一致（映射章、offset、
-     * 当前时间），覆盖 toValues 里 Book 对象自带的旧进度值，与原三步
-     * 顺序执行的最终落盘结果等价。</p>
-     *
-     * <p>v2.0.1 补：同一事务内一并清 downloaded_chapters / downloads
-     * （理由见方法内注释），与 delete() 的口径对齐。</p>
-     *
-     * @return true 表示三步已原子提交；false 表示已回滚、数据未变更
-     */
     public boolean applySourceSwitch(Book book, List<Chapter> chapters,
                                      int chapterIndex, int offset) {
         if (book == null) {
@@ -214,14 +227,11 @@ public class BookDao {
                 bv.put("last_read_time", System.currentTimeMillis());
                 if (d.update("books", bv, "id=?",
                         new String[]{String.valueOf(book.id)}) <= 0) {
-                    return false; // 书行不存在：回滚（finally 中未成功即回滚）
+                    return false;
                 }
                 d.delete("chapters", "book_id=?",
                         new String[]{String.valueOf(book.id)});
-                // v2.0.1：与 delete() 同口径清离线下载——旧源正文以 (book_id, idx)
-                // 为键留在 downloaded_chapters 里，正文读取优先级「已下载 > 缓存 >
-                // 网络」，不清的话换源后读到的仍是旧源文本、downloads 元数据
-                // （total/done/status）也是旧源口径，与新目录对不上。
+
                 d.delete("downloaded_chapters", "book_id=?",
                         new String[]{String.valueOf(book.id)});
                 d.delete("downloads", "book_id=?",
@@ -236,7 +246,7 @@ public class BookDao {
                         v.put("start_offset", ch.startOffset);
                         v.put("end_offset", ch.endOffset);
                         if (d.insert("chapters", null, v) < 0) {
-                            return false; // 章节插入失败：整笔回滚
+                            return false;
                         }
                     }
                 }
@@ -245,8 +255,7 @@ public class BookDao {
             } catch (Exception e) {
                 return false;
             } finally {
-                // v2.0.1：db()/beginTransaction 纳入 try 后，finally 须防未开启
-                // 事务时 endTransaction 抛 IllegalStateException
+
                 if (d != null && d.inTransaction()) {
                     d.endTransaction();
                 }
@@ -254,7 +263,6 @@ public class BookDao {
         }
     }
 
-    /** 更新阅读进度，并刷新 last_read_time 为当前时间。 */
     public void updateProgress(long bookId, int chapterIndex, int offset) {
         synchronized (LOCK) {
             try {
@@ -265,22 +273,11 @@ public class BookDao {
                 db().update("books", v, "id=?",
                         new String[]{String.valueOf(bookId)});
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             }
         }
     }
 
-    // ------------------------------------------------------------------ 章节
-
-    /**
-     * 保存整本书的章节：先清后批量插入，单事务完成。
-     *
-     * <p>v2.0.1：改回返回成败并检查每条 insert 返回值——chapters 表有
-     * UNIQUE(book_id, idx)，insert() 遇冲突返回 -1 不抛异常，原 void 版
-     * 会静默丢章还照常提交，导入方却按本地列表回填 totalChapters 报成功。
-     * 任一章插入失败即整笔回滚返回 false（与 applySourceSwitch 同口径）；
-     * 忽略返回值的旧调用方不受影响。</p>
-     */
     public boolean saveChapters(long bookId, List<Chapter> chapters) {
         synchronized (LOCK) {
             SQLiteDatabase d = null;
@@ -300,7 +297,7 @@ public class BookDao {
                             v.put("start_offset", ch.startOffset);
                             v.put("end_offset", ch.endOffset);
                             if (d.insert("chapters", null, v) < 0) {
-                                return false; // 冲突/失败：整笔回滚
+                                return false;
                             }
                         }
                     }
@@ -312,13 +309,12 @@ public class BookDao {
                     }
                 }
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
                 return false;
             }
         }
     }
 
-    /** 取整本书章节，按 idx 升序。 */
     public List<Chapter> chapters(long bookId) {
         synchronized (LOCK) {
             List<Chapter> out = new ArrayList<Chapter>();
@@ -345,19 +341,16 @@ public class BookDao {
         }
     }
 
-    /** 清空某本书的全部章节。 */
     public void clearChapters(long bookId) {
         synchronized (LOCK) {
             try {
                 db().delete("chapters", "book_id=?",
                         new String[]{String.valueOf(bookId)});
             } catch (Exception ignored) {
-                // 兜底不崩溃
+
             }
         }
     }
-
-    // ------------------------------------------------------------------ 内部
 
     private static ContentValues toValues(Book b) {
         ContentValues v = new ContentValues();
@@ -402,7 +395,6 @@ public class BookDao {
         return b;
     }
 
-    // 按列名取值，列不存在时返回默认值，避免表结构变动导致崩溃
     static String getString(Cursor c, String col) {
         int i = c.getColumnIndex(col);
         return i < 0 || c.isNull(i) ? null : c.getString(i);
@@ -423,7 +415,7 @@ public class BookDao {
             try {
                 c.close();
             } catch (Exception ignored) {
-                // 忽略
+
             }
         }
     }

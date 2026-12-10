@@ -9,13 +9,6 @@ import org.jsoup.nodes.Element;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 规则层 JVM 自测（无网络）：内嵌样例 HTML/JSON + 样例 Legado 规则，
- * 覆盖 AnalyzeRule 的默认简写、@css:、## 替换、&&、||、%%、JSONPath、
- * XPath（JsoupXpath）、JS（Rhino：@js:/&lt;js&gt;/{{}}、java 工具、jsLib、超时隔离）等。
- *
- * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
- */
 public class SourceEngineTest {
 
     private static int passed = 0;
@@ -58,7 +51,6 @@ public class SourceEngineTest {
         Document doc = Jsoup.parse(SEARCH_HTML, "https://example.com/search?q=x");
         List<Object> items = AnalyzeRule.getElements(doc, "class.item");
 
-        // --- 默认简写 ---
         check("默认简写 getElements class.item 数量", items.size() == 2);
         Element first = (Element) items.get(0);
         checkEq("默认简写 class.name@text", "斗破苍穹",
@@ -74,7 +66,6 @@ public class SourceEngineTest {
         checkEq("ownText 提取", "斗破苍穹",
                 AnalyzeRule.getString(first, "class.name@ownText"));
 
-        // --- 索引与 children ---
         checkEq("尾部索引 class.item.1", "武动乾坤",
                 AnalyzeRule.getString(doc, "class.item.1@class.name"));
         checkEq("负索引 class.item.-1", "武动乾坤",
@@ -82,7 +73,6 @@ public class SourceEngineTest {
         check("索引越界返回空", AnalyzeRule.getString(doc, "class.item.9@class.name").isEmpty());
         check("children 步骤", AnalyzeRule.getElements(doc, "class.list@children").size() == 2);
 
-        // --- @css: ---
         checkEq("@css: 选择器", "斗破苍穹",
                 AnalyzeRule.getString(doc, "@css:.item .name@text"));
         checkEq("@css: 链式 + attr", "https://example.com/book/2.html",
@@ -90,13 +80,11 @@ public class SourceEngineTest {
         check("@css: getElements",
                 AnalyzeRule.getElements(doc, "@css:.list .item").size() == 2);
 
-        // --- ## 正则替换 ---
         checkEq("##正则##替换", "天蚕土豆",
                 AnalyzeRule.getString(first, "class.author##作者：##"));
         checkEq("##正则 无替换段", "天蚕土豆",
                 AnalyzeRule.getString(first, "class.author##作者："));
 
-        // --- 组合：|| / && / %% ---
         checkEq("|| 回退", "斗破苍穹",
                 AnalyzeRule.getString(doc, "class.missing@text||class.name@text"));
         checkEq("&& 字符串取首个非空", "斗破苍穹",
@@ -108,12 +96,10 @@ public class SourceEngineTest {
         checkEq("%% 交叉合并顺序", "武动乾坤",
                 AnalyzeRule.getString(zipped.get(1), "class.name"));
 
-        // --- getStrings ---
         List<String> names = AnalyzeRule.getStrings(doc, "class.item@class.name");
         check("getStrings 数量", names.size() == 2);
         checkEq("getStrings 内容", "武动乾坤", names.size() == 2 ? names.get(1) : "<none>");
 
-        // --- 目录页 HTML ---
         Document toc = Jsoup.parse(TOC_HTML, "https://example.com/book/1/");
         List<Object> chapters = AnalyzeRule.getElements(toc, "class.toc@tag.li");
         check("目录 getElements", chapters.size() == 2);
@@ -122,7 +108,6 @@ public class SourceEngineTest {
         checkEq("目录链接", "https://example.com/book/1/c1.html",
                 AnalyzeRule.getString(chapters.get(0), "tag.a@href"));
 
-        // --- JSONPath ---
         Object data = Json.parse(SAMPLE_JSON);
         checkEq("JSONPath $.data.list[0].name", "斗破苍穹",
                 AnalyzeRule.getString(data, "$.data.list[0].name"));
@@ -139,11 +124,9 @@ public class SourceEngineTest {
         checkEq("JSONPath 缺失字段返回空", "",
                 AnalyzeRule.getString(data, "$.data.nothere[0].name"));
 
-        // --- 正则 AllInOne ---
         checkEq("正则 : 取第1捕获组", "斗破苍穹",
                 AnalyzeRule.getString(SEARCH_HTML, ":<a class=\"name\" href=\"/book/1.html\">([^<]+)</a>"));
 
-        // --- JS 基础（Rhino） ---
         checkEq("@js: 无效表达式返回空", "", AnalyzeRule.getString(doc, "@js:java.hex"));
         checkEq("{{}} 未定义变量回退", "斗破苍穹",
                 AnalyzeRule.getString(doc, "{{title}}||class.name@text"));
@@ -178,7 +161,6 @@ public class SourceEngineTest {
         List<String> jsStrs = AnalyzeRule.getStrings(jsCtx, doc, "@js:['甲','乙']");
         check("JS 返回数组转字符串列表", jsStrs.size() == 2 && "乙".equals(jsStrs.get(1)));
 
-        // --- {{}} 表达式（JSON result） ---
         Object item42 = Json.parse("{\"id\":42,\"name\":\"斗破苍穹\"}");
         checkEq("{{}} 整段表达式取属性", "斗破苍穹",
                 AnalyzeRule.getString(jsCtx, item42, "{{result.name}}"));
@@ -188,7 +170,6 @@ public class SourceEngineTest {
         checkEq("{{}} 内嵌替换构造 URL", "/book/42.html",
                 AnalyzeRule.getString(jsCtx, item42, "/book/{{result.id}}.html"));
 
-        // --- jsLib ---
         BookSource libSrc = BookSource.parse("{\"bookSourceUrl\":\"https://lib.example.com\","
                 + "\"bookSourceName\":\"库源\","
                 + "\"jsLib\":\"function shout(s){ return s.toUpperCase(); }\","
@@ -198,7 +179,6 @@ public class SourceEngineTest {
         checkEq("jsLib 函数可被规则调用", "ABC",
                 AnalyzeRule.getString(new RuleContext(libSrc), doc, "@js:shout('abc')"));
 
-        // --- JS 异常隔离与超时 ---
         checkEq("JS 抛异常返回空", "",
                 AnalyzeRule.getString(jsCtx, doc, "@js:throw new Error('boom')"));
         checkEq("JS 异常后引擎仍可用", "斗破苍穹",
@@ -211,7 +191,6 @@ public class SourceEngineTest {
         checkEq("JS 死循环超时返回空", "", slowResult);
         check("JS 超时在 5 秒内放弃（实际 " + elapsed + "ms）", elapsed < 5000);
 
-        // --- XPath（JsoupXpath） ---
         check("XPath // 列表数量",
                 AnalyzeRule.getElements(doc, "//div[@class='item']").size() == 2);
         check("XPath @xpath: 前缀列表",
@@ -229,15 +208,13 @@ public class SourceEngineTest {
         checkEq("XPath 无匹配返回空", "",
                 AnalyzeRule.getString(doc, "//div[@class='nope']/text()"));
 
-        // --- 健壮性 ---
         checkEq("null 规则返回空", "", AnalyzeRule.getString(doc, null));
         checkEq("空规则返回空", "", AnalyzeRule.getString(doc, "  "));
         check("坏选择器不崩溃", AnalyzeRule.getElements(doc, "class.@@@[[").isEmpty()
-                || true); // 不抛异常即通过（上面调用未崩溃）
+                || true);
         checkEq("非法 ## 正则保留原文", "作者：天蚕土豆",
                 AnalyzeRule.getString(first, "class.author##[##"));
 
-        // --- BookSource 解析 ---
         String sourceJson = "{\"bookSourceUrl\":\"https://example.com\","
                 + "\"bookSourceName\":\"示例源\",\"bookSourceGroup\":\"测试\","
                 + "\"searchUrl\":\"https://example.com/search?key={{key}}\","
@@ -263,7 +240,6 @@ public class SourceEngineTest {
         }
         check("BookSource.parse 非法 JSON 抛 IllegalArgumentException", threw);
 
-        // --- SourceEngine.resolve ---
         checkEq("resolve 绝对路径", "https://example.com/book/1.html",
                 SourceEngine.resolve("https://example.com/search?q=1", "/book/1.html"));
         checkEq("resolve 相对路径", "https://example.com/book/c1.html",
@@ -272,20 +248,18 @@ public class SourceEngineTest {
                 SourceEngine.resolve("https://example.com/x", "//cdn.example.com/a.jpg"));
         checkEq("resolve 已是绝对", "http://other.com/a",
                 SourceEngine.resolve("https://example.com/x", "http://other.com/a"));
-        // v2.0.1：非 http(s) scheme 的伪 URL 判空，不得被兜底拼成假 http 地址
+
         checkEq("resolve javascript 伪 URL 判空", "",
                 SourceEngine.resolve("https://example.com/book/index.html", "javascript:void(0);"));
         checkEq("resolve data 伪 URL 判空", "",
                 SourceEngine.resolve("https://example.com/book/index.html", "data:text/html;base64,AAAA"));
 
-        // --- htmlToText ---
         Document contentDoc = Jsoup.parse(SEARCH_HTML, "https://example.com/");
         Element content = contentDoc.selectFirst("#content");
         String text = SourceEngine.htmlToText(content);
         check("htmlToText 段落换行", text.contains("第一段正文。\n第二段正文。"));
         check("htmlToText br 换行", text.contains("尾行\n换行后"));
 
-        // --- 用样例源规则跑一遍搜索列表提取（规则层模拟 SourceEngine 流程） ---
         List<SearchBook> books = new java.util.ArrayList<>();
         for (Object item : AnalyzeRule.getElements(doc, src.ruleSearch.get("bookList"))) {
             SearchBook b = new SearchBook();
@@ -303,7 +277,6 @@ public class SourceEngineTest {
         checkEq("样例源目录规则", "第一章 开始",
                 AnalyzeRule.getString(chapters.get(0), tocRule.get("chapterName")));
 
-        // --- 假书源甲：XPath + JS 混合（HTML 站，离线全链路规则层模拟） ---
         String fakeA = "{\"bookSourceUrl\":\"https://fake.example.com\","
                 + "\"bookSourceName\":\"假源甲\","
                 + "\"searchUrl\":\"https://fake.example.com/search?q={{key}}\","
@@ -343,7 +316,6 @@ public class SourceEngineTest {
         String contentA = AnalyzeRule.getString(ctxA, contentDocA, srcA.ruleContent.get("content"));
         check("假源甲 JS 正文提取", contentA.contains("第一段正文") && contentA.contains("第二段正文"));
 
-        // --- 假书源乙：JSON + JS（searchUrl 为 JS、bookUrl 为 {{}}） ---
         String fakeB = "{\"bookSourceUrl\":\"https://json.example.com\","
                 + "\"bookSourceName\":\"假源乙\","
                 + "\"searchUrl\":\"@js:'https://json.example.com/api?q=' + java.encodeURIComponent(key)\","
@@ -370,7 +342,6 @@ public class SourceEngineTest {
         checkEq("假源乙 {{}} bookUrl", "https://json.example.com/book/42.html",
                 foundB.isEmpty() ? "" : foundB.get(0).bookUrl);
 
-        // --- searchUrl 的 {{JS}} 模板 ---
         BookSource srcC = BookSource.parse("{\"bookSourceUrl\":\"https://tpl.example.com\","
                 + "\"bookSourceName\":\"模板源\","
                 + "\"searchUrl\":\"https://tpl.example.com/s?k={{java.base64Encode(key)}}\","
@@ -381,8 +352,6 @@ public class SourceEngineTest {
         checkEq("searchUrl {{java.base64Encode(key)}} 模板",
                 "https://tpl.example.com/s?k=YWJj", specC.url);
 
-        // --- 1.0.5 回归：相对 searchUrl 必须按 bookSourceUrl 解析（与发现页同口径），
-        // 否则原样进入请求、Http 层报「不支持的 URL 协议」整源搜不到 ---
         BookSource srcRel = BookSource.parse("{\"bookSourceUrl\":\"https://rel.example.com\","
                 + "\"bookSourceName\":\"相对源\","
                 + "\"searchUrl\":\"/search.php?q={{key}}\","
@@ -425,7 +394,6 @@ public class SourceEngineTest {
         checkEq("相对 searchUrl 带 ,{选项} 后缀：method 保留",
                 "POST", specRelOpt.method);
 
-        // --- @put / @get 变量规则（与 java.put/get 共用 ctx.vars） ---
         RuleContext putCtx = new RuleContext(null);
         putCtx.baseUrl = "https://example.com/search?q=x";
         checkEq("@put 不影响主规则结果", "斗破苍穹",
@@ -447,36 +415,35 @@ public class SourceEngineTest {
                 AnalyzeRule.getString(putCtx, first, "@get:{notExist}"));
         checkEq("@get 在新上下文为空（变量随上下文隔离）", "",
                 AnalyzeRule.getString(new RuleContext(null), first, "@get:{bid}"));
-        // JSON base 上多键 @put
+
         RuleContext jsonCtx = new RuleContext(null);
         AnalyzeRule.getString(jsonCtx, data, "@put:{n:$.data.list[0].name,t:$.data.total}");
         checkEq("@put 多键 JSON 值一", "斗破苍穹",
                 AnalyzeRule.getString(jsonCtx, data, "@get:{n}"));
         checkEq("@put 多键 JSON 值二", "2",
                 AnalyzeRule.getString(jsonCtx, data, "@get:{t}"));
-        // getElements / getStrings 的 @get
+
         List<Object> gotEls = AnalyzeRule.getElements(putCtx, first, "@get:{bid}");
         check("@get 用于 getElements 返回单元素", gotEls.size() == 1);
         checkEq("@get getElements 元素值", "https://example.com/book/1.html",
                 gotEls.isEmpty() ? "" : String.valueOf(gotEls.get(0)));
         List<String> gotStrs = AnalyzeRule.getStrings(putCtx, first, "@get:{bid}");
         check("@get 用于 getStrings 返回单元素", gotStrs.size() == 1);
-        // 与 java.put/get 互通
+
         AnalyzeRule.getString(putCtx, doc, "@js:java.put('jk','jv')");
         checkEq("java.put 后 @get 可取", "jv",
                 AnalyzeRule.getString(putCtx, first, "@get:{jk}"));
         checkEq("@put 后 java.get 可取", "https://example.com/book/1.html",
                 AnalyzeRule.getString(putCtx, doc, "@js:java.get('bid')"));
-        // @get 剩余链对变量值继续求值（变量里存 HTML 片段）
+
         AnalyzeRule.getString(putCtx, first,
                 "@put:{frag:'<div class=\"z\">hi</div>'}");
         checkEq("@get 剩余链 @css 求值", "hi",
                 AnalyzeRule.getString(putCtx, first, "@get:{frag}@css:.z@text"));
-        // 括号不配对的 @put：不崩溃，该规则返回空
+
         checkEq("@put 语法不完整时返回空（不崩溃）", "",
                 AnalyzeRule.getString(putCtx, first, "class.name@text@put:{bad:class.name"));
 
-        // --- 发现分类解析 exploreKinds（离线，不发网络） ---
         BookSource kindSrc1 = BookSource.parse("{\"bookSourceUrl\":\"https://k.example.com\","
                 + "\"bookSourceName\":\"分类源\","
                 + "\"exploreUrl\":\"[{\\\"title\\\":\\\"玄幻\\\",\\\"url\\\":\\\"/xh/{{page}}.html\\\"},"
@@ -508,7 +475,6 @@ public class SourceEngineTest {
                 + "\"bookSourceName\":\"无发现源\"}");
         check("无 exploreUrl 返回空分类", SourceEngine.exploreKinds(kindSrc5).isEmpty());
 
-        // --- stripHtml：展示字段 HTML 清洗（详情 intro 用 @html 时会带标签） ---
         checkEq("stripHtml 去标签留内容（QQ阅读 intro 形态）",
                 "最新章节：第29章 一本关于爱与孤独的童话。",
                 AnalyzeRule.stripHtml("<span data-v-13532def>最新章节：</span>"
@@ -523,7 +489,7 @@ public class SourceEngineTest {
         checkEq("stripHtml 普通纯文本原样", "斗破苍穹",
                 AnalyzeRule.stripHtml("斗破苍穹"));
         checkEq("stripHtml null 返回空", "", AnalyzeRule.stripHtml(null));
-        // SourceEngine 组装层清洗（search/explore/fetchDetail 共用）
+
         SearchBook dirty = new SearchBook();
         dirty.name = "<b>小王子</b>";
         dirty.author = "安托万·德·<i>圣-埃克苏佩里</i>";
@@ -544,9 +510,6 @@ public class SourceEngineTest {
         SourceEngine.cleanDisplayFields(dirtyDetail);
         checkEq("组装层清洗 BookDetail.intro", "简介加粗", dirtyDetail.intro);
 
-        // --- 正文尾部 @js: 段（QQ阅读同形态：选择器@html + 换行 + @js:=r...） ---
-        // books.json 中同形态源共 23 个（如小说狂人、故事族书的 content 规则）；
-        // 脚本特征：@js: 后带 =、用变量 r、多行 r=r.replace(...) 繁简转换。
         String qqPage = "<html><body><div id=\"article\">"
                 + "<p>小王子住在一個小小的星球上。</p>"
                 + "<p>壹天，他離開了自己的星球。</p>"
@@ -566,13 +529,13 @@ public class SourceEngineTest {
                 qqContent.contains("星球上") && qqContent.contains("一天"));
         check("QQ形态正文 不含 @js 与 replace( 源码",
                 !qqContent.contains("@js") && !qqContent.contains("replace("));
-        // 链式形态：@js: 直接跟在 @html 后（无换行）
+
         String chainContent = AnalyzeRule.getString(new RuleContext(null), qqDoc,
                 "id.article@p@html@js:=r.replace(/壹/g,'一')\nr");
         check("链式 @js: 正文已转换", chainContent.contains("一天"));
         check("链式 @js: 正文不含源码",
                 !chainContent.contains("@js") && !chainContent.contains("replace("));
-        // 整段 @js: 用 r 别名（无前段规则，base 即 result）
+
         checkEq("整段 @js:=r 多行赋值", "一个小王子",
                 AnalyzeRule.getString(jsCtx, "壹個小王子",
                         "@js:=r.replace(/個/g,'个')\n"
@@ -581,11 +544,11 @@ public class SourceEngineTest {
         checkEq("整段 @js: result 写法仍可用（回归）", "一个",
                 AnalyzeRule.getString(jsCtx, "壹個",
                         "@js:result.replace(/壹/g,'一').replace(/個/g,'个')"));
-        // <js> 段之后继续接规则链（后缀链）
+
         checkEq("<js> 后缀链接 @js 段", "一个",
                 AnalyzeRule.getString(jsCtx, doc,
                         "<js>'壹個'</js>@js:r.replace(/個/g,'个').replace(/壹/g,'一')"));
-        // getElements 路径同样不把 @js 源码当结果（extractContent 先走此路）
+
         List<Object> qqEls = AnalyzeRule.getElements(new RuleContext(null), qqDoc, qqRule);
         boolean elsClean = true;
         for (Object o : qqEls) {
@@ -604,13 +567,6 @@ public class SourceEngineTest {
         }
     }
 
-    /**
-     * v1.0.2 回归：单步提取器规则（chapterName=text / chapterUrl=href 直接作用于
-     * 列表项元素自身）+ 速读谷真实规则形态的目录全链离线回放。
-     * 旧实现把单步 "text"/"href" 当标签选择器，目录恒为空（真机报错
-     * 「书源[速读谷]目录为空」）。样例 HTML 按 sudugu.cc 详情页真实结构缩写
-     * （#list 内嵌于详情页、末章为 javascript:void(0) + data-enc 保护链接）。
-     */
     private static void testBareExtractorAndSuduguToc() {
         String tocHtml = "<html><body>"
                 + "<div id=\"list\" class=\"dir clear\"><ul>"
@@ -626,7 +582,6 @@ public class SourceEngineTest {
         Document tocDoc = Jsoup.parse(tocHtml, "https://www.sudugu.cc/1659/");
         RuleContext ctx = new RuleContext(null);
 
-        // 单步提取器：直接对 <a> 元素取 text / href
         List<Object> links = AnalyzeRule.getElements(ctx, tocDoc, "id.list.0@tag.a");
         check("速读谷形态 chapterList 命中 4 个链接", links.size() == 4);
         if (links.size() == 4) {
@@ -639,16 +594,15 @@ public class SourceEngineTest {
             checkEq("单步 data-* 属性提取", "aHR0cHM6Ly8=",
                     AnalyzeRule.getString(ctx, links.get(3), "data-enc"));
         }
-        // 单步普通选择器不受影响：class 选择器仍走 select 语义
+
         check("单步 class 选择器仍是元素查询",
                 AnalyzeRule.getElements(ctx, tocDoc, "class.js-protected-btn").size() == 1);
-        // 单步标签名仍是元素查询（title 既是属性名也是标签名：元素无 title 属性时不得误判为提取器）
+
         Document titleDoc = Jsoup.parse(
                 "<html><head><title>页题</title></head><body></body></html>", "https://x/");
         checkEq("单步 title 无属性时不误判提取器", "",
                 AnalyzeRule.getString(ctx, titleDoc.body(), "title"));
 
-        // 模拟 fetchToc 组装：javascript: 伪链接被 isNavigableChapterUrl 拦下
         int kept = 0;
         String firstName = null, firstUrl = null;
         for (Object item : links) {
@@ -672,7 +626,6 @@ public class SourceEngineTest {
         check("isNavigableChapterUrl: null 不可导航",
                 !SourceEngine.isNavigableChapterUrl(null));
 
-        // nextTocUrl（@css + :not([href='#'])）：本页 .gr 的 href 就是 #，应无下一页
         checkEq("速读谷 nextTocUrl 单页时为空", "",
                 AnalyzeRule.getString(ctx, tocDoc, "@css:#pages .gr:not([href='#'])@href"));
     }

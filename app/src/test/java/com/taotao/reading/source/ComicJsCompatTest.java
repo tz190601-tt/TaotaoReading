@@ -4,21 +4,6 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 
-/**
- * 漫画源 JS 兼容回归（v2.2.4 诊断修复）：
- *
- * <p>1) 整页 {@code <js>}/{@code @js:} 规则里 result 必须是页面 HTML 字符串
- * （Legado 语义）。吉站漫画 ruleBookInfo.tocUrl 用 result.match 取 data-mid
- * 拼 API 地址、dm5 系 ruleContent 用 result.match 解包图片表——此前 App 传
- * jsoup Document 的 Java 包装，result.match 不存在、JS 异常被吞，两处
- * 静默为空（真机表现为吉站目录为空、dm5 系正文图片为空）。
- *
- * <p>2) 逐项 Element 的字段级 JS 仍须拿到 jsoup 对象（酸奶漫画 isVip 用
- * result.select('img').hasClass(...)），不能被 1) 的字符串化误伤。
- *
- * <p>3) java.ajax 的 Legado URL 选项后缀（url,{method/body/headers/charset}）
- * 必须能被拆解——酷酷追漫正文靠它 POST 图片接口。
- */
 public final class ComicJsCompatTest {
 
     private static int failures = 0;
@@ -39,7 +24,6 @@ public final class ComicJsCompatTest {
         BookSource src = BookSource.parse(
                 "{\"bookSourceUrl\":\"https://example.com\",\"bookSourceName\":\"t\"}");
 
-        // 1) 整页 <js> 对 result 做字符串匹配（吉站 tocUrl 同构脚本）
         String html = "<html><body><div data-mid=\"1234567\"></div></body></html>";
         Document doc = Jsoup.parse(html, "https://manhuafree.com/manga/1");
         RuleContext ctx = new RuleContext(src);
@@ -56,7 +40,6 @@ public final class ComicJsCompatTest {
         check("整页JS result.match 取 data-mid",
                 "https://api.example.com/api/manga/get?mid=1234567&mode=all".equals(tocUrl));
 
-        // 2) 整页 @js 对 result 做字符串匹配（dm5 系 content 同构机制）
         String chapterHtml = "<html><head></head><body>"
                 + "<script>var newImgs=[\"https://img.example.com/1.jpg\"];</script>"
                 + "</body></html>";
@@ -67,7 +50,6 @@ public final class ComicJsCompatTest {
                 "@js:var m = result.match(/newImgs=\\[(.*?)\\]/); m ? m[1] : '';");
         check("整页@js result.match 取脚本变量", picked.contains("img.example.com/1.jpg"));
 
-        // 2b) 整页 result 的 jsoup 语义不能被字符串化误伤（既有约定）
         Document nameDoc = Jsoup.parse(
                 "<html><body><span class=\"name\">斗破苍穹</span></body></html>",
                 "https://example.com/");
@@ -76,7 +58,6 @@ public final class ComicJsCompatTest {
                 "@js:result.select('.name').text() + '!'");
         check("整页JS result.select 仍可用", "斗破苍穹!".equals(bySelect));
 
-        // 3) 逐项 Element 的 JS 仍拿到 jsoup 对象（isVip 同构脚本）
         Document listDoc = Jsoup.parse(
                 "<ul><li><img class=\"detail-list-lock\"></li></ul>",
                 "https://m.example.com/");
@@ -87,7 +68,6 @@ public final class ComicJsCompatTest {
                         + "vip_bool;");
         check("逐项JS result.select 仍可用", "true".equals(vip));
 
-        // 4) java.ajax 的 URL 选项后缀可拆解（酷酷追漫同构串）
         String ajaxArg = "http://cn.kukuc.cc/api/comic/read/pics,"
                 + "{\"method\":\"POST\",\"body\":\"id=559271&aid=286&offset=0&limit=5\","
                 + "\"headers\":{\"X-Requested-With\":\"XMLHttpRequest\","

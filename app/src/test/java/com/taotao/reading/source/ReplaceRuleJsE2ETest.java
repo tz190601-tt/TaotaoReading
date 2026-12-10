@@ -11,19 +11,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * 净化规则 @js: 替换的端到端 JVM 自测：经 JsEngine 真求值器接线后，
- * Legado 的 JS 替换规则（如简繁转换）应真正变换文本，而不是把脚本源码写进正文
- * （v1.0.2 真机「打开书还是乱码」根因回归）。
- *
- * 真实数据用例读 ../testdata/clean_rules.json（可用 -Dtestdata.dir=路径 覆盖），
- * 文件不存在则 SKIP（与 ReplaceRuleImportTest 同约定）。
- *
- * 注意：全量回放只断言与正则方言无关的性质（无脚本残留、简繁真变换）。
- * 社区规则按 Android（ICU 正则，\w 含汉字）语义编写，JVM 的 \w 仅 ASCII，
- * 个别规则（如「#08 标点」中 [^\n\w...]{3,}$ 一支）在 JVM 上会误伤中文行、
- * 在真机上不会——故 JVM 上不对全量回放的正文保留程度做断言，真机为准。
- */
 public final class ReplaceRuleJsE2ETest {
 
     private static int failures = 0;
@@ -57,7 +44,6 @@ public final class ReplaceRuleJsE2ETest {
         JsEngine.installIntoReplaceRules();
         check("求值器已接线", ReplaceRules.jsEvaluator != null);
 
-        // 简繁转换型：全文匹配 + @js: 脚本（luanmuc「简繁转换#JS」的等价缩略版）
         String jsFanJian = "@js:\nvar r = result\n"
                 + "r=r.replace(/們/g,'们')\n"
                 + "r=r.replace(/個/g,'个')\n"
@@ -68,7 +54,6 @@ public final class ReplaceRuleJsE2ETest {
                 ReplaceRules.apply("他們每個人都有個夢想，妳呢？這就是青春",
                         Arrays.asList(rule("(.|\n)*", jsFanJian))));
 
-        // 标题转数字型：局部匹配 + @js: 脚本（「js中文标题转数字」的等价缩略版）
         String jsTitle = "@js:\nvar r = result\n"
                 + "r=r.replace(/十二/g,'12')\n"
                 + "r=r.replace(/一/g,'1')";
@@ -76,12 +61,10 @@ public final class ReplaceRuleJsE2ETest {
                 ReplaceRules.apply("第十二章 开始",
                         Arrays.asList(rule("^.*(?=(章|节|回)" + " )", jsTitle))));
 
-        // 脚本抛错：保留原文，不毁文
         checkEquals("脚本抛错保留原文", "他們",
                 ReplaceRules.apply("他們",
                         Arrays.asList(rule("他", "@js:throw new Error('x')"))));
 
-        // 真实规则集全量回放：正常正文过全部导入规则不得出现脚本源码
         String dir = System.getProperty("testdata.dir", "../testdata");
         File f = new File(dir, "clean_rules.json");
         if (!f.isFile()) {
@@ -103,8 +86,6 @@ public final class ReplaceRuleJsE2ETest {
             check("全量回放无 @js: 残留", out != null && !out.contains("@js:"));
             check("全量回放无脚本源码残留", out != null && !out.contains("r.replace("));
 
-            // 导入后的 @js: 子集（标题专用规则已被导入器按 scopeContent=false 剔除）
-            // 对繁体句应真变换出简体，而不是留下脚本源码
             List<ReplaceRules.Rule> jsOnly = new ArrayList<>();
             for (ReplaceRules.Rule r : all) {
                 if (r.replacement != null && r.replacement.trim().startsWith("@js:")) {
@@ -112,7 +93,7 @@ public final class ReplaceRuleJsE2ETest {
                 }
             }
             check("@js: 子集非空", !jsOnly.isEmpty());
-            // 真实「简繁转换#JS」脚本只转换其列出的字（妳/個/壹/隻等），按其实际语义断言
+
             String converted = ReplaceRules.apply("妳的個子壹隻", jsOnly);
             check("@js: 子集繁转简生效", converted != null
                     && converted.contains("你的个子") && converted.contains("一只"));

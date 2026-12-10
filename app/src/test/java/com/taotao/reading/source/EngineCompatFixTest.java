@@ -5,20 +5,6 @@ import com.taotao.reading.util.Json;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 引擎兼容修复回归（v2.2.6 漫画目录全灭诊断）：
- *
- * <p>1) JSONPath 递归下降 {@code ..}：吉站漫画的目录规则
- * {@code $..chapters[*]}、章节名 {@code $..title}、章节地址里的
- * {@code {{$..id}}} 都依赖它；此前 {@code ..} 被当作单个 {@code .}，
- * 深层字段永远找不到，目录恒为空。
- *
- * <p>2) 书源 header 宽松解析：吉站的 header 是单引号 JS 对象字面量，
- * 严格 JSON 解析失败会把整组请求头静默丢光。
- *
- * <p>3) tocUrl 复核判定 {@code needsTocDerive}：存量 tocUrl 为空或与
- * bookUrl 相同时才重新推导，其余情况不碰网络、原样返回。
- */
 public final class EngineCompatFixTest {
 
     private static int failures = 0;
@@ -46,7 +32,6 @@ public final class EngineCompatFixTest {
         System.out.println("EngineCompatFixTest: ALL OK");
     }
 
-    /** 仿吉站 API 响应的结构：data.chapters[].attributes.title，深层嵌套。 */
     private static void jsonPathRecursive() throws Exception {
         String json = "{\"data\":{\"id\":2304,\"chapters\":["
                 + "{\"id\":11,\"attributes\":{\"title\":\"第1话\"}},"
@@ -69,10 +54,10 @@ public final class EngineCompatFixTest {
             check("chapterUrl 拼装 @get+{{$..id}}",
                     url != null && url.contains("m=2304") && url.contains("c=12"));
         }
-        // 普通路径不受影响
+
         List<Object> plain = AnalyzeRule.getElements(ctx, root, "$.data.chapters[*]");
         check("$.data.chapters[*] 仍命中 2 章", plain.size() == 2);
-        // 递归通配不崩
+
         check("$..* 有结果", !AnalyzeRule.getElements(ctx, root, "$..*").isEmpty());
     }
 

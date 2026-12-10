@@ -7,7 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 跨详情/目录/正文的 Legado java.put/get 状态回归。 */
 public final class SourceRuleStateTest {
 
     private static int failures;

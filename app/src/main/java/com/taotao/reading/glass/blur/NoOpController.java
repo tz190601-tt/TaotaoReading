@@ -3,8 +3,6 @@ package com.taotao.reading.glass.blur;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 
-
-// Used in edit mode and in case if no BlurController was set
 public class NoOpController implements BlurController {
     @Override
     public boolean draw(Canvas canvas) {

@@ -17,18 +17,6 @@ import android.widget.TextView;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.SourceCookies;
 
-/**
- * 书源网页登录页（v1.1.2 新增）。
- *
- * <p>用 WebView 打开书源的 loginUrl，用户手动完成登录（账密/验证码都由
- * 用户在页面里操作，本页不收集不代填），点「完成」后把 WebView 的
- * Cookie 同步进该源的 per-source Cookie 存储（{@link SourceCookies}），
- * 之后引擎抓取自动带上。存储独立于 WebView 自身的 Cookie，App 重启
- * 不丢。</p>
- *
- * <p>进入前由 SourcesPage 经 LoginUrlResolver 判定形态：只有 WEBVIEW
- * 形态才打开本页，JS/loginUi 形态在入口处就给明确提示，不会到这里。</p>
- */
 public class SourceLoginActivity extends Activity {
 
     public static final String EXTRA_SOURCE_KEY = "source_key";
@@ -40,14 +28,15 @@ public class SourceLoginActivity extends Activity {
     private String loginUrl = "";
     private TextView statusText;
 
-    /** Cookie 持久化后端的文件名（独立于设置文件，避免互相干扰）。 */
     static final String COOKIE_PREFS = "taotao_cookies";
     static final String KEY_JAR = "jar_v1";
 
-    /** 在任意入口（MainActivity / 本页）幂等注入 Cookie 持久化后端。 */
+    private static volatile SharedPreferences cookieSp;
+
     public static void initCookieStore(Context ctx) {
         final SharedPreferences sp = ctx.getApplicationContext()
                 .getSharedPreferences(COOKIE_PREFS, Context.MODE_PRIVATE);
+        cookieSp = sp;
         SourceCookies.initStore(new SourceCookies.Store() {
             @Override
             public String load() {
@@ -96,7 +85,7 @@ public class SourceLoginActivity extends Activity {
         bar.addView(done);
         root.addView(bar);
 
-        statusText = Widgets.text(this, "正在加载登录页…在页面里完成登录后，点右上角「完成」保存登录状态。",
+        statusText = Widgets.text(this, "正在加载登录页…",
                 Design.TEXT_CAPTION, Design.textTertiary, false);
         statusText.setPadding(pad, 0, pad, Dimen.dp(this, Design.HEADER_BOTTOM));
         root.addView(statusText);
@@ -104,9 +93,7 @@ public class SourceLoginActivity extends Activity {
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
-        // 安全收紧（v1.3.0 审查）：登录页只走 http/https，禁止 file:// 与
-        // content:// 访问，防止恶意书源把 loginUrl 指向本地文件；混合内容
-        // 维持平台默认的从不允许（显式写明防 targetSdk 升级后默认漂移）。
+
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -122,7 +109,7 @@ public class SourceLoginActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                statusText.setText("已打开：" + url + "。完成登录后点右上角「完成」保存登录状态。");
+                statusText.setText("已打开：" + url);
             }
 
             @Override
@@ -140,17 +127,44 @@ public class SourceLoginActivity extends Activity {
         }
     }
 
-    /** 把 WebView 当前 Cookie 同步进该源的存储后退出。 */
-    private void finishWithSync() {
-        CookieManager cm = CookieManager.getInstance();
-        cm.flush();
-        // 登录可能跨子域名跳转：登录页地址与站点根地址两处都取一次
-        syncFrom(cm, loginUrl);
-        syncFrom(cm, sourceKey);
-        String current = webView.getUrl();
-        if (current != null) {
-            syncFrom(cm, current);
+    private void syncCookies() {
+        if (webView == null) {
+            return;
         }
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.flush();
+
+            syncFrom(cm, loginUrl);
+            syncFrom(cm, sourceKey);
+            String current = webView.getUrl();
+            if (current != null) {
+                syncFrom(cm, current);
+            }
+
+            SharedPreferences sp = cookieSp;
+            if (sp != null) {
+                sp.edit().commit();
+            }
+        } catch (Exception ignored) {
+
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        syncCookies();
+        super.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        syncCookies();
+        super.onBackPressed();
+    }
+
+    private void finishWithSync() {
+        syncCookies();
         if (SourceCookies.hasAny(sourceKey)) {
             Widgets.toast(this, "登录状态已保存");
         } else {

@@ -16,7 +16,6 @@ import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
 
-/** 我的：主题、夜间模式、净化规则、清除缓存、关于。 */
 public class MinePage extends PageView {
 
     private TextView themeValue;
@@ -50,8 +49,6 @@ public class MinePage extends PageView {
         header.addView(Widgets.pageTitle(ctx, "我的"));
         root.addView(header);
 
-        // v2.0.0：设置项按组收进大圆角卡片（左右留白 + 卡间间距），行内分隔线缩进对齐文字，
-        // 不再整页通栏平铺。行本身改透明波纹，卡面与微阴影由 groupCard 承担。
         LinearLayout appearance = addGroup(ctx, root, "外观");
         LinearLayout themeRow = cardRow(ctx, "主题", "");
         themeValue = Widgets.rowValue(ctx, themeRow, Design.currentTheme(ctx).name);
@@ -66,7 +63,7 @@ public class MinePage extends PageView {
         appearance.addView(nightRow);
 
         LinearLayout reading = addGroup(ctx, root, "阅读");
-        LinearLayout replaceRow = cardRow(ctx, "净化规则", "替换正文中的广告与杂质");
+        LinearLayout replaceRow = cardRow(ctx, "净化规则", "");
         Widgets.rowValue(ctx, replaceRow, "");
         replaceRow.setOnClickListener(v -> {
             android.content.Intent intent =
@@ -76,8 +73,7 @@ public class MinePage extends PageView {
         reading.addView(replaceRow);
 
         LinearLayout download = addGroup(ctx, root, "下载");
-        LinearLayout crossRow = cardRow(ctx, "多源交叉校验",
-                "下载整本时从其他书源抓同一章比对，自动保留最干净的一章");
+        LinearLayout crossRow = cardRow(ctx, "多源交叉校验", "");
         crossCheckSwitch = Widgets.modernSwitch(ctx);
         crossCheckSwitch.setChecked(Prefs.getBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, true));
         crossCheckSwitch.setOnCheckedChangeListener((btn, checked) ->
@@ -87,8 +83,7 @@ public class MinePage extends PageView {
         download.addView(crossRow);
         download.addView(Widgets.insetDivider(ctx));
 
-        LinearLayout fallbackRow = cardRow(ctx, "在线章节质量兜底",
-                "在线阅读遇到乱码重污染章时，自动从其他书源找更干净的同一章");
+        LinearLayout fallbackRow = cardRow(ctx, "在线章节质量兜底", "");
         onlineFallbackSwitch = Widgets.modernSwitch(ctx);
         onlineFallbackSwitch.setChecked(Prefs.getBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true));
         onlineFallbackSwitch.setOnCheckedChangeListener((btn, checked) ->
@@ -109,16 +104,8 @@ public class MinePage extends PageView {
         aboutRow.setOnClickListener(v -> showAbout());
         about.addView(aboutRow);
 
-        TextView foot = Widgets.text(ctx, "涛涛阅读 · 为你一个人做的阅读器",
-                Design.TEXT_CAPTION, Design.textTertiary, false);
-        foot.setGravity(android.view.Gravity.CENTER);
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        flp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
-        root.addView(foot, flp);
     }
 
-    /** 新建一个分组：标签 + 卡片容器，卡片挂进 root 并返回容器供加行。 */
     private LinearLayout addGroup(Context ctx, LinearLayout root, String label) {
         root.addView(sectionLabel(ctx, label));
         LinearLayout card = Widgets.groupCard(ctx);
@@ -130,7 +117,6 @@ public class MinePage extends PageView {
         return card;
     }
 
-    /** 卡内设置行：与 Widgets.settingRow 同结构，仅把行底改透明波纹让卡面透出。 */
     private LinearLayout cardRow(Context ctx, String title, String subtitle) {
         LinearLayout row = Widgets.settingRow(ctx, title, subtitle);
         row.setBackground(Widgets.pressBg(ctx, android.graphics.Color.TRANSPARENT, 0));
@@ -138,7 +124,7 @@ public class MinePage extends PageView {
     }
 
     private TextView sectionLabel(Context ctx, String s) {
-        // v2.0.0：分组标签走 TEXT_META（12.5sp）+ 字距拉开，与卡片左缘对齐
+
         TextView t = Widgets.text(ctx, s, Design.TEXT_META, Design.textSecondary, true);
         t.setLetterSpacing(0.06f);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
@@ -155,7 +141,7 @@ public class MinePage extends PageView {
                     Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         setPadding(0, 0, 0, 0);
-        // ScrollView 内容底部避让：给根布局加底部 padding 由 scroll 的子 view 承担
+
         if (getChildAt(0) instanceof ScrollView) {
             ScrollView sv = (ScrollView) getChildAt(0);
             if (sv.getChildAt(0) != null) {
@@ -191,7 +177,7 @@ public class MinePage extends PageView {
         new GlassDialog.Builder(ctx)
                 .title("夜间模式")
                 .singleChoice(items, current, which -> {
-                    Prefs.putInt(ctx, Design.KEY_NIGHT_MODE, which);
+                    Prefs.putIntSync(ctx, Design.KEY_NIGHT_MODE, which);
                     if (ctx instanceof Activity) ((Activity) ctx).recreate();
                 })
                 .negative("取消", null)
@@ -226,9 +212,7 @@ public class MinePage extends PageView {
 
     private void showAbout() {
         Context ctx = getContext();
-        String msg = "涛涛阅读 v" + versionName() + "\n\n"
-                + "本应用不内置任何书源，也不提供任何书籍内容；"
-                + "书源由用户自行导入，内容版权归原作者与来源站点所有。";
+        String msg = "涛涛阅读 v" + versionName();
         GlassDialog.info(ctx, "关于涛涛阅读", msg);
     }
 

@@ -8,7 +8,6 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
-/** 对某个源的某条字段规则做单点求值：Dbg2 <sources.json> <index> <bodyFile> <mapName> <field> */
 public final class Dbg2 {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
@@ -26,7 +25,7 @@ public final class Dbg2 {
         if (args.length > 5 && "json".equals(args[5])) {
             try { base = com.taotao.reading.util.Json.parse(body); } catch (Exception ignored) { }
         }
-        // 可选第 7 参起：k=v 预置 ctx 变量（如 bid=107477）
+
         for (int i = 6; i < args.length; i++) {
             int eq = args[i].indexOf('=');
             if (eq > 0) ctx.vars.put(args[i].substring(0, eq), args[i].substring(eq + 1));

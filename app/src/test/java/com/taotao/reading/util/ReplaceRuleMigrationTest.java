@@ -9,14 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * ReplaceRuleMigration 的 JVM 自测（非单测框架，直接 javac/java 运行）。
- * 运行方式：
- * javac -d /tmp/mig-test ReplaceRuleMigration.java ReplaceRuleMigrationTest.java
- * java -cp /tmp/mig-test com.taotao.reading.util.ReplaceRuleMigrationTest
- * 全部断言通过打印 PASS 并以 0 退出；任一失败打印 FAIL 并以 1 退出。
- * 真实数据用例读 ../testdata/clean_rules.json（可用 -Dtestdata.dir=路径 覆盖），文件不存在则 SKIP。
- */
 public final class ReplaceRuleMigrationTest {
 
     private static int failures = 0;
@@ -45,7 +37,6 @@ public final class ReplaceRuleMigrationTest {
     public static void main(String[] args) throws Exception {
         check("名单恰 28 条", ReplaceRuleMigration.blocklistSize() == 28);
 
-        // 精确匹配：name 与 pattern 须同时命中
         ReplaceRule hit = rule("📄格式", "[\\S\\s]+");
         check("名单内 (name,pattern) 命中", ReplaceRuleMigration.isTitleOnly(hit));
         check("同 pattern 异 name 不命中",
@@ -57,7 +48,6 @@ public final class ReplaceRuleMigrationTest {
         check("null 安全", !ReplaceRuleMigration.isTitleOnly(null)
                 && ReplaceRuleMigration.filterTitleOnly(null).isEmpty());
 
-        // 筛选 + 幂等：删完再筛为空
         List<ReplaceRule> all = new ArrayList<ReplaceRule>();
         all.add(rule("去广告", "www\\.example\\.com"));
         all.add(hit);
@@ -73,11 +63,6 @@ public final class ReplaceRuleMigrationTest {
         System.exit(failures == 0 ? 0 : 1);
     }
 
-    /**
-     * 真实数据交叉核对：把 clean_rules.json 按旧版导入的存量形态（name + 原始 pattern，
-     * isRegex=false 者经 Pattern.quote，与旧导入一致）构造存量列表，迁移筛选应恰好
-     * 命中 scopeContent=false 的 28 条、且不误伤其余任何一条。
-     */
     private static void realData() throws Exception {
         String dir = System.getProperty("testdata.dir", "../testdata");
         File f = new File(dir, "clean_rules.json");

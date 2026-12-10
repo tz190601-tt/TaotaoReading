@@ -19,17 +19,6 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * v2.3.1 JavaBridge Legado 兼容回归：java.t2s / s2t / getElements /
- * getElement / getString / getStringList 此前未实现，调用抛错被 JS 层
- * 吞成 null，用到它们的源（包子漫画目录+正文等 22 条）静默失效。
- *
- * <p>包子全链用例使用 v8 源包里的<b>原始未修改规则</b>与真实页面
- * （testdata/baozi-naruto.html 215,776 字节、baozi-chapter1.html），
- * 验证点就是引擎修复后原规则能出章节、正文能出图。另含
- * extractComicImages 的 firstNonEmpty 未判空 NPE 回归
- * （amp-img 内嵌无 src 的 noscript img）。</p>
- */
 public final class JavaBridgeCompatTest {
 
     private static int failures = 0;
@@ -46,7 +35,6 @@ public final class JavaBridgeCompatTest {
         }
     }
 
-    // 包子漫画 v8 源包原始规则（逐字摘录，禁止改写）
     private static final String BAOZI_TOC_LIST =
             "<js>java.t2s(result)</js>\n"
                     + "class.pure-u-1-1 pure-u-sm-1-2 pure-u-md-1-3 pure-u-lg-1-4 comics-chapters";
@@ -62,14 +50,12 @@ public final class JavaBridgeCompatTest {
         BookSource src = BookSource.parse(
                 "{\"bookSourceUrl\":\"https://cn.bzmanga.com\",\"bookSourceName\":\"包子漫画\"}");
 
-        // 1) 繁简转换表
         check("t2s 常用字", "漫画龙珠繁体中文".equals(ChineseConvert.t2s("漫畫龍珠繁體中文")));
         check("s2t 常用字", "漫畫龍珠".equals(ChineseConvert.s2t("漫画龙珠")));
         check("t2s 未收录字原样", "abc火影123".equals(ChineseConvert.t2s("abc火影123")));
         check("t2s null/空安全", "".equals(ChineseConvert.t2s(null))
                 && "".equals(ChineseConvert.t2s("")));
 
-        // 2) JS 层 t2s / s2t
         RuleContext ctx = new RuleContext(src);
         ctx.baseUrl = "https://cn.bzmanga.com/comic/huoyingrenzhe-anbenqishi";
         Object r = ctx.js().eval("java.t2s('漫畫')", "");
@@ -77,7 +63,6 @@ public final class JavaBridgeCompatTest {
         r = ctx.js().eval("java.s2t('漫画')", "");
         check("JS java.s2t(字符串)", "漫畫".equals(r));
 
-        // 2b) 高频 Java 工具桥
         r = ctx.js().eval("java.toURL('/book/1')", "");
         check("java.toURL 相对地址补全", "https://cn.bzmanga.com/book/1".equals(r));
         r = ctx.js().eval("java.base64DecodeToByteArray('5Lit5paH').length", "");
@@ -125,7 +110,6 @@ public final class JavaBridgeCompatTest {
                 + aesKey + "','" + aesIv + "').decryptStr('" + encrypted + "')", "");
         check("java.createSymmetricCrypto.decryptStr", "涛涛阅读".equals(r));
 
-        // 3) 真实页面：包子目录（原规则全链，含 t2s 前缀 + 后缀选择器）
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
         Path detailPath = dir.resolve("baozi-naruto.html");
         if (Files.isRegularFile(detailPath)) {
@@ -147,7 +131,6 @@ public final class JavaBridgeCompatTest {
             System.out.println("首章: " + (toc.isEmpty()
                     ? "<空>" : toc.get(0).title + " -> " + toc.get(0).url));
 
-            // 4) JS getString / getElement（详情页标题）
             RuleContext ctx2 = new RuleContext(src);
             ctx2.baseUrl = ctx.baseUrl;
             r = ctx2.js().eval("java.getString('class.comics-detail__title@text')", detailDoc);
@@ -160,7 +143,6 @@ public final class JavaBridgeCompatTest {
             System.out.println("[SKIP] 真实数据不存在: " + detailPath);
         }
 
-        // 5) 真实章节页：包子正文（原规则全链，含 getElements + Array.from + attr）
         Method extract = SourceEngine.class.getDeclaredMethod("extractComicImages",
                 RuleContext.class, String.class, String.class, String.class);
         extract.setAccessible(true);
@@ -194,7 +176,6 @@ public final class JavaBridgeCompatTest {
             System.out.println("[SKIP] 真实数据不存在: " + chapterPath);
         }
 
-        // 6) getStringList（JSON 基底，快看/漫蛙同构）
         RuleContext ctx5 = new RuleContext(src);
         Object jsonBase = Json.parse("{\"data\":{\"images\":[\"a.jpg\",\"b.jpg\"]}}");
         r = ctx5.js().eval("java.getStringList('$.data.images').size() + ''", jsonBase);
@@ -202,7 +183,6 @@ public final class JavaBridgeCompatTest {
         r = ctx5.js().eval("java.getStringList('$.data.images').toArray().join('|')", jsonBase);
         check("JS java.getStringList toArray", "a.jpg|b.jpg".equals(String.valueOf(r)));
 
-        // 7) extractComicImages NPE 回归：amp-img 内嵌无 src 的 noscript img
         String npeHtml = "<html><body><div class=\"c\">"
                 + "<amp-img><noscript><img></noscript></amp-img>"
                 + "<img src=\"https://img.example.com/1.jpg\">"

@@ -1,16 +1,14 @@
 package com.taotao.reading.data;
 
 import android.content.Context;
+import android.database.DatabaseErrorHandler;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
-/**
- * 数据库 taotao.db（version 4）。
- * 表：books（书架）、chapters（章节目录）、sources（书源）、content_cache（正文缓存）、
- * replace_rules（全局净化规则，v2 新增）、
- * downloads / downloaded_chapters（整本下载的离线正文与进度元数据，v3 新增，1.0.5）。
- * v4（v1.9.0）：sources 表新增书源体检三列 health_status / health_ms / health_time。
- */
+import com.taotao.reading.util.Prefs;
+
+import java.io.File;
+
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
@@ -55,8 +53,7 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "enabled INTEGER DEFAULT 1,"
                     + "raw_json TEXT,"
                     + "add_time INTEGER DEFAULT 0,"
-                    // v1.9.0 书源体检：状态代码（见 SourceHealth，0=未体检）、
-                    // 探测耗时毫秒（-1=无记录）、检查时间戳
+
                     + "health_status INTEGER DEFAULT 0,"
                     + "health_ms INTEGER DEFAULT -1,"
                     + "health_time INTEGER DEFAULT 0)";
@@ -75,7 +72,6 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "replacement TEXT,"
                     + "enabled INTEGER DEFAULT 1)";
 
-    /** 整本下载元数据：一书一行（状态/总数/已下数/失败章下标 CSV）。 */
     private static final String SQL_DOWNLOADS =
             "CREATE TABLE IF NOT EXISTS downloads("
                     + "book_id INTEGER PRIMARY KEY,"
@@ -85,7 +81,6 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "failed_csv TEXT,"
                     + "update_time INTEGER DEFAULT 0)";
 
-    /** 整本下载的章节正文（永久保存，不受 content_cache 的 TTL/条数淘汰影响）。 */
     private static final String SQL_DOWNLOADED_CHAPTERS =
             "CREATE TABLE IF NOT EXISTS downloaded_chapters("
                     + "book_id INTEGER,"
@@ -94,8 +89,76 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "content TEXT,"
                     + "PRIMARY KEY(book_id, idx))";
 
+    public static final String PREF_KEY_CORRUPT_NOTICE = "db_corrupt_notice_pending";
+
+    public static final String PREF_KEY_CORRUPT_BACKUP = "db_corrupt_backup_path";
+
     public DbHelper(Context context) {
-        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION);
+        super(context.getApplicationContext(), DB_NAME, null, DB_VERSION,
+                new CorruptionHandler(context.getApplicationContext()));
+    }
+
+    private static final class CorruptionHandler implements DatabaseErrorHandler {
+        private final Context app;
+
+        CorruptionHandler(Context app) {
+            this.app = app;
+        }
+
+        @Override
+        public void onCorruption(SQLiteDatabase db) {
+            try {
+                String path = db.getPath();
+                try {
+                    db.close();
+                } catch (Exception ignored) {
+                }
+                String backup = backupCorruptFiles(path, System.currentTimeMillis());
+                Prefs.putStringSync(app, PREF_KEY_CORRUPT_BACKUP,
+                        backup == null ? "" : backup);
+                Prefs.putBoolSync(app, PREF_KEY_CORRUPT_NOTICE, true);
+            } catch (Exception ignored) {
+
+            }
+        }
+    }
+
+    static String corruptBackupName(String fileName, long ts) {
+        return fileName + ".corrupt-" + ts;
+    }
+
+    private static String backupCorruptFiles(String path, long ts) {
+        if (path == null || path.isEmpty() || ":memory:".equals(path)) {
+            return null;
+        }
+        File main = new File(path);
+        String backupPath = null;
+        String[] suffixes = {"", "-wal", "-shm", "-journal"};
+        for (String suffix : suffixes) {
+            File f = new File(path + suffix);
+            if (!f.exists()) {
+                continue;
+            }
+            File dest = new File(main.getParentFile(),
+                    corruptBackupName(main.getName() + suffix, ts));
+            boolean moved = false;
+            try {
+                moved = f.renameTo(dest);
+            } catch (Exception ignored) {
+            }
+            if (moved) {
+                if (suffix.isEmpty()) {
+                    backupPath = dest.getAbsolutePath();
+                }
+            } else {
+                try {
+
+                    f.delete();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return backupPath;
     }
 
     @Override
@@ -112,28 +175,22 @@ public class DbHelper extends SQLiteOpenHelper {
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) {
-            // v2 新增全局净化规则表
+
             db.execSQL(SQL_REPLACE_RULES);
         }
         if (oldVersion < 3) {
-            // v3 新增整本下载两表
+
             db.execSQL(SQL_DOWNLOADS);
             db.execSQL(SQL_DOWNLOADED_CHAPTERS);
         }
         if (oldVersion < 4) {
-            // v4（v1.9.0）sources 表新增书源体检三列；SQLiteOpenHelper 在
-            // 事务内回调 onUpgrade，三条 ALTER 同进同退。
-            // v2.0.1 幂等化：onDowngrade 是保留数据的空实现，降级后版本号被
-            // 框架回写为旧版，日后重新升级会再走一遍本段——若不查列是否存在，
-            // ADD COLUMN 撞 duplicate column name、升级事务回滚、数据库每次
-            // 打开都失败。故先查 PRAGMA，只补缺失列。
+
             addColumnIfMissing(db, "sources", "health_status", "INTEGER DEFAULT 0");
             addColumnIfMissing(db, "sources", "health_ms", "INTEGER DEFAULT -1");
             addColumnIfMissing(db, "sources", "health_time", "INTEGER DEFAULT 0");
         }
     }
 
-    /** 列已存在则跳过（降级再升级场景下让 ALTER 可重入）。 */
     private static void addColumnIfMissing(SQLiteDatabase db, String table,
                                            String column, String typeAndDefault) {
         android.database.Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null);
@@ -151,7 +208,6 @@ public class DbHelper extends SQLiteOpenHelper {
 
     @Override
     public void onDowngrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // 降级安装旧版时不抛异常：新版只是多几张表（replace_rules / downloads /
-        // downloaded_chapters）与 sources 的体检三列，旧版不读它们即可，保留数据不删表。
+
     }
 }

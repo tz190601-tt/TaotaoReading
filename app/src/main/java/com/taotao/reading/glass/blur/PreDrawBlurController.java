@@ -9,18 +9,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
-
-/**
- * Blur Controller that handles all blur logic for the attached View.
- * It honors View size changes, View animation and Visibility changes.
- * <p>
- * The basic idea is to draw the view hierarchy on a bitmap, excluding the attached View,
- * then blur and draw it on the system Canvas.
- * <p>
- * It uses {@link ViewTreeObserver.OnPreDrawListener} to detect when
- * blur should be updated.
- * <p>
- */
 public final class PreDrawBlurController implements BlurController {
 
         public static final int TRANSPARENT = 0;
@@ -43,10 +31,7 @@ public final class PreDrawBlurController implements BlurController {
     private final ViewTreeObserver.OnPreDrawListener drawListener = new ViewTreeObserver.OnPreDrawListener() {
         @Override
         public boolean onPreDraw() {
-            // Not invalidating a View here, just updating the Bitmap.
-            // This relies on the HW accelerated bitmap drawing behavior in Android
-            // If the bitmap was drawn on HW accelerated canvas, it holds a reference to it and on next
-            // drawing pass the updated content of the bitmap will be rendered on the screen
+
             updateBlur();
             return true;
         }
@@ -57,15 +42,6 @@ public final class PreDrawBlurController implements BlurController {
 
         private Drawable frameClearDrawable;
 
-    /**
-     * @param blurView    View which will draw it's blurred underlying content
-     * @param rootView    Root View where blurView's underlying content starts drawing.
-     *                    Can be Activity's root content layout (android.R.id.content)
-     * @param algorithm   sets the blur algorithm
-     * @param scaleFactor a scale factor to downscale the view snapshot before blurring.
-     *                    Helps achieving stronger blur and potentially better performance at the expense of blur precision.
-     * @param applyNoise  optional blue noise texture over the blurred content to make it look more natural. True by default.
-     */
     public PreDrawBlurController(View blurView,
                                  ViewGroup rootView,
                                  int overlayColor,
@@ -90,24 +66,21 @@ public final class PreDrawBlurController implements BlurController {
         setBlurAutoUpdate(true);
         SizeScaler sizeScaler = new SizeScaler(scaleFactor);
         if (sizeScaler.isZeroSized(measuredWidth, measuredHeight)) {
-            // Will be initialized later when the View reports a size change
+
             blurView.setWillNotDraw(true);
             return;
         }
 
         blurView.setWillNotDraw(false);
         SizeScaler.Size bitmapSize = sizeScaler.scale(measuredWidth, measuredHeight);
-        // 1.0 审查修复（vendor）：尺寸变化反复 init 时先回收旧位图，避免逐次泄漏
+
         if (internalBitmap != null && !internalBitmap.isRecycled()) {
             internalBitmap.recycle();
         }
         internalBitmap = Bitmap.createBitmap(bitmapSize.width, bitmapSize.height, blurAlgorithm.getSupportedBitmapConfig());
         internalCanvas = new BlurViewCanvas(internalBitmap);
         initialized = true;
-        // Usually it's not needed, because `onPreDraw` updates the blur anyway.
-        // But it handles cases when the PreDraw listener is attached to a different Window, for example
-        // when the BlurView is in a Dialog window, but the root is in the Activity.
-        // Previously it was done in `draw`, but it was causing potential side effects and Jetpack Compose crashes
+
         updateBlur();
     }
 
@@ -128,7 +101,7 @@ public final class PreDrawBlurController implements BlurController {
         try {
             rootView.draw(internalCanvas);
         } catch (Exception e) {
-            // Can potentially fail on rendering Hardware Bitmaps or something like that
+
             Log.e("BlurView", "Error during snapshot capturing", e);
         }
         internalCanvas.restore();
@@ -136,9 +109,6 @@ public final class PreDrawBlurController implements BlurController {
         blurAndSave();
     }
 
-    /**
-     * Set up matrix to draw starting from blurView's position
-     */
     private void setupInternalCanvasMatrix() {
         rootView.getLocationOnScreen(rootLocation);
         blurView.getLocationOnScreen(blurViewLocation);
@@ -146,7 +116,6 @@ public final class PreDrawBlurController implements BlurController {
         int left = blurViewLocation[0] - rootLocation[0];
         int top = blurViewLocation[1] - rootLocation[1];
 
-        // https://github.com/Dimezis/BlurView/issues/128
         float scaleFactorH = (float) blurView.getHeight() / internalBitmap.getHeight();
         float scaleFactorW = (float) blurView.getWidth() / internalBitmap.getWidth();
 
@@ -162,23 +131,21 @@ public final class PreDrawBlurController implements BlurController {
         if (!blurEnabled || !initialized) {
             return true;
         }
-        // Not blurring itself or other BlurViews to not cause recursive draw calls
-        // Related: https://github.com/Dimezis/BlurView/issues/110
+
         if (canvas instanceof BlurViewCanvas) {
             return false;
         }
 
-        // https://github.com/Dimezis/BlurView/issues/128
         float scaleFactorH = (float) blurView.getHeight() / internalBitmap.getHeight();
         float scaleFactorW = (float) blurView.getWidth() / internalBitmap.getWidth();
 
         canvas.save();
-        // Don't draw outside of the BlurView bounds if parent has clipChildren = false
+
         canvas.clipRect(0f, 0f, blurView.getWidth(), blurView.getHeight());
         canvas.save();
         canvas.scale(scaleFactorW, scaleFactorH);
         blurAlgorithm.render(canvas, internalBitmap);
-        // restore scale so we don't upscale the noise texture
+
         canvas.restore();
         if (applyNoise) {
             Noise.apply(canvas, blurView.getWidth(), blurView.getHeight());
@@ -186,7 +153,7 @@ public final class PreDrawBlurController implements BlurController {
         if (overlayColor != TRANSPARENT) {
             canvas.drawColor(overlayColor);
         }
-        // restore clip rect
+
         canvas.restore();
         return true;
     }
@@ -210,9 +177,7 @@ public final class PreDrawBlurController implements BlurController {
     public void destroy() {
         setBlurAutoUpdate(false);
         blurAlgorithm.destroy();
-        // 本地补丁（v2.0.1 审查）：一并回收快照位图——init() 重建前本就会
-        // recycle 旧图，destroy 后不回收则位图滞留到 GC，与 BlurView 分离
-        // 销毁「释放位图资源」的既有本地口径对齐
+
         if (internalBitmap != null) {
             internalBitmap.recycle();
             internalBitmap = null;
@@ -249,7 +214,7 @@ public final class PreDrawBlurController implements BlurController {
         blurView.getViewTreeObserver().removeOnPreDrawListener(drawListener);
         if (enabled) {
             rootView.getViewTreeObserver().addOnPreDrawListener(drawListener);
-            // Track changes in the blurView window too, for example if it's in a bottom sheet dialog
+
             if (rootView.getWindowId() != blurView.getWindowId()) {
                 blurView.getViewTreeObserver().addOnPreDrawListener(drawListener);
             }

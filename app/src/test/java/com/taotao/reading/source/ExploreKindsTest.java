@@ -10,23 +10,11 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 发现（explore）专项 JVM 自测（离线部分断言、真实数据统计只打印）：
- * 覆盖 JS 型 exploreUrl 的真实样本求值、source.key 绑定、JS 失败不造假分类、
- * 文本形态（行 / &&）分类、JSON 数组含 null url、ruleExplore 回退 ruleSearch、
- * kind.url 的 ,{...} 后缀与相对地址处理，以及真实夹具 HTML 的规则解析。
- *
- * <p>真实数据目录由系统属性 {@code testdata.dir} 指定；构建脚本会传入项目
- * 的 testdata/。文件不存在时打印 SKIP 且不计失败。</p>
- *
- * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
- */
 public class ExploreKindsTest {
 
     private static int passed = 0;
     private static int failed = 0;
 
-    /** 真实样本：笔趣阁19 的 exploreUrl 原文（离线可求值，模板字符串拼 /xclass/）。 */
     private static final String BQG19_EXPLORE_URL =
             "@js:s=[];t=[-1,1,.476,.298,.215,.165,.131];"
                     + "push=(t,u,x,y)=>s.push({title:t,url:u,style:{layout_flexBasisPercent:x,layout_flexGrow:1}});"
@@ -34,7 +22,6 @@ public class ExploreKindsTest {
                     + ".map((s,i)=>push(s,`/xclass/${i+1}/{{page}}.html`,t[4]));"
                     + "push(\"全本\",\"/quanben.html\",t[4]);JSON.stringify(s);";
 
-    /** 真实样本：八一中文5 的 exploreUrl 原文（含 url=null 的分组标题行，应跳过）。 */
     private static final String BAYI5_EXPLORE_URL =
             "@js:s=[];t=[-1,1,.4,.25,.2,.15,.12,.1,.08,.07];"
                     + "push=(t,u,x,y)=>s.push({title:t,url:u,style:{layout_flexBasisPercent:x,layout_flexGrow:1}});"
@@ -45,7 +32,6 @@ public class ExploreKindsTest {
                     + "push(\"完本\",null,t[1]);push(\"全部\",\"/quanben\"+u,t[4]);"
                     + "a.map((s,i)=>push(s,`/${i+1}/quanben`+u,t[4]));JSON.stringify(s);";
 
-    /** 真实样本：磨铁中文文本形态分类行里的 kind url（带 ,{...} POST 选项后缀）。 */
     private static final String MOTIE_KIND_URL =
             "http://api.motie.com/freeapp/1/category/detail,"
                     + "{\"method\": \"POST\",\"body\": \"pageNo={{page}}&sortId=101&pageSize=10&finish=0&group=1&\"}";
@@ -66,10 +52,6 @@ public class ExploreKindsTest {
             System.exit(1);
         }
     }
-
-    // ------------------------------------------------------------------
-    // 真实 JS 型 exploreUrl 样本（离线求值）
-    // ------------------------------------------------------------------
 
     private static void testRealJsSamples() {
         BookSource bqg = BookSource.parse("{\"bookSourceUrl\":\"http://m.xinbqg.info/\","
@@ -101,10 +83,6 @@ public class ExploreKindsTest {
         check("八一中文5 分组标题行（url=null）未生成分类", !anyNullTitle);
     }
 
-    // ------------------------------------------------------------------
-    // source.key 绑定
-    // ------------------------------------------------------------------
-
     private static void testSourceKey() {
         BookSource src = BookSource.parse("{\"bookSourceUrl\":\"https://wap.bequw.com\","
                 + "\"bookSourceName\":\"key合成源\","
@@ -119,10 +97,6 @@ public class ExploreKindsTest {
         checkEq("@js:source.key 直接求值", "https://wap.bequw.com",
                 AnalyzeRule.getString(new RuleContext(src), doc, "@js:source.key"));
     }
-
-    // ------------------------------------------------------------------
-    // JS 失败不造假分类
-    // ------------------------------------------------------------------
 
     private static void testJsFailureNoFakeKind() {
         BookSource boom = BookSource.parse("{\"bookSourceUrl\":\"https://bad.example.com\","
@@ -144,7 +118,6 @@ public class ExploreKindsTest {
                 + "\"exploreUrl\":\"<js>throw new Error('x')</js>\"}");
         check("<js> 抛异常 → 空分类", SourceEngine.exploreKinds(jsTag).isEmpty());
 
-        // JS 返回单个普通 URL 字符串：作为一个真实分类保留（不是失败回退原文）
         BookSource single = BookSource.parse("{\"bookSourceUrl\":\"https://one.example.com\","
                 + "\"bookSourceName\":\"JS单URL源\","
                 + "\"exploreUrl\":\"@js:'https://one.example.com/list/{{page}}.html'\"}");
@@ -154,12 +127,8 @@ public class ExploreKindsTest {
                 kinds.isEmpty() ? "" : kinds.get(0).url);
     }
 
-    // ------------------------------------------------------------------
-    // 文本形态
-    // ------------------------------------------------------------------
-
     private static void testTextForms() {
-        // 每行「标题::url」（创世中文 / 黑岩阅读形态）
+
         BookSource lines = BookSource.parse("{\"bookSourceUrl\":\"http://chuangshi.qq.com\","
                 + "\"bookSourceName\":\"文本行源\",\"exploreUrl\":"
                 + "\"最近更新::http://chuangshi.qq.com/bk/x/p/{{page}}.html\\n"
@@ -172,7 +141,6 @@ public class ExploreKindsTest {
         checkEq("文本行分类 URL 保留 {{page}}", "http://chuangshi.qq.com/bk/xh/p/{{page}}.html",
                 k1.size() < 2 ? "" : k1.get(1).url);
 
-        // && 分隔（创国漫吧形态：单行 && 串联）
         List<SourceEngine.ExploreKind> k2 = SourceEngine.parseKindsText(
                 "日本::http://www.guoman8.cc/list/area-jp-p-{{page}}"
                         + "&&港台::http://www.guoman8.cc/list/area-tw-p-{{page}}"
@@ -180,7 +148,6 @@ public class ExploreKindsTest {
         check("&& 形态解析出 3 个分类", k2.size() == 3);
         checkEq("&& 形态第二分类标题", "港台", k2.size() < 2 ? "" : k2.get(1).title);
 
-        // && 与换行混排（笔趣阁131 形态：每行以 && 结尾）
         List<SourceEngine.ExploreKind> k3 = SourceEngine.parseKindsText(
                 "玄幻::https://www.biquge7.top/xh?page={{page}}&&\n"
                         + "修真::https://www.biquge7.top/xz?page={{page}}&&\n"
@@ -188,29 +155,22 @@ public class ExploreKindsTest {
         check("&&+换行混排解析出 3 个分类", k3.size() == 3);
         checkEq("&&+换行混排末分类标题", "都市", k3.size() < 3 ? "" : k3.get(2).title);
 
-        // 纯 url 行（无标题）
         List<SourceEngine.ExploreKind> k4 = SourceEngine.parseKindsText(
                 "http://a.example.com/1\nhttp://a.example.com/2");
         check("纯 url 行解析出 2 个分类", k4.size() == 2);
         checkEq("纯 url 行标题缺省「全部」", "全部", k4.isEmpty() ? "" : k4.get(0).title);
 
-        // URL 查询串里的 && 不被误拆（无 :: 时只按行拆）
         List<SourceEngine.ExploreKind> k5 = SourceEngine.parseKindsText(
                 "http://a.example.com/list?x=1&&y=2");
         check("无 :: 时 URL 内 && 不误拆", k5.size() == 1);
         checkEq("无 :: 时 URL 完整保留", "http://a.example.com/list?x=1&&y=2",
                 k5.isEmpty() ? "" : k5.get(0).url);
 
-        // 文本行里的 kind url 带 ,{...} 后缀：后缀原样保留（含 body 里的 :: 不误切）
         List<SourceEngine.ExploreKind> k6 = SourceEngine.parseKindsText(
                 "现代都市::" + MOTIE_KIND_URL);
         check("带后缀文本行解析出 1 个分类", k6.size() == 1);
         checkEq("带后缀 kind url 完整保留", MOTIE_KIND_URL, k6.isEmpty() ? "" : k6.get(0).url);
     }
-
-    // ------------------------------------------------------------------
-    // JSON 数组含 null / 空 url
-    // ------------------------------------------------------------------
 
     private static void testJsonNullUrl() {
         BookSource src = BookSource.parse("{\"bookSourceUrl\":\"https://n.example.com\","
@@ -223,10 +183,6 @@ public class ExploreKindsTest {
         check("JSON 数组 null/空 url 跳过后剩 2 个分类", kinds.size() == 2);
         checkEq("JSON 数组首个有效分类", "玄幻", kinds.isEmpty() ? "" : kinds.get(0).title);
     }
-
-    // ------------------------------------------------------------------
-    // ruleExplore 回退 ruleSearch
-    // ------------------------------------------------------------------
 
     private static void testRuleFallback() {
         BookSource noExplore = BookSource.parse("{\"bookSourceUrl\":\"https://f.example.com\","
@@ -256,10 +212,6 @@ public class ExploreKindsTest {
                 SourceEngine.effectiveExploreRule(null) == null);
     }
 
-    // ------------------------------------------------------------------
-    // kind.url 处理：后缀 / JS 形态 / 相对地址 / buildListRequest
-    // ------------------------------------------------------------------
-
     private static void testKindUrlHandling() {
         checkEq("相对 kind.url 正常 resolve", "https://m.example.com/xh/{{page}}.html",
                 SourceEngine.resolveKindUrl("https://m.example.com", "/xh/{{page}}.html"));
@@ -274,7 +226,6 @@ public class ExploreKindsTest {
                 SourceEngine.resolveKindUrl("https://m.example.com",
                         "https://x.example.com/<js>page</js>"));
 
-        // 真实后缀样本（磨铁）：buildListRequest 拆出 POST 与 body 里的 {{page}}
         BookSource motie = BookSource.parse("{\"bookSourceUrl\":\"http://api.motie.com\","
                 + "\"bookSourceName\":\"磨铁合成源\",\"ruleSearch\":{}}");
         RuleContext ctx = new RuleContext(motie);
@@ -287,7 +238,6 @@ public class ExploreKindsTest {
         checkEq("后缀模板 body 的 {{page}} 已替换",
                 "pageNo=2&sortId=101&pageSize=10&finish=0&group=1&", spec.body);
 
-        // 相对地址 + 后缀全链路：resolveKindUrl → buildListRequest
         RuleContext ctx2 = new RuleContext(motie);
         ctx2.baseUrl = "http://api.motie.com";
         String template = SourceEngine.resolveKindUrl(ctx2.baseUrl,
@@ -297,10 +247,6 @@ public class ExploreKindsTest {
         checkEq("相对+后缀全链路 URL", "http://api.motie.com/store?page=3", spec2.url);
         checkEq("相对+后缀全链路方法", "GET", spec2.method);
     }
-
-    // ------------------------------------------------------------------
-    // 真实数据：全量统计（只打印）+ 夹具解析（断言）
-    // ------------------------------------------------------------------
 
     private static void testRealData() throws Exception {
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
@@ -345,7 +291,7 @@ public class ExploreKindsTest {
             }
             if (isJs && (eu.contains("java.ajax") || eu.contains("java.connect")
                     || eu.contains("java.get(") || eu.contains("java.post"))) {
-                // 联网型 JS：统计时不求值（会发真实请求、耗时不可控），单独计数
+
                 jsNetworkSkipped++;
                 continue;
             }
@@ -372,7 +318,6 @@ public class ExploreKindsTest {
         fixtureCheck(all, dir, "book-large", "explore_qq.html", false);
     }
 
-    /** 用真实源的 ruleExplore 对夹具 HTML 跑 AnalyzeRule.getElements，断言条目数 >= 5。 */
     private static void fixtureCheck(List<BookSource> all, Path dir, String bookListMark,
                                        String fileName, boolean checkName) throws Exception {
         Path htmlPath = dir.resolve(fileName);
@@ -407,8 +352,6 @@ public class ExploreKindsTest {
             check(fileName + " 首条书名非空", !name.isEmpty());
         }
     }
-
-    // ------------------------------------------------------------------
 
     private static void check(String label, boolean ok) {
         if (ok) {

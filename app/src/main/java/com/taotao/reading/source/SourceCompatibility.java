@@ -9,7 +9,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 书源导入兼容体检：只提示，不阻止导入。 */
 public final class SourceCompatibility {
 
     private static final Pattern JAVA_CALL =

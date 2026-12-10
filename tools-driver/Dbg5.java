@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
-/** Dbg5 <sources.json> <index> <url> — fetchPage 原始响应落盘 /tmp/dbg/mdex-engine-body.json */
 public final class Dbg5 {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

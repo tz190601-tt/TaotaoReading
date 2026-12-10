@@ -7,13 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * v2.3.16 漫画根治 D 包第 3 件回归：真机四环健康统计的纯逻辑——
- * 记账（成功清零连续失败）、失败分型（与 A3 的 EMPTY/INVALID/
- * 网络口径对齐）、序列化往返、不健康判定、换源候选健康排序、
- * 搜索结果健康折叠，及引擎观察者钩子的旁路契约（观察者抛异常
- * 不得带崩抓取出口）。
- */
 public final class SourceStatsTest {
 
     private static int failures = 0;
@@ -39,7 +32,7 @@ public final class SourceStatsTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // ---------- 记账口径 ----------
+
         SourceStats.Record r = new SourceStats.Record();
         check("新记录无数据", !r.hasData());
         r.record(SourceStats.Ring.CONTENT, false, SourceStats.FailKind.INVALID, 100L);
@@ -60,7 +53,6 @@ public final class SourceStatsTest {
         check("正文无记录退目录环", Math.abs(tocOnly.contentScore() - 0.5) < 1e-9);
         check("全无记录中性分", Math.abs(new SourceStats.Record().contentScore() - 0.5) < 1e-9);
 
-        // ---------- 失败分型 ----------
         check("null 异常为 NONE", SourceStats.classify(null) == SourceStats.FailKind.NONE);
         check("EMPTY 分型", SourceStats.classify(SourceEngine.emptyData("x"))
                 == SourceStats.FailKind.EMPTY);
@@ -80,7 +72,6 @@ public final class SourceStatsTest {
                 new SourceEngine.LoginRequiredException(loginSrc, "搜索", 401))
                 == SourceStats.FailKind.OTHER);
 
-        // ---------- 序列化往返 ----------
         SourceStats.Record orig = new SourceStats.Record();
         orig.record(SourceStats.Ring.SEARCH, true, null, 111L);
         orig.record(SourceStats.Ring.TOC, false, SourceStats.FailKind.EMPTY, 222L);
@@ -97,7 +88,6 @@ public final class SourceStatsTest {
                 && !SourceStats.parse(null).hasData() && !SourceStats.parse("").hasData());
         check("null 记录序列化可回读", !SourceStats.parse(SourceStats.serialize(null)).hasData());
 
-        // ---------- 不健康判定 ----------
         check("正文连败 2 次不判", !SourceStats.isUnhealthy(
                 recordWith(SourceStats.Ring.CONTENT, 2)));
         check("正文连败 3 次判不健康", SourceStats.isUnhealthy(
@@ -111,7 +101,6 @@ public final class SourceStatsTest {
         recovered.record(SourceStats.Ring.CONTENT, true, null, 9999L);
         check("成功后恢复健康", !SourceStats.isUnhealthy(recovered));
 
-        // ---------- 换源候选健康排序 ----------
         SearchBook bBad = new SearchBook();
         bBad.name = "火影忍者";
         bBad.sourceUrl = "https://bad.example";
@@ -136,7 +125,6 @@ public final class SourceStatsTest {
         check("健康分高者优先于无记录", cands.get(0).book == bGood
                 && cands.get(1).book == bNew);
 
-        // ---------- 搜索折叠 ----------
         SearchBook r1 = new SearchBook();
         r1.name = "甲";
         r1.sourceUrl = "https://good.example";
@@ -155,7 +143,6 @@ public final class SourceStatsTest {
         int demoted2 = SourceStats.demoteUnhealthy(results, new HashMap<String, SourceStats.Record>());
         check("无统计时不折叠且清标记", demoted2 == 0 && !r2.healthDemoted);
 
-        // ---------- 引擎观察者旁路契约 ----------
         final List<String> seen = new ArrayList<String>();
         SourceEngine.setFetchObserver((url, ring, success, kind) ->
                 seen.add(url + "|" + ring + "|" + success + "|" + kind));

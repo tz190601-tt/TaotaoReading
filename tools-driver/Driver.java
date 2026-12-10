@@ -9,10 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
-/**
- * 离线四环驱动（审计/复核专用，不进 APK）：分类/搜索/目录/正文逐环打印计数与样本。
- * 用法: Driver <sources.json> <源名> <关键词> [章节序号]
- */
 public final class Driver {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
@@ -31,7 +27,6 @@ public final class Driver {
         if (src == null) { System.out.println("SOURCE_NOT_FOUND " + want); return; }
         System.out.println("== " + src.bookSourceName + " (" + src.bookSourceUrl + ") type=" + src.bookSourceType);
 
-        // 分类环
         SearchBook book = null;
         try {
             List<SourceEngine.ExploreKind> kinds = SourceEngine.exploreKinds(src);
@@ -53,7 +48,6 @@ public final class Driver {
             System.out.println("KINDS_ERR " + brief(t));
         }
 
-        // 搜索环
         try {
             List<SearchBook> rs = SourceEngine.search(src, keyword);
             System.out.println("SEARCH " + rs.size());
@@ -67,7 +61,6 @@ public final class Driver {
 
         if (book == null) { System.out.println("NO_BOOK_STOP"); return; }
 
-        // 详情/目录环
         List<TocItem> toc = null;
         try {
             BookDetail d = SourceEngine.fetchDetail(src, book);
@@ -84,7 +77,6 @@ public final class Driver {
         }
         if (toc == null || toc.isEmpty()) { System.out.println("NO_TOC_STOP"); return; }
 
-        // 正文环
         try {
             TocItem ch = toc.get(Math.min(chapterIdx, toc.size() - 1));
             System.out.println("CHAPTER " + ch.title + " | " + ch.url);
@@ -96,7 +88,6 @@ public final class Driver {
         }
     }
 
-    /** 关键词以 UTF-8 hex 传入，绕开 shell/JVM 传参的中文编码破坏。 */
     private static String unhex(String s) {
         if (!s.matches("(?i)[0-9a-f]+") || s.length() % 2 != 0) return s;
         byte[] b = new byte[s.length() / 2];

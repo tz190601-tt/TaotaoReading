@@ -8,11 +8,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * v2.3.18 发现页展示划分回归：分类折叠（默认前 N / 展开全部 /
- * 藏起计数 / 开关必要性）与榜单分组（v2.3.19 小说/漫画分开，
- * 每组默认热门/最新/完结）。
- */
 public final class DiscoverSectionsTest {
 
     private static int failures = 0;
@@ -53,7 +48,7 @@ public final class DiscoverSectionsTest {
     }
 
     public static void main(String[] args) {
-        // ---- 折叠划分 ----
+
         List<Integer> novel = range(18);
         check("小说未展开只展示前 12",
                 DiscoverSections.visible(novel, DiscoverSections.NOVEL_LIMIT, false).size() == 12);
@@ -81,7 +76,6 @@ public final class DiscoverSectionsTest {
                 DiscoverSections.needsToggle(18, 12) && !DiscoverSections.needsToggle(12, 12)
                         && !DiscoverSections.needsToggle(0, 12));
 
-        // ---- 榜单分组（v2.3.19：小说/漫画分开） ----
         List<ExploreCategories.SourceKinds> sks = Arrays.asList(
                 kinds(source("文源", "https://a.example", 0),
                         "全部", "完结", "热门", "推荐", "最新", "连载"),

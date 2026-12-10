@@ -11,21 +11,11 @@ import com.taotao.reading.reader.ReaderActivity;
 import com.taotao.reading.source.BookSource;
 import com.taotao.reading.util.App;
 
-/**
- * 阅读入口分流（v2.1.0）：漫画书（来源书源 bookSourceType=2）进
- * {@link ComicReaderActivity}，其余（本地书、文字在线书）进原
- * {@link ReaderActivity}，两条线严格不串。
- *
- * <p>判定需要按 book.sourceUrl 查书源并解析 rawJson（DB 读 + JSON 解析），
- * 故统一在 IO 线程判定后回主线程启动 Activity；判定异常一律回退文字
- * 阅读器（与旧行为一致，不让漫画分流故障挡住正常读书）。</p>
- */
 public final class ReaderRouter {
 
     private ReaderRouter() {
     }
 
-    /** 按 Book 对象分流打开。 */
     public static void open(final Context ctx, final Book book) {
         if (ctx == null || book == null) {
             return;
@@ -42,7 +32,6 @@ public final class ReaderRouter {
         });
     }
 
-    /** 按 bookId 分流打开（详情页只有 id 的场景）。 */
     public static void open(final Context ctx, final long bookId) {
         App.io().execute(() -> {
             Book book = new BookDao(ctx).get(bookId);

@@ -26,54 +26,36 @@ import com.taotao.reading.glass.blur.BlurView;
 import com.taotao.reading.glass.blur.BlurViewFacade;
 import com.taotao.reading.ui.Icons;
 
-/**
- * 悬浮胶囊底部导航栏（液态玻璃「背景模糊」档）。
- *
- * <p>结构（自下而上）：BlurView（圆角裁剪，采样背后内容模糊）→ 描边/高光覆盖层 →
- * 内容层（选中指示器胶囊 + Tab 项行）。材质可切换：materialBlur=false 时关闭模糊，
- * 改用 {@link GlassHelper#glassBackground(boolean, float)} 的半透明自绘背景兜底。</p>
- *
- * <p>交互：点击切换、水平拖拽指示器跟手（拖动时放大 1.06）、松手弹簧吸附到最近 Tab。
- * 弹簧为手写物理积分（stiffness≈380、dampingRatio≈0.78），无 AndroidX 依赖。</p>
- *
- * <p>高度固定 {@link #HEIGHT_DP}dp；左右/底部边距由调用方在布局时按定版值设置
- * （左右 16dp、底部 = 手势 inset + 12dp）。</p>
- */
 public class GlassTabBar extends FrameLayout {
 
-    /** 栏高（dp），定版值。 */
     public static final int HEIGHT_DP = 60;
 
     private static final int INDICATOR_HEIGHT_DP = 42;
     private static final int ICON_SIZE_DP = 24;
-    private static final float LABEL_SIZE_SP = 11.5f; // 对齐 Design.TEXT_CAPTION 字阶（底栏标签）
-    /** 指示器距 Tab 项两侧的内缩（总 12dp，即每侧 6dp）。 */
+    private static final float LABEL_SIZE_SP = 11.5f;
+
     private static final int INDICATOR_INSET_DP = 6;
-    /** 内容行左右内边距。 */
+
     private static final int CONTENT_PADDING_DP = 6;
 
-    // 选中/未选文字与图标色（定版：选中 #1A1A1A/#FFFFFF，未选同色 55%）
     private static final int COLOR_SELECTED_LIGHT = 0xFF1A1A1A;
     private static final int COLOR_SELECTED_DARK = 0xFFFFFFFF;
     private static final int COLOR_UNSELECTED_LIGHT = 0x8C1A1A1A;
     private static final int COLOR_UNSELECTED_DARK = 0x8CFFFFFF;
-    // 指示器 tint：浅色黑 9% / 深色白 10%
+
     private static final int INDICATOR_TINT_LIGHT = 0x17000000;
     private static final int INDICATOR_TINT_DARK = 0x1AFFFFFF;
 
-    // 弹簧参数（定版）
     private static final float SPRING_STIFFNESS = 380f;
     private static final float SPRING_DAMPING_RATIO = 0.78f;
     private static final float DRAG_SCALE = 1.06f;
 
-    /** Tab 选中回调（仅用户交互触发，程序化 setSelected 不触发）。 */
     public interface OnTabSelectedListener {
         void onTabSelected(int index);
     }
 
     private final BlurView blurView;
-    // v2.2.0 液态玻璃层（仅 API 33+ 创建）：采样折射层 + AGSL 高光层，
-    // 位于 blurView 之上、描边层之下；未接管时 GONE，blurView 照常工作
+
     private final LiquidGlassView liquidView;
     private final LiquidHighlightView highlightView;
     private boolean liquidActive;
@@ -95,13 +77,11 @@ public class GlassTabBar extends FrameLayout {
     private int selectedIndex = -1;
     private OnTabSelectedListener listener;
 
-    // 布局几何（px），onSizeChanged 后有效
     private float itemWidth;
     private float indicatorWidth;
-    private float indicatorBaseLeft; // 指示器 translationX=0 时的左边缘（第 0 项位置）
+    private float indicatorBaseLeft;
 
-    // 弹簧状态
-    private float springX;          // 指示器当前左边缘（px，与 translationX 同基准）
+    private float springX;
     private float springVelocity;
     private float springTarget;
     private boolean springRunning;
@@ -119,13 +99,11 @@ public class GlassTabBar extends FrameLayout {
         }
     };
 
-    // 拖拽状态
     private final int touchSlop;
     private float downX;
     private boolean dragging;
     private ValueAnimator scaleAnimator;
 
-    // 图标点击跳动（v1.0.8）：同一时刻只跑一个，新动画先 cancel 旧的防叠加错乱
     private ValueAnimator bounceAnimator;
     private ImageView bouncingIcon;
 
@@ -134,14 +112,6 @@ public class GlassTabBar extends FrameLayout {
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setClickable(true);
 
-        // 自身圆角轮廓 + 统一裁剪：v2.3.14 真机反馈底栏圆角外多出四个角
-        // 阴影——来源有二：①旧版 elevation 10dp 投影由父容器在栏身后按
-        // outline 绘制、不受子层裁剪约束；②液态层 RenderEffect 的模糊会在
-        // 图层合成阶段把颜色向四角三角区渗出，而本栏此前未开 clipToOutline、
-        // 父轮廓不裁子层，无人兜底。修法：elevation 归零去掉投影（栏靠描边/
-        // 高光定形），并 setClipToOutline(true) 复用胶囊 outline 把全部子层
-        // 的最终绘制统一裁进轮廓。子层采的是 BlurTarget/backdrop 源（输入），
-        // 裁剪只作用于本栏输出，不影响采样。
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -152,7 +122,6 @@ public class GlassTabBar extends FrameLayout {
         setClipToOutline(true);
         setElevation(0);
 
-        // 底层：BlurView，圆角裁剪（圆角 = 高度/2）
         blurView = new BlurView(context);
         blurView.setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -164,7 +133,6 @@ public class GlassTabBar extends FrameLayout {
         blurView.setClipToOutline(true);
         addView(blurView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // v2.2.0：液态玻璃两层（API 33+ 才创建，低版本恒为 null 走 BlurView）
         if (GlassHelper.liquidSupported()) {
             liquidView = new LiquidGlassView(context);
             liquidView.setVisibility(GONE);
@@ -177,12 +145,10 @@ public class GlassTabBar extends FrameLayout {
             highlightView = null;
         }
 
-        // 中层：高光 + 渐变描边覆盖层（不拦截触摸）
         borderView = new View(context);
         borderView.setClickable(false);
         addView(borderView, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // 上层：内容层（指示器 + Tab 行）
         contentLayer = new FrameLayout(context);
         addView(contentLayer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -204,15 +170,6 @@ public class GlassTabBar extends FrameLayout {
                 new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
-    // ------------------------------------------------------------- 公开 API
-
-    /**
-     * 绑定模糊目标并应用材质。重复调用安全（主题/材质切换时可再调用，或用 setDarkMode）。
-     *
-     * @param target       被模糊的内容层（可为 null：此时仅能用半透明档外观）
-     * @param darkMode     是否深色模式
-     * @param materialBlur true=实时背景模糊；false=半透明材质（关模糊 + 自绘玻璃背景）
-     */
     public void setup(BlurTarget target, boolean darkMode, boolean materialBlur) {
         this.darkMode = darkMode;
         this.materialBlur = materialBlur;
@@ -220,12 +177,10 @@ public class GlassTabBar extends FrameLayout {
         facade = GlassHelper.setupBlur(blurView, target, darkMode, materialBlur);
         if (facade != null && materialBlur) {
             try {
-                // v2.3.12 UI 统一：主页底栏模糊半径对齐 tao 已确认的标杆配方
-                // （阅读器菜单栏/弹窗的 GlassHelper.DIALOG_BLUR_RADIUS_DP=36dp）；
-                // setupBlur 的全局定版 20f 只供其他玻璃面，本栏不再单独漂移。
+
                 facade.setBlurRadius(GlassHelper.DIALOG_BLUR_RADIUS_DP);
             } catch (Throwable ignored) {
-                // controller 失效时忽略，退回全局定版外观
+
             }
         }
         updateLiquid(target);
@@ -233,10 +188,6 @@ public class GlassTabBar extends FrameLayout {
         refreshThemeColors();
     }
 
-    /**
-     * v2.2.0：API 33+ 且模糊档时由液态层接管采样（blurView 隐藏，
-     * 其 facade 同步关模糊防双重绘制）；否则液态层隐藏、blurView 照常。
-     */
     private void updateLiquid(BlurTarget target) {
         boolean want = materialBlur && target != null && liquidView != null;
         liquidActive = want;
@@ -245,7 +196,7 @@ public class GlassTabBar extends FrameLayout {
         }
         if (want) {
             liquidView.setBackdropSource(target);
-            // v2.3.12 UI 统一：液态路径模糊半径同样对齐标杆配方 36dp
+
             liquidView.setBlurRadiusPx(GlassHelper.DIALOG_BLUR_RADIUS_DP
                     * getContext().getResources().getDisplayMetrics().density);
             float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
@@ -258,7 +209,7 @@ public class GlassTabBar extends FrameLayout {
                     facade.setBlurEnabled(false);
                     facade.setOverlayColor(0x00000000);
                 } catch (Throwable ignored) {
-                    // controller 失效时忽略，液态层已接管采样
+
                 }
             }
         } else {
@@ -267,14 +218,10 @@ public class GlassTabBar extends FrameLayout {
         }
     }
 
-    /** 当前是否由液态玻璃层接管采样（供验收/排查）。 */
     public boolean isLiquidActive() {
         return liquidActive;
     }
 
-    /**
-     * 设置 Tab 项（定版 4 项）。icons 可为 null 或长度不足，缺失处只显示文字。
-     */
     public void setTabs(String[] labels, Drawable[] icons) {
         this.labels = labels != null ? labels : new String[0];
         int count = this.labels.length;
@@ -350,18 +297,13 @@ public class GlassTabBar extends FrameLayout {
         }
         refreshTabAccessibility();
         refreshThemeColors();
-        // 宽度可能未定，等 onSizeChanged 里统一摆放指示器
+
         if (getWidth() > 0) {
             computeGeometry();
             snapIndicatorToSelected();
         }
     }
 
-    /**
-     * 程序化设置选中项（不触发回调）。
-     *
-     * @param animate true 时指示器弹簧滑动过去；尺寸未定或无动画时直接吸附
-     */
     public void setSelected(int index, boolean animate) {
         if (index < 0 || index >= tabItems.length) {
             return;
@@ -370,7 +312,7 @@ public class GlassTabBar extends FrameLayout {
         refreshTabAccessibility();
         refreshThemeColors();
         if (itemWidth <= 0) {
-            return; // 等布局完成由 onSizeChanged 摆放
+            return;
         }
         if (animate) {
             startSpring(indicatorLeftFor(index));
@@ -381,7 +323,6 @@ public class GlassTabBar extends FrameLayout {
         }
     }
 
-    /** 当前选中项下标；无 Tab 时返回 -1。 */
     public int getSelected() {
         return selectedIndex;
     }
@@ -390,7 +331,6 @@ public class GlassTabBar extends FrameLayout {
         this.listener = l;
     }
 
-    /** 主题切换：重绘 overlay/tint、指示器与文字图标色。 */
     public void setDarkMode(boolean dark) {
         if (this.darkMode == dark && setupDone) {
             refreshThemeColors();
@@ -401,19 +341,17 @@ public class GlassTabBar extends FrameLayout {
             try {
                 facade.setOverlayColor(GlassHelper.overlayColor(dark));
             } catch (Throwable ignored) {
-                // controller 已失效时忽略，背景兜底仍生效
+
             }
         }
         applyMaterial();
         refreshThemeColors();
     }
 
-    // ------------------------------------------------------------- 材质/主题
-
     private void applyMaterial() {
         float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
         if (liquidActive) {
-            // v2.2.0：液态层接管——blurView 隐藏且保持关模糊，圆角同步给两层
+
             blurView.setVisibility(INVISIBLE);
             blurView.setBackground(null);
             if (liquidView != null) {
@@ -425,7 +363,7 @@ public class GlassTabBar extends FrameLayout {
             if (materialBlur) {
                 blurView.setBackground(null);
             } else {
-                // 半透明档：BlurView 已被 setupBlur 关模糊，改用自绘玻璃背景呈现 tint
+
                 blurView.setBackground(GlassHelper.glassBackground(darkMode, radius));
             }
         }
@@ -437,13 +375,13 @@ public class GlassTabBar extends FrameLayout {
                     facade.setOverlayColor(0x00000000);
                 }
             } catch (Throwable ignored) {
-                // 忽略：外观由 background 兜底
+
             }
         }
     }
 
     private void refreshThemeColors() {
-        // 主题覆盖（Design.apply 写入 GlassHelper）优先于定版黑白
+
         indicatorDrawable.setColor(GlassHelper.tabIndicatorTint != 0
                 ? GlassHelper.tabIndicatorTint
                 : (darkMode ? INDICATOR_TINT_DARK : INDICATOR_TINT_LIGHT));
@@ -457,7 +395,7 @@ public class GlassTabBar extends FrameLayout {
             int color = i == selectedIndex ? selected : unselected;
             if (tabLabels[i] != null) {
                 tabLabels[i].setTextColor(color);
-                // v2.0.0：选中态标签加粗，与未选中态拉开层级（仅字重，不改文案/行为）
+
                 tabLabels[i].setTypeface(i == selectedIndex
                         ? android.graphics.Typeface.DEFAULT_BOLD
                         : android.graphics.Typeface.DEFAULT);
@@ -467,8 +405,6 @@ public class GlassTabBar extends FrameLayout {
             }
         }
     }
-
-    // ------------------------------------------------------------- 布局
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -487,12 +423,11 @@ public class GlassTabBar extends FrameLayout {
         blurView.invalidateOutline();
         invalidateOutline();
         computeGeometry();
-        applyMaterial(); // 圆角 = 高度/2，随尺寸刷新背景与描边
+        applyMaterial();
         if (!springRunning && !dragging) {
             snapIndicatorToSelected();
         } else if (springRunning && selectedIndex >= 0 && itemWidth > 0) {
-            // 1.0 审查修复：弹簧运行中尺寸变化（如旋转）时目标仍是旧几何位置，
-            // 指示器会停在错位处；按新几何重算当前选中项的目标
+
             springTarget = indicatorLeftFor(selectedIndex);
         }
     }
@@ -516,7 +451,6 @@ public class GlassTabBar extends FrameLayout {
         }
     }
 
-    /** 第 index 项对应的指示器左边缘（translationX 基准，与 springX 同坐标系）。 */
     private float indicatorLeftFor(int index) {
         return indicatorBaseLeft + index * itemWidth;
     }
@@ -534,8 +468,6 @@ public class GlassTabBar extends FrameLayout {
         springVelocity = 0f;
         applyIndicatorX(springX);
     }
-
-    // ------------------------------------------------------------- 弹簧动画（手写物理积分）
 
     private void startSpring(float targetX) {
         springTarget = targetX;
@@ -562,9 +494,9 @@ public class GlassTabBar extends FrameLayout {
             return;
         }
         if (dt > 0.05f) {
-            dt = 0.05f; // 卡顿/切后台回来时钳制步长，防积分爆炸
+            dt = 0.05f;
         }
-        // 半隐式欧拉 + 子步进（≤1/240s），保证 stiffness 380 下稳定
+
         float damping = 2f * SPRING_DAMPING_RATIO * (float) Math.sqrt(SPRING_STIFFNESS);
         int steps = Math.max(1, (int) Math.ceil(dt / (1f / 240f)));
         float h = dt / steps;
@@ -573,8 +505,7 @@ public class GlassTabBar extends FrameLayout {
             springVelocity += accel * h;
             springX += springVelocity * h;
         }
-        // 数值自检：任何一帧算出 NaN/Inf（异常步长或外部改写状态）立即吸附到目标收尾，
-        // 避免指示器永久消失且弹簧永不收敛
+
         if (Float.isNaN(springX) || Float.isInfinite(springX)
                 || Float.isNaN(springVelocity) || Float.isInfinite(springVelocity)) {
             springX = springTarget;
@@ -584,7 +515,7 @@ public class GlassTabBar extends FrameLayout {
             return;
         }
         applyIndicatorX(springX);
-        // 收敛判定：位置与速度都足够小则吸附结束
+
         if (Math.abs(springX - springTarget) < 0.5f && Math.abs(springVelocity) < 12f) {
             springX = springTarget;
             springVelocity = 0f;
@@ -608,8 +539,6 @@ public class GlassTabBar extends FrameLayout {
         scaleAnimator.start();
     }
 
-    // ------------------------------------------------------------- 触摸：点击 + 拖拽跟手
-
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (tabItems.length == 0 || itemWidth <= 0) {
@@ -631,7 +560,7 @@ public class GlassTabBar extends FrameLayout {
                     }
                 }
                 if (dragging) {
-                    // 指示器中心跟手，钳制在首/末项中心之间
+
                     float center = clamp(x,
                             indicatorBaseLeft + indicatorWidth / 2f,
                             indicatorLeftFor(tabItems.length - 1) + indicatorWidth / 2f);
@@ -650,16 +579,13 @@ public class GlassTabBar extends FrameLayout {
                 }
                 animateIndicatorScale(1f);
                 if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    // v2.0.1：CANCEL 是手势被系统取消（父容器拦截/来电/窗口
-                    // 失焦），不是用户点选——原先与 UP 合并走 commitSelection
-                    // 会误切 Tab 并触发切页回调。回滚语义：弹簧归位到当前
-                    // 选中项，不提交、不回调、不 performClick
+
                     startSpring(indicatorLeftFor(selectedIndex));
                     return true;
                 }
                 int target;
                 if (wasDragging) {
-                    // 吸附到指示器中心最近的 Tab
+
                     float center = springX + indicatorWidth / 2f;
                     target = Math.round((center - indicatorWidth / 2f - indicatorBaseLeft) / itemWidth);
                 } else {
@@ -689,7 +615,6 @@ public class GlassTabBar extends FrameLayout {
         return clampInt(idx, 0, tabItems.length - 1);
     }
 
-    /** 被点图标跳动一次（曲线见 TabIconBounce）；快速连点先 cancel 旧动画并复位旧图标。 */
     private void bounceIcon(int index) {
         if (index < 0 || index >= tabIcons.length) {
             return;
@@ -729,7 +654,6 @@ public class GlassTabBar extends FrameLayout {
         bounceAnimator.start();
     }
 
-    /** 用户交互提交选中：弹簧归位 + 图标跳动 + 变化时触觉反馈与回调。 */
     private void commitSelection(int index, boolean haptic) {
         boolean changed = index != selectedIndex;
         selectedIndex = index;
@@ -742,7 +666,7 @@ public class GlassTabBar extends FrameLayout {
                 try {
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 } catch (Throwable ignored) {
-                    // 个别 ROM 无触觉实现时忽略
+
                 }
             }
             if (listener != null) {
@@ -761,8 +685,6 @@ public class GlassTabBar extends FrameLayout {
         }
     }
 
-    // ------------------------------------------------------------- 生命周期
-
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
@@ -771,8 +693,7 @@ public class GlassTabBar extends FrameLayout {
             scaleAnimator.cancel();
             scaleAnimator = null;
         }
-        // v2.0.1：缩放动画中途 detach 时复位指示器缩放（与下方 bounce 图标
-        // 的复位同口径）——原先停在取消瞬间的值，同实例 reattach 后可见变形
+
         indicator.setScaleX(1f);
         indicator.setScaleY(1f);
         if (bounceAnimator != null) {
@@ -787,8 +708,6 @@ public class GlassTabBar extends FrameLayout {
         dragging = false;
     }
 
-    // ------------------------------------------------------------- 工具
-
     private Drawable copyDrawable(Drawable src) {
         try {
             if (src.getConstantState() != null) {
@@ -796,7 +715,7 @@ public class GlassTabBar extends FrameLayout {
                 return copy != null ? copy.mutate() : src;
             }
         } catch (Throwable ignored) {
-            // 落到直接使用原 drawable
+
         }
         return src;
     }

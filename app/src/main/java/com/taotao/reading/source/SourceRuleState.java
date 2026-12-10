@@ -8,14 +8,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * 跨阶段书源变量：Legado 常在 ruleBookInfo.init 里 java.put，
- * 在目录或正文规则里再 java.get。状态按“书源 URL + 书籍 URL”隔离，
- * 只保留可安全长期存活的标量/小集合，最多 64 本书。
- */
 final class SourceRuleState {
 
     private static final int MAX_BOOKS = 64;
+
+    static final int MAX_TOTAL_ELEMENTS = 1000;
+    static final int MAX_STRING_CHARS = 64 * 1024;
+    static final int MAX_VARS = 128;
     private static final Map<String, Map<String, Object>> STATES =
             new LinkedHashMap<String, Map<String, Object>>(16, 0.75f, true) {
                 @Override
@@ -51,13 +50,28 @@ final class SourceRuleState {
         }
     }
 
-    /** 取某本书已存状态的副本（无则空表），供合并新变量后再 saveFrom。 */
     static Map<String, Object> snapshot(String key) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (key == null) return out;
         synchronized (STATES) {
             Map<String, Object> saved = STATES.get(key);
-            if (saved != null) out.putAll(saved);
+
+            if (saved != null) out.putAll(deepCopyMap(saved));
+        }
+        return out;
+    }
+
+    static Map<String, Object> deepCopyMap(Map<String, Object> vars) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (vars == null) return out;
+        int[] budget = {MAX_TOTAL_ELEMENTS};
+        for (Map.Entry<String, Object> e : vars.entrySet()) {
+            if (out.size() >= MAX_VARS || e.getKey() == null
+                    || e.getKey().length() > 256) {
+                continue;
+            }
+            Object copy = snapshot(e.getValue(), 4, budget);
+            if (copy != null) out.put(e.getKey(), copy);
         }
         return out;
     }
@@ -66,17 +80,13 @@ final class SourceRuleState {
         if (key == null || ctx == null) return;
         synchronized (STATES) {
             Map<String, Object> saved = STATES.get(key);
-            if (saved != null) ctx.vars.putAll(saved);
+            if (saved != null) ctx.vars.putAll(deepCopyMap(saved));
         }
     }
 
     static void saveFrom(String key, Map<String, Object> vars) {
         if (key == null || vars == null) return;
-        Map<String, Object> safe = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> e : vars.entrySet()) {
-            Object value = snapshot(e.getValue(), 2);
-            if (value != null) safe.put(e.getKey(), value);
-        }
+        Map<String, Object> safe = deepCopyMap(vars);
         synchronized (STATES) {
             STATES.put(key, safe);
         }
@@ -96,14 +106,16 @@ final class SourceRuleState {
         if (key == null || name == null) return null;
         synchronized (SOURCE_STATES) {
             Map<String, Object> vars = SOURCE_STATES.get(key);
-            return vars == null ? null : vars.get(name);
+            if (vars == null) return null;
+            Object v = vars.get(name);
+            return v == null ? null : snapshot(v, 4, new int[]{MAX_TOTAL_ELEMENTS});
         }
     }
 
     static void setSourceVariable(BookSource source, String name, Object value) {
         String key = sourceKey(source);
         if (key == null || name == null) return;
-        Object copy = snapshot(value, 2);
+        Object copy = snapshot(value, 4, new int[]{MAX_TOTAL_ELEMENTS});
         synchronized (SOURCE_STATES) {
             Map<String, Object> vars = SOURCE_STATES.get(key);
             if (vars == null) {
@@ -121,17 +133,22 @@ final class SourceRuleState {
         return key.isEmpty() ? null : key;
     }
 
-    /** 只持久化标量和浅层小集合；Element/Document 等页面对象不跨阶段持有。 */
-    private static Object snapshot(Object value, int depth) {
-        if (value == null || value instanceof String || value instanceof Number
+    private static Object snapshot(Object value, int depth, int[] budget) {
+        if (value == null || value instanceof Number
                 || value instanceof Boolean || value instanceof Character) {
             return value;
         }
-        if (depth <= 0) return null;
+        if (value instanceof String) {
+            String str = (String) value;
+            return str.length() > MAX_STRING_CHARS
+                    ? str.substring(0, MAX_STRING_CHARS) : str;
+        }
+        if (depth <= 0 || budget[0] <= 0) return null;
         if (value instanceof List) {
             List<Object> out = new ArrayList<>();
             for (Object item : (List<?>) value) {
-                Object copy = snapshot(item, depth - 1);
+                if (--budget[0] < 0) break;
+                Object copy = snapshot(item, depth - 1, budget);
                 if (copy != null) out.add(copy);
             }
             return out;
@@ -139,7 +156,8 @@ final class SourceRuleState {
         if (value instanceof Set) {
             Set<Object> out = new LinkedHashSet<>();
             for (Object item : (Set<?>) value) {
-                Object copy = snapshot(item, depth - 1);
+                if (--budget[0] < 0) break;
+                Object copy = snapshot(item, depth - 1, budget);
                 if (copy != null) out.add(copy);
             }
             return out;
@@ -147,7 +165,8 @@ final class SourceRuleState {
         if (value instanceof Map) {
             Map<String, Object> out = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
-                Object copy = snapshot(entry.getValue(), depth - 1);
+                if (--budget[0] < 0) break;
+                Object copy = snapshot(entry.getValue(), depth - 1, budget);
                 if (copy != null) out.put(String.valueOf(entry.getKey()), copy);
             }
             return out;

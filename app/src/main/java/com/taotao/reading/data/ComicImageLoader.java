@@ -16,33 +16,18 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
-/**
- * 漫画图片加载器（v2.1.0）：内存 LruCache + 磁盘 LRU 缓存 + 网络抓取。
- *
- * <p>口径：</p>
- * <ul>
- *   <li>内存缓存按字节计，上限取可用堆的 1/8（懒加载持有者初始化，
- *       避免类加载期触碰 Android 类，纯方法可独立做 JVM 自测）。</li>
- *   <li>磁盘缓存独立目录 {@code cacheDir/comic_images}，按 URL 哈希命名
- *       存<b>原始字节</b>（同一图可按不同目标宽度重复解码）；总量上限
- *       {@link #DISK_LIMIT_BYTES}（512MB），超限按最后修改时间从最旧淘汰。</li>
- *   <li>抓取并发上限 3（固定线程池）；网络失败带退避重试 2 次
- *       （v2.3.16，见 {@link #retryDelayMs}）。</li>
- *   <li>请求头透传：URL 带 Legado {@code ,{选项JSON}} 后缀时用
- *       {@link CharsetDecider#parseUrlOptions} 解析，headers（含 Referer /
- *       UA / Cookie）原样带上——漫画站防盗链主要靠这一层。</li>
- *   <li>长图防 OOM：解码先量原始尺寸再算采样率——按目标宽度采样之外，
- *       再以「单图解码像素 ≤ {@link #MAX_DECODE_PIXELS}、高 ≤
- *       {@link #MAX_DECODE_HEIGHT}」封顶（条漫长图整图解码必爆内存，
- *       宁可略降清晰度）。本地 file:// 与 data: URL 同样支持（前者供
- *       本地测试图，后者供个别内嵌图源）。</li>
- * </ul>
- */
 public final class ComicImageLoader {
 
     public interface Callback {
@@ -52,7 +37,7 @@ public final class ComicImageLoader {
     }
 
     public interface SizeCallback {
-        /** width/height 为原始像素尺寸；取不到时为 0。 */
+
         void onSize(String url, int width, int height);
     }
 
@@ -61,16 +46,130 @@ public final class ComicImageLoader {
     static final int MAX_DECODE_HEIGHT = 8192;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
     private static final String DIR_NAME = "comic_images";
+    private static final String DOWNLOAD_DIR_NAME = "comic_downloads";
 
-    /** 抓取/解码线程池：固定 3 线程即并发上限。 */
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(3, r -> {
-        Thread t = new Thread(r, "comic-image");
-        t.setDaemon(true);
-        return t;
-    });
+    static final int QUEUE_CAPACITY = 96;
 
-    /** 已探明的原始尺寸缓存（磁盘文件名 → [w,h]），有界 LRU（审查 L6：
-     *  原 ConcurrentHashMap 以完整 URL 为键只进不出、键含请求头选项）。 */
+    private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(
+            3, 3, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<Runnable>(QUEUE_CAPACITY),
+            r -> {
+                Thread t = new Thread(r, "comic-image");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
+
+    private interface Work<T> { T run(); }
+    private interface Done<T> { void onDone(T result); }
+
+    private static final class Waiter<T> {
+        final Object owner;
+        final Done<T> done;
+        Waiter(Object owner, Done<T> done) { this.owner = owner; this.done = done; }
+    }
+
+    private static final class Flight<T> {
+        final List<Waiter<T>> waiters = new ArrayList<Waiter<T>>();
+        Runnable queuedTask;
+        boolean started;
+    }
+
+    private static final Map<String, Flight<?>> FLIGHTS =
+            new ConcurrentHashMap<String, Flight<?>>();
+    private static final Set<Object> CANCELLED_OWNERS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Object, Boolean>()));
+
+    private static final Object[] FETCH_STRIPES = new Object[64];
+    static {
+        for (int i = 0; i < FETCH_STRIPES.length; i++) FETCH_STRIPES[i] = new Object();
+    }
+
+    private static Object fetchLock(String url) {
+        return FETCH_STRIPES[(diskFileName(url).hashCode() & 0x7fffffff) % FETCH_STRIPES.length];
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void submitCoalesced(final String key, final Object owner,
+                                            final Work<T> work, Done<T> done,
+                                            final T failureValue) {
+        final Flight<T> flight;
+        boolean leader;
+        synchronized (FLIGHTS) {
+            Flight<?> existing = FLIGHTS.get(key);
+            if (existing != null) {
+                flight = (Flight<T>) existing;
+                flight.waiters.add(new Waiter<T>(owner, done));
+                leader = false;
+            } else {
+                flight = new Flight<T>();
+                flight.waiters.add(new Waiter<T>(owner, done));
+                FLIGHTS.put(key, flight);
+                leader = true;
+            }
+        }
+        if (!leader) return;
+        Runnable task = new Runnable() {
+            @Override public void run() {
+                synchronized (FLIGHTS) { flight.started = true; }
+                T result;
+                try {
+                    result = work.run();
+                } catch (Throwable e) {
+                    result = failureValue;
+                }
+                List<Waiter<T>> waiters;
+                synchronized (FLIGHTS) {
+                    FLIGHTS.remove(key, flight);
+                    waiters = new ArrayList<Waiter<T>>(flight.waiters);
+                }
+                for (Waiter<T> w : waiters) {
+                    if (w.owner != null && CANCELLED_OWNERS.contains(w.owner)) continue;
+                    if (w.done != null) w.done.onDone(result);
+                }
+            }
+        };
+        synchronized (FLIGHTS) { flight.queuedTask = task; }
+        try {
+            POOL.execute(task);
+        } catch (RejectedExecutionException rejected) {
+            List<Waiter<T>> waiters;
+            synchronized (FLIGHTS) {
+                FLIGHTS.remove(key, flight);
+                waiters = new ArrayList<Waiter<T>>(flight.waiters);
+            }
+            for (Waiter<T> w : waiters) {
+                if (w.owner != null && CANCELLED_OWNERS.contains(w.owner)) continue;
+                if (w.done != null) w.done.onDone(failureValue);
+            }
+        }
+    }
+
+    public static void cancelOwner(Object owner) {
+        if (owner == null) return;
+        CANCELLED_OWNERS.add(owner);
+        synchronized (FLIGHTS) {
+            java.util.Iterator<Map.Entry<String, Flight<?>>> it =
+                    FLIGHTS.entrySet().iterator();
+            while (it.hasNext()) {
+                Flight<?> f = it.next().getValue();
+                boolean hasLiveWaiter = false;
+                for (Waiter<?> w : f.waiters) {
+                    if (w.owner != owner) { hasLiveWaiter = true; break; }
+                }
+                if (!hasLiveWaiter && !f.started && f.queuedTask != null) {
+                    if (POOL.remove(f.queuedTask)) {
+                        it.remove();
+                    }
+                }
+            }
+        }
+    }
+
+    static String storageDirName(boolean downloaded) {
+        return downloaded ? DOWNLOAD_DIR_NAME : DIR_NAME;
+    }
+
     private static final Map<String, int[]> SIZE_CACHE =
             java.util.Collections.synchronizedMap(
                     new java.util.LinkedHashMap<String, int[]>(128, 0.75f, true) {
@@ -86,7 +185,6 @@ public final class ComicImageLoader {
     private ComicImageLoader() {
     }
 
-    /** 内存缓存持有者：首次使用时才初始化（类加载期不触碰 Android 类）。 */
     private static class MemHolder {
         static final LruCache<String, Bitmap> MEM =
                 new LruCache<String, Bitmap>(
@@ -98,11 +196,6 @@ public final class ComicImageLoader {
                 };
     }
 
-    // ------------------------------------------------------------------
-    // 纯逻辑（JVM 可测）
-    // ------------------------------------------------------------------
-
-    /** 磁盘缓存文件名：干净 URL（剥选项后缀）的 MD5，跨图不碰撞、与参数无关。 */
     public static String diskFileName(String url) {
         String clean = CharsetDecider.parseUrlOptions(url == null ? "" : url).url;
         try {
@@ -118,10 +211,6 @@ public final class ComicImageLoader {
         }
     }
 
-    /**
-     * 解码采样率（2 的幂）：先按目标宽度采样，再按像素/高度上限封顶。
-     * rawW/rawH ≤ 0（尺寸未知）时返回 1。
-     */
     public static int sampleSizeFor(int rawW, int rawH, int targetW) {
         if (rawW <= 0 || rawH <= 0) {
             return 1;
@@ -139,17 +228,16 @@ public final class ComicImageLoader {
         return s;
     }
 
-    // ------------------------------------------------------------------
-    // 对外 API
-    // ------------------------------------------------------------------
-
-    /** 已探明的原始尺寸（内存记录），无则 null。 */
     public static int[] peekSize(String url) {
         return url == null ? null : SIZE_CACHE.get(diskFileName(url));
     }
 
-    /** 异步探尺寸：命中磁盘/网络后回主线程。尺寸会顺带把原图落盘，后续 load 走磁盘。 */
     public static void loadSize(final Context ctx, final String url,
+                                final SizeCallback cb) {
+        loadSize(ctx, url, null, cb);
+    }
+
+    public static void loadSize(final Context ctx, final String url, Object owner,
                                 final SizeCallback cb) {
         if (url == null || url.isEmpty()) {
             cb.onSize(url, 0, 0);
@@ -160,90 +248,149 @@ public final class ComicImageLoader {
             cb.onSize(url, hit[0], hit[1]);
             return;
         }
-        POOL.execute(() -> {
-            int[] size = probeSize(ctx, url);
-            App.onMain(() -> cb.onSize(url, size[0], size[1]));
-        });
+        submitCoalesced("probe|" + diskFileName(url), owner,
+                () -> probeSize(ctx, url),
+                size -> App.onMain(() -> cb.onSize(url, size[0], size[1])),
+                new int[]{0, 0});
     }
 
-    /** 异步加载位图（按目标宽度采样解码）：内存 → 磁盘 → 网络，回调回主线程。 */
     public static void load(final Context ctx, final String url, final int targetW,
                             final Callback cb) {
+        load(ctx, url, targetW, null, cb);
+    }
+
+    public static void load(final Context ctx, final String url, final int targetW,
+                            Object owner, final Callback cb) {
         if (url == null || url.isEmpty()) {
             cb.onFailed(url);
             return;
         }
-        String key = url + "|" + targetW;
+        final String key = url + "|" + targetW;
         Bitmap mem = MemHolder.MEM.get(key);
         if (mem != null) {
             cb.onLoaded(url, mem);
             return;
         }
-        POOL.execute(() -> {
-            Bitmap bmp = loadBlocking(ctx, url, targetW);
-            if (bmp != null) {
-                MemHolder.MEM.put(key, bmp);
-                App.onMain(() -> cb.onLoaded(url, bmp));
-            } else {
-                App.onMain(() -> cb.onFailed(url));
-            }
-        });
+        submitCoalesced("load|" + diskFileName(url) + "|" + targetW, owner,
+                () -> {
+                    Bitmap bmp = loadBlocking(ctx, url, targetW);
+                    if (bmp != null) MemHolder.MEM.put(key, bmp);
+                    return bmp;
+                },
+                bmp -> App.onMain(() -> {
+                    if (bmp != null) cb.onLoaded(url, bmp);
+                    else cb.onFailed(url);
+                }),
+                null);
     }
 
-    /** 预加载：只保证原图落盘 + 尺寸探明，不解码进内存（不挤占阅读位图）。 */
     public static void prefetch(final Context ctx, final String url) {
+        prefetch(ctx, url, null);
+    }
+
+    public static void prefetch(final Context ctx, final String url, Object owner) {
         if (url == null || url.isEmpty()) {
             return;
         }
-        POOL.execute(() -> probeSize(ctx, url));
+        submitCoalesced("probe|" + diskFileName(url), owner,
+                () -> probeSize(ctx, url), null, new int[]{0, 0});
     }
 
-    /** 阻塞式落盘（供整本下载线程调用）：原图已在磁盘缓存则直接 true。 */
     public static boolean downloadToCache(Context ctx, String url) {
         if (url == null || url.isEmpty()) {
             return false;
         }
-        File f = diskFile(ctx, url);
-        if (f != null && f.isFile() && f.length() > 0 && isDecodableFile(f)) {
-            return true;
+        synchronized (fetchLock(url)) {
+            File downloaded = diskFileIn(ctx, url, true);
+            if (downloaded != null && downloaded.isFile() && downloaded.length() > 0
+                    && isDecodableFile(downloaded)) {
+                return true;
+            }
+            File existing = resolveExisting(ctx, url);
+            if (existing != null && existing.isFile() && existing.length() > 0
+                    && isDecodableFile(existing)) {
+                return moveInto(existing, downloaded);
+            }
+            byte[] data = fetchBytes(url);
+            if (data == null || data.length == 0 || !isDecodableBytes(data)) {
+                return false;
+            }
+            return writeDisk(ctx, url, data, true);
         }
-        byte[] data = fetchBytes(url);
-        if (data == null || data.length == 0 || !isDecodableBytes(data)) {
-            return false;
-        }
-        return writeDisk(ctx, url, data);
     }
 
-    /** 原图是否已在磁盘缓存。 */
     public static boolean isDiskCached(Context ctx, String url) {
-        File f = diskFile(ctx, url);
+        File f = resolveExisting(ctx, url);
         return f != null && f.isFile() && f.length() > 0;
     }
 
-    // ------------------------------------------------------------------
-    // 内部实现
-    // ------------------------------------------------------------------
-
-    private static File diskDir(Context ctx) {
-        File dir = new File(ctx.getApplicationContext().getCacheDir(), DIR_NAME);
+    private static File diskDir(Context ctx, boolean downloaded) {
+        File dir = new File(ctx.getApplicationContext().getFilesDir(),
+                storageDirName(downloaded));
         if (!dir.isDirectory()) {
-            //noinspection ResultOfMethodCallIgnored
+
             dir.mkdirs();
         }
         return dir;
     }
 
-    private static File diskFile(Context ctx, String url) {
+    private static File legacyDir(Context ctx) {
+        return new File(ctx.getApplicationContext().getCacheDir(), DIR_NAME);
+    }
+
+    private static File diskFileIn(Context ctx, String url, boolean downloaded) {
         if (ctx == null || url == null) {
             return null;
         }
         if (url.startsWith("file://") || url.startsWith("data:")) {
-            return null; // 本地图/内嵌图不落盘
+            return null;
         }
-        return new File(diskDir(ctx), diskFileName(url));
+        return new File(diskDir(ctx, downloaded), diskFileName(url));
     }
 
-    /** 探尺寸：本地图直接量；网络图先确保落盘再量 bounds，并记录尺寸。 */
+    private static File resolveExisting(Context ctx, String url) {
+        if (ctx == null || url == null
+                || url.startsWith("file://") || url.startsWith("data:")) {
+            return null;
+        }
+        File downloaded = diskFileIn(ctx, url, true);
+        if (downloaded != null && downloaded.isFile() && downloaded.length() > 0) {
+            return downloaded;
+        }
+        File cached = diskFileIn(ctx, url, false);
+        if (cached != null && cached.isFile() && cached.length() > 0) {
+            return cached;
+        }
+        File legacy = new File(legacyDir(ctx), diskFileName(url));
+        if (legacy.isFile() && legacy.length() > 0) {
+            if (cached != null && moveInto(legacy, cached)) {
+                return cached;
+            }
+            return legacy;
+        }
+        return cached;
+    }
+
+    private static boolean moveInto(File src, File dst) {
+        if (src == null || dst == null) return false;
+        if (dst.isFile() && dst.length() > 0) return true;
+        try {
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.isDirectory()) {
+
+                parent.mkdirs();
+            }
+            if (src.renameTo(dst)) return true;
+            java.nio.file.Files.copy(src.toPath(), dst.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+            src.delete();
+            return dst.isFile() && dst.length() > 0;
+        } catch (Exception e) {
+            return dst.isFile() && dst.length() > 0;
+        }
+    }
+
     private static int[] probeSize(Context ctx, String url) {
         int[] cached = SIZE_CACHE.get(diskFileName(url));
         if (cached != null) {
@@ -253,11 +400,18 @@ public final class ComicImageLoader {
         try {
             byte[] data = readLocalBytes(url);
             if (data == null) {
-                File f = diskFile(ctx, url);
+                File f = resolveExisting(ctx, url);
                 if (f == null || !f.isFile() || f.length() == 0) {
-                    byte[] net = fetchBytes(url);
-                    if (net != null && net.length > 0) {
-                        writeDisk(ctx, url, net);
+
+                    synchronized (fetchLock(url)) {
+                        f = resolveExisting(ctx, url);
+                        if (f == null || !f.isFile() || f.length() == 0) {
+                            byte[] net = fetchBytes(url);
+                            if (net != null && net.length > 0) {
+                                writeDisk(ctx, url, net, false);
+                            }
+                            f = resolveExisting(ctx, url);
+                        }
                     }
                 }
                 if (f != null && f.isFile()) {
@@ -273,7 +427,7 @@ public final class ComicImageLoader {
                 size = new int[]{Math.max(0, bounds.outWidth), Math.max(0, bounds.outHeight)};
             }
         } catch (Exception ignored) {
-            // 探不到尺寸不致命：阅读器用默认占位比例，位图到位后再校正高度
+
         }
         if (size[0] > 0 && size[1] > 0) {
             SIZE_CACHE.put(diskFileName(url), size);
@@ -309,33 +463,41 @@ public final class ComicImageLoader {
             if (local != null) {
                 return decodeBytes(local, targetW);
             }
-            File f = diskFile(ctx, url);
+            File f = resolveExisting(ctx, url);
             if (f != null && f.isFile() && f.length() > 0) {
                 Bitmap bmp = decodeFile(f.getAbsolutePath(), targetW);
                 if (bmp != null) {
                     return bmp;
                 }
-                // 磁盘文件损坏：删掉重抓
-                //noinspection ResultOfMethodCallIgnored
+
                 f.delete();
             }
-            byte[] net = fetchBytes(url);
-            if (net == null || net.length == 0) {
-                return null;
+
+            synchronized (fetchLock(url)) {
+                File again = resolveExisting(ctx, url);
+                if (again != null && again.isFile() && again.length() > 0) {
+                    Bitmap bmp = decodeFile(again.getAbsolutePath(), targetW);
+                    if (bmp != null) return bmp;
+
+                    again.delete();
+                }
+                byte[] net = fetchBytes(url);
+                if (net == null || net.length == 0) {
+                    return null;
+                }
+                if (isDecodableBytes(net)) {
+                    writeDisk(ctx, url, net, false);
+                }
+                return decodeBytes(net, targetW);
             }
-            if (isDecodableBytes(net)) {
-                writeDisk(ctx, url, net);
-            }
-            return decodeBytes(net, targetW);
         } catch (OutOfMemoryError oom) {
-            // 审查 M5：OOM 也收敛为加载失败回调，不抛死线程池任务
+
             return null;
         } catch (Exception e) {
             return null;
         }
     }
 
-    /** file:// 与 data: URL 的字节读取（不走网络）；普通 URL 返回 null。 */
     private static byte[] readLocalBytes(String url) {
         try {
             if (url.startsWith("file://")) {
@@ -352,7 +514,7 @@ public final class ComicImageLoader {
                 }
             }
         } catch (Exception ignored) {
-            // 本地读取失败按未命中处理
+
         }
         return null;
     }
@@ -381,14 +543,8 @@ public final class ComicImageLoader {
         return BitmapFactory.decodeFile(path, opt);
     }
 
-    /** 单图抓取的最大重试次数（v2.3.16，D 包第 2 件）：首发之外再重试 2 次。 */
     static final int MAX_FETCH_RETRIES = 2;
 
-    /**
-     * 第 retryIndex 次重试前的退避（毫秒，纯函数可测）：指数退避
-     * 500 → 1500，封顶 3000。漫画 CDN 多为瞬时抖动/限流，立即重打
-     * 只会连吃 403，隔一下成功率明显更高。
-     */
     public static long retryDelayMs(int retryIndex) {
         if (retryIndex <= 0) {
             return 500L;
@@ -399,7 +555,6 @@ public final class ComicImageLoader {
         return 3000L;
     }
 
-    /** 网络抓取原图字节：带选项 headers，失败带退避重试（最多 {@link #MAX_FETCH_RETRIES} 次）。 */
     private static byte[] fetchBytes(String rawUrl) {
         byte[] data = fetchBytesOnce(rawUrl);
         for (int i = 0; data == null && i < MAX_FETCH_RETRIES; i++) {
@@ -465,13 +620,12 @@ public final class ComicImageLoader {
         }
     }
 
-    private static boolean writeDisk(Context ctx, String url, byte[] data) {
-        File f = diskFile(ctx, url);
+    private static boolean writeDisk(Context ctx, String url, byte[] data, boolean downloaded) {
+        File f = diskFileIn(ctx, url, downloaded);
         if (f == null) {
             return false;
         }
-        // v2.3.19 审查 M4：临时文件 + rename 原子落盘，并发同图/进程被杀
-        // 不再留下截断残文件毒化缓存（只判 length>0 的旧口径会误认）
+
         File tmp = new File(f.getParentFile(),
                 f.getName() + ".tmp-" + Thread.currentThread().getId());
         try {
@@ -486,7 +640,7 @@ public final class ComicImageLoader {
                 tmp.delete();
                 return f.isFile() && f.length() > 0;
             }
-            maybeTrim(ctx);
+            if (!downloaded) maybeTrim(ctx);
             return true;
         } catch (Exception e) {
             tmp.delete();
@@ -494,7 +648,6 @@ public final class ComicImageLoader {
         }
     }
 
-    /** 磁盘 LRU 修剪（节流 30 秒）：总量超上限时按最后修改时间从最旧删。 */
     private static void maybeTrim(Context ctx) {
         long now = System.currentTimeMillis();
         if (now - lastTrimMs < 30_000L) {
@@ -502,7 +655,7 @@ public final class ComicImageLoader {
         }
         lastTrimMs = now;
         try {
-            File dir = diskDir(ctx);
+            File dir = diskDir(ctx, false);
             File[] files = dir.listFiles();
             if (files == null || files.length == 0) {
                 return;
@@ -525,7 +678,7 @@ public final class ComicImageLoader {
                 }
             }
         } catch (Exception ignored) {
-            // 修剪失败不影响加载
+
         }
     }
 }

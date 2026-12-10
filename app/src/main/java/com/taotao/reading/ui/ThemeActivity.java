@@ -19,7 +19,6 @@ import com.taotao.reading.R;
 import com.taotao.reading.util.Dimen;
 import com.taotao.reading.util.Prefs;
 
-/** 主题选择：主题预览卡列表，点选即写入 Prefs 并 recreate 立即换装。 */
 public class ThemeActivity extends Activity {
 
     @Override
@@ -35,7 +34,7 @@ public class ThemeActivity extends Activity {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            // 先强制安装 DecorView，避免 setContentView 前 getInsetsController 抛 NPE（同 BookDetailActivity）
+
             w.getDecorView();
             if (w.getInsetsController() != null) {
                 int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -67,7 +66,6 @@ public class ThemeActivity extends Activity {
         root.addView(scroll, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 顶部栏：返回 + 标题
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -90,7 +88,6 @@ public class ThemeActivity extends Activity {
         topLp.gravity = Gravity.TOP;
         root.addView(topBar, topLp);
 
-        // 主题卡列表：抵到页面边距外侧，卡片自带 SPACE_PAGE 左右边距
         LinearLayout cardsBox = new LinearLayout(this);
         cardsBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
@@ -121,8 +118,6 @@ public class ThemeActivity extends Activity {
         root.requestApplyInsets();
     }
 
-    // ------------------------------------------------------------------ 主题卡
-
     private LinearLayout themeCard(final AppThemes.ThemeDef def, final boolean current) {
         AppThemes.Palette palette = def.preview(Design.dark);
 
@@ -136,7 +131,7 @@ public class ThemeActivity extends Activity {
             if (current) {
                 Widgets.toast(this, "已是当前主题");
             } else {
-                Prefs.putString(this, Design.KEY_THEME, def.id);
+                Prefs.putStringSync(this, Design.KEY_THEME, def.id);
                 Widgets.toast(this, "已切换到「" + def.name + "」");
                 recreate();
             }
@@ -150,7 +145,6 @@ public class ThemeActivity extends Activity {
 
         card.addView(previewArea(def, palette));
 
-        // 名称行：名称 + 当前主题的选中标记
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -165,15 +159,9 @@ public class ThemeActivity extends Activity {
         nlp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
         card.addView(nameRow, nlp);
 
-        TextView desc = Widgets.text(this, def.desc, Design.TEXT_SUB, Design.textSecondary, false);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = Dimen.dp(this, Design.SPACE_XS);
-        card.addView(desc, dlp);
         return card;
     }
 
-    /** 选中标记：accent 色圆底 + 白色对勾。 */
     private FrameLayout checkBadge() {
         FrameLayout badge = new FrameLayout(this);
         GradientDrawable circle = new GradientDrawable();
@@ -190,22 +178,18 @@ public class ThemeActivity extends Activity {
         return badge;
     }
 
-    // ------------------------------------------------------------------ 预览区
-
     private FrameLayout previewArea(AppThemes.ThemeDef def, AppThemes.Palette palette) {
         FrameLayout preview = new FrameLayout(this);
         preview.setBackground(Widgets.roundedBg(palette.bg, Design.RADIUS_SMALL, this));
         preview.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Dimen.dp(this, 96)));
 
-        // 预览区实际宽度 = 屏幕宽 - 页面边距*2 - 卡片内边距*2，据此算迷你卡与文字条的相对宽度
         int previewW = getResources().getDisplayMetrics().widthPixels
                 - Dimen.dp(this, Design.SPACE_PAGE) * 4;
         int inset = Dimen.dp(this, Design.SPACE_ITEM);
         int miniW = Math.round(previewW * 0.62f);
         int miniInnerW = miniW - Dimen.dp(this, Design.SPACE_ITEM) * 2;
 
-        // 迷你卡片：文字条 + 胶囊按钮，模拟一页内容的缩影
         LinearLayout mini = new LinearLayout(this);
         mini.setOrientation(LinearLayout.VERTICAL);
         mini.setBackground(shape(palette.surface, 8, 0));
@@ -234,7 +218,6 @@ public class ThemeActivity extends Activity {
         mlp.topMargin = inset;
         preview.addView(mini, mlp);
 
-        // 右下色板圆点：accent / surface / bg / textPrimary
         LinearLayout dots = new LinearLayout(this);
         dots.setOrientation(LinearLayout.HORIZONTAL);
         int[] dotColors = {palette.accent, palette.surface, palette.bg, palette.textPrimary};
@@ -256,9 +239,6 @@ public class ThemeActivity extends Activity {
         return preview;
     }
 
-    // ------------------------------------------------------------------ 小工具
-
-    /** 圆角纯色形状；strokeColor 非 0 时加 1dp 描边（圆点传全圆角半径即成圆形）。 */
     private GradientDrawable shape(int color, float radiusDp, int strokeColor) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -269,7 +249,6 @@ public class ThemeActivity extends Activity {
         return d;
     }
 
-    /** 粗略亮度判断：浅色圆点需要描边才看得见。 */
     private static boolean isLight(int color) {
         int luminance = (Color.red(color) * 299 + Color.green(color) * 587
                 + Color.blue(color) * 114) / 1000;

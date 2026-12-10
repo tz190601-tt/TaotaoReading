@@ -2,27 +2,12 @@ package com.taotao.reading.ui;
 
 import android.graphics.Color;
 
-/**
- * 内置主题注册表：一套主题 = 浅色 + 深色两套完整色板。
- *
- * <p>主题与日夜模式的关系（v1.2.0 定版）：主题只管配色风格，明暗
- * 一律由夜间模式设置（跟随系统 / 浅色 / 深色）决定。旧版另有一套
- * 「夜间」主题（forceDark 恒深色）与夜间模式功能重叠，已下架；
- * 存量选中它的用户由 {@link Design#apply} 迁移为默认主题 + 夜间
- * 模式深色（见 {@link #isLegacyNightTheme}）。</p>
- *
- * <p>色板里的 glassTint / tab* 三色：0 表示「用玻璃组件内置定版值」（晴空即现状，
- * 保证默认主题像素级不变）；非 0 时由 {@link Design#apply} 写入
- * {@link com.taotao.reading.glass.GlassHelper} 的静态覆盖，底栏 / 玻璃条 /
- * 弹窗模糊 tint 随之变色。cardStroke=0 表示卡片不描边。</p>
- */
 public final class AppThemes {
 
     public static final String ID_SKY = "sky";
-    /** 已下架的旧「夜间」主题 id：仅用于存量迁移判定，注册表里不再有此主题。 */
+
     public static final String ID_NIGHT = "night";
 
-    /** 一套明暗色板（字段与 Design 的语义色一一对应）。 */
     public static final class Palette {
         public final int bg;
         public final int surface;
@@ -35,15 +20,15 @@ public final class AppThemes {
         public final int accentSoft;
         public final int danger;
         public final int coverFallback;
-        /** 玻璃 tint（带 alpha）；0 = 用 GlassHelper 定版 tint。 */
+
         public final int glassTint;
-        /** 卡片描边色；0 = 不描边。 */
+
         public final int cardStroke;
-        /** 底栏选中文字/图标色；0 = 用 GlassTabBar 定版值。 */
+
         public final int tabSelected;
-        /** 底栏未选中文字/图标色；0 = 用 GlassTabBar 定版值。 */
+
         public final int tabUnselected;
-        /** 底栏选中指示器 tint；0 = 用 GlassTabBar 定版值。 */
+
         public final int tabIndicator;
 
         Palette(int bg, int surface, int surfaceAlt,
@@ -70,12 +55,11 @@ public final class AppThemes {
         }
     }
 
-    /** 一套主题的完整定义。 */
     public static final class ThemeDef {
         public final String id;
         public final String name;
         public final String desc;
-        /** true 时恒深色（忽略夜间模式设置），只使用 dark 色板。 */
+
         public final boolean forceDark;
         public final Palette light;
         public final Palette dark;
@@ -90,13 +74,10 @@ public final class AppThemes {
             this.dark = dark;
         }
 
-        /** 预览卡应展示的色板：强制深色主题展示深色板，其余按当前明暗展示对应板。 */
         public Palette preview(boolean currentlyDark) {
             return (forceDark || currentlyDark) ? dark : light;
         }
     }
-
-    // ---------------------------------------------------------------- 晴空（现状，逐值保持）
 
     private static final Palette SKY_LIGHT = new Palette(
             Color.rgb(0xF7, 0xF8, 0xFA), Color.WHITE, Color.rgb(0xEE, 0xF1, 0xF5),
@@ -114,8 +95,6 @@ public final class AppThemes {
             Color.rgb(0xFF, 0x7A, 0x72), Color.rgb(0x24, 0x33, 0x4D),
             0, 0, 0, 0, 0);
 
-    // ---------------------------------------------------------------- 注册表
-
     public static final ThemeDef SKY = new ThemeDef(ID_SKY, "晴空",
             "清爽的蓝色液态玻璃，默认之选", false, SKY_LIGHT, SKY_DARK);
 
@@ -123,15 +102,10 @@ public final class AppThemes {
 
     private AppThemes() {}
 
-    /** 存量迁移判定：存着的主题 id 是已下架的「夜间」主题时返回 true。 */
     public static boolean isLegacyNightTheme(String id) {
         return ID_NIGHT.equals(id);
     }
 
-    /**
-     * 按 id 查主题：null / 未知 id（包括已被移除的旧主题标识）一律回落默认
-     * 主题「晴空」，保证 Prefs 里存着旧标识的设备升级后不崩、不白屏。
-     */
     public static ThemeDef byId(String id) {
         if (id != null) {
             for (ThemeDef t : ALL) {

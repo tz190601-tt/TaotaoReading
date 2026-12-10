@@ -8,15 +8,6 @@ import java.nio.file.Files;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/**
- * EPUB 解析核心 JVM 自测（无网络、无 Android 依赖）：在临时目录用
- * java.util.zip 生成一个最小 EPUB（mimetype、container.xml、OPF、
- * 2 个 XHTML 章节、NCX、假 jpg 封面），断言 EpubImporter.parse 的
- * 书名/作者/章节数/NCX 章节标题/正文/封面，并断言损坏字节与缺
- * container 的 zip 抛异常。
- *
- * <p>运行：{@code .\build.ps1 -SkipBuild}。</p>
- */
 public class EpubImporterTest {
 
     private static int passed = 0;
@@ -93,14 +84,13 @@ public class EpubImporterTest {
                     + "<body><p>第二章正文开始。</p><br/>"
                     + "<p>换行后的段落。</p></body></html>";
 
-    /** 假 JPEG 字节（只需非空，不校验真实格式）。 */
     private static final byte[] FAKE_JPG = new byte[]{
             (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0,
             0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01,
             (byte) 0xFF, (byte) 0xD9};
 
     public static void main(String[] args) throws Exception {
-        // --- 在临时目录生成最小 EPUB 并读回字节 ---
+
         File tmpDir = Files.createTempDirectory("epub-test").toFile();
         File epubFile = new File(tmpDir, "test.epub");
         FileOutputStream fos = new FileOutputStream(epubFile);
@@ -112,7 +102,6 @@ public class EpubImporterTest {
         byte[] epubBytes = Files.readAllBytes(epubFile.toPath());
         check("临时 EPUB 文件已生成", epubBytes.length > 0);
 
-        // --- 正常解析 ---
         EpubImporter.ParsedBook book = null;
         String parseError = null;
         try {
@@ -142,22 +131,18 @@ public class EpubImporterTest {
             checkEq("封面扩展名", "jpg", book.coverExt);
         }
 
-        // --- 损坏字节（随机 byte[]）抛异常 ---
         byte[] garbage = new byte[]{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
         String garbageMsg = catchMessage(garbage);
         check("随机字节抛异常", garbageMsg != null);
         check("随机字节异常带中文原因", garbageMsg != null && garbageMsg.contains("EPUB"));
 
-        // --- 缺 container 的 zip 抛异常 ---
         String noContainerMsg = catchMessage(buildEpub(false));
         check("缺 container.xml 的 zip 抛异常", noContainerMsg != null);
         check("缺 container 异常原因明确",
                 noContainerMsg != null && noContainerMsg.contains("container.xml"));
 
-        // 清理临时文件
-        //noinspection ResultOfMethodCallIgnored
         epubFile.delete();
-        //noinspection ResultOfMethodCallIgnored
+
         tmpDir.delete();
 
         System.out.println("==================================");
@@ -167,7 +152,6 @@ public class EpubImporterTest {
         }
     }
 
-    /** 组装 EPUB 字节；withContainer=false 时不写入 container.xml。 */
     private static byte[] buildEpub(boolean withContainer) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ZipOutputStream zos = new ZipOutputStream(baos);
@@ -195,7 +179,6 @@ public class EpubImporterTest {
         zos.closeEntry();
     }
 
-    /** mimetype 按 EPUB 规范用 STORED（不压缩）写入。 */
     private static void putStored(ZipOutputStream zos, String name, byte[] data) throws Exception {
         ZipEntry e = new ZipEntry(name);
         e.setMethod(ZipEntry.STORED);
@@ -208,7 +191,6 @@ public class EpubImporterTest {
         zos.closeEntry();
     }
 
-    /** 解析失败返回异常消息，成功返回 null。 */
     private static String catchMessage(byte[] bytes) {
         try {
             EpubImporter.parse(bytes);

@@ -13,9 +13,7 @@ import android.os.Build;
 import android.util.Log;
 import android.view.ViewTreeObserver;
 
-
 import com.taotao.reading.glass.blur.SizeScaler.Size;
-
 
 @TargetApi(Build.VERSION_CODES.S)
 public class RenderNodeBlurController implements BlurController {
@@ -33,11 +31,9 @@ public class RenderNodeBlurController implements BlurController {
     private float blurRadius = 1f;
     private boolean enabled = true;
 
-    // Potentially cached stuff from the slow software path
         private Bitmap cachedBitmap;
         private RenderScriptBlur fallbackBlur;
 
-    // This tracks BlurView location in scrollable containers, during animations, etc.
     private final ViewTreeObserver.OnPreDrawListener drawListener = () -> {
         saveOnScreenLocation();
         updateRenderNodeProperties();
@@ -64,19 +60,12 @@ public class RenderNodeBlurController implements BlurController {
         if (canvas.isHardwareAccelerated()) {
             hardwarePath(canvas);
         } else {
-            // Rendering on a software canvas.
-            // Presumably this is something taking a programmatic screenshot,
-            // or maybe a software-based View/Fragment transition.
-            // This is slow and shouldn't be a common case for this controller.
+
             softwarePath(canvas);
         }
         return true;
     }
 
-    // Not doing any scaleFactor-related manipulations here, because RenderEffect blur internally
-    // already scales down the snapshot depending on the blur radius.
-    // https://cs.android.com/android/platform/superproject/main/+/main:external/skia/src/core/SkImageFilterTypes.cpp;drc=61197364367c9e404c7da6900658f1b16c42d0da;l=2103
-    // https://cs.android.com/android/platform/superproject/main/+/main:frameworks/base/libs/hwui/jni/RenderEffect.cpp;l=39;drc=61197364367c9e404c7da6900658f1b16c42d0da?q=nativeCreateBlurEffect&ss=android%2Fplatform%2Fsuperproject%2Fmain
     private void hardwarePath(Canvas canvas) {
         blurNode.setPosition(0, 0, target.getWidth(), target.getHeight());
         updateRenderNodeProperties();
@@ -84,9 +73,9 @@ public class RenderNodeBlurController implements BlurController {
         drawSnapshot();
 
         canvas.save();
-        // Don't draw outside of the BlurView bounds if parent has clipChildren = false
+
         canvas.clipRect(0f, 0f, blurView.getWidth(), blurView.getHeight());
-        // Draw on the system canvas
+
         canvas.drawRenderNode(blurNode);
         if (applyNoise) {
             Noise.apply(canvas, blurView.getWidth(), blurView.getHeight());
@@ -101,15 +90,13 @@ public class RenderNodeBlurController implements BlurController {
         float layoutTranslationX = -getLeft();
         float layoutTranslationY = -getTop();
 
-        // Pivot point for the rotation and scale (in case it's applied)
         blurNode.setPivotX(blurView.getWidth() / 2f - layoutTranslationX);
         blurNode.setPivotY(blurView.getHeight() / 2f - layoutTranslationY);
         blurNode.setTranslationX(layoutTranslationX);
         blurNode.setTranslationY(layoutTranslationY);
 
         if (Build.VERSION.SDK_INT == Build.VERSION_CODES.S) {
-            // There's a bug on API 31 - blurNode doesn't get re-rendered on setting new translation/scale/rotation,
-            // so we need to re-apply the blur effect to trigger a redraw.
+
             applyBlur();
         }
     }
@@ -120,7 +107,7 @@ public class RenderNodeBlurController implements BlurController {
             frameClearDrawable.draw(recordingCanvas);
         }
         recordingCanvas.drawRenderNode(target.renderNode);
-        // Looks like the order of this doesn't matter
+
         applyBlur();
         blurNode.endRecording();
     }
@@ -137,14 +124,13 @@ public class RenderNodeBlurController implements BlurController {
         softwareCanvas.save();
         setupCanvasMatrix(softwareCanvas, original, scaled);
         if (frameClearDrawable != null) {
-            // 1.0 审查修复（vendor）：原代码误把清屏 drawable 画到目标 canvas，
-            // 软件路径下快照位图未被清屏、残留旧帧；应画到 softwareCanvas
+
             frameClearDrawable.draw(softwareCanvas);
         }
         try {
             target.draw(softwareCanvas);
         } catch (Exception e) {
-            // Can potentially fail on rendering Hardware Bitmaps or something like that
+
             Log.e("BlurView", "Error during snapshot capturing", e);
         }
         softwareCanvas.restore();
@@ -165,11 +151,8 @@ public class RenderNodeBlurController implements BlurController {
         }
     }
 
-    /**
-     * Set up matrix to draw starting from blurView's position
-     */
     private void setupCanvasMatrix(Canvas canvas, Size targetSize, Size scaledSize) {
-        // https://github.com/Dimezis/BlurView/issues/128
+
         float scaleFactorH = (float) targetSize.height / scaledSize.height;
         float scaleFactorW = (float) targetSize.width / scaledSize.width;
 
@@ -190,14 +173,12 @@ public class RenderNodeBlurController implements BlurController {
 
     @Override
     public void updateBlurViewSize() {
-        // No-op, the size is updated in draw method, it's cheap and not called frequently
+
     }
 
     @Override
     public void destroy() {
-        // 1.0 审查修复（vendor）：原 destroy 从不摘除构造时注册的 drawListener，
-        // 反复 setupWith（如阅读页每次改设置重建玻璃栏）会让已销毁的控制器
-        // 永久挂在 ViewTreeObserver 上逐个泄漏、且每帧仍执行定位逻辑
+
         blurView.getViewTreeObserver().removeOnPreDrawListener(drawListener);
         blurNode.discardDisplayList();
         if (cachedBitmap != null) {
@@ -240,8 +221,7 @@ public class RenderNodeBlurController implements BlurController {
     }
 
     private void applyBlur() {
-        // scaleFactor is only used to increase the blur radius
-        // because RenderEffect already scales down the snapshot when needed.
+
         float realBlurRadius = blurRadius * scaleFactor;
         RenderEffect blur = RenderEffect.createBlurEffect(realBlurRadius, realBlurRadius, Shader.TileMode.CLAMP);
         blurNode.setRenderEffect(blur);

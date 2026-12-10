@@ -5,10 +5,6 @@ import org.jsoup.nodes.Document;
 
 import java.util.List;
 
-/**
- * Legado 尾部排除索引回归：class.site-selector@option!0
- * 先选 option，再排除第一个占位项。漫畫狗书目录规则使用该写法。
- */
 public final class LegadoExcludeIndexTest {
 
     private static int failures;

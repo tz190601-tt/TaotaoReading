@@ -8,14 +8,13 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Shader;
 
-
 class Noise {
     private static Paint noisePaint;
 
     static void apply(Canvas canvas, int width, int height) {
         initPaint();
         if (noisePaint == null) {
-            // 噪点图资源解码失败时跳过噪点层，不让装饰效果拖垮绘制
+
             return;
         }
         canvas.drawRect(0, 0, width, height, noisePaint);

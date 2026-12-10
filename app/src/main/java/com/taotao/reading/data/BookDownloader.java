@@ -22,22 +22,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-/**
- * 整本下载执行器（1.0.5）：按目录逐章抓正文存入 {@link DownloadedStore}。
- *
- * <p>口径：单任务单线程串行抓取，网络抓取之间留间隔，对源站礼貌；
- * 已下载章跳过、临时缓存命中直接转存，都不发网络请求；单章失败只记录
- * 章下标并继续，绝不整本作废；可取消，取消后已下章节保留，下次续下。
- * 回调一律切主线程。进程级单例（同一时刻只下一本书）。</p>
- *
- * <p>v1.6.0 多源交叉校验（开关 {@link #PREF_KEY_CROSS_CHECK}，默认开）：
- * 开启时下载前从其他已启用书源解析同一本书（选取见
- * {@link BackupSourcePicker}，目录对齐见 {@link ChapterAlign}），
- * 每章主源之外再抓 1–2 个备用源同章，按洁净度整章选优
- * （{@link ChapterQuality}）后存胜出原文；备用解析/抓取失败一律
- * 静默回退主源，绝不阻塞下载。关闭时行为与 v1.5.3 完全一致。</p>
- */
 public final class BookDownloader {
 
     public interface Listener {
@@ -50,38 +36,30 @@ public final class BookDownloader {
         public int done;
         public List<Integer> failed = new ArrayList<Integer>();
         public boolean cancelled;
-        /** 整本级失败的人话原因（书源不存在/目录拉取失败等）；null 表示流程正常结束。 */
+
         public String error;
-        /** 本轮是否实际启用了多源交叉校验（至少解析出一个备用源）。 */
+
         public boolean crossChecked;
-        /** 交叉校验计数（仅统计本轮成功存下的章）：主源胜出章数。 */
+
         public int mainWins;
-        /** 交叉校验计数：备用源胜出章数。 */
+
         public int backupWins;
-        /** 交叉校验计数：仅主源可得（无备用候选）的章数。 */
+
         public int mainOnly;
-        /**
-         * 残留污染计数（v1.9.0）：本轮成功存下的章节里，胜出原文仍属
-         * 重污染（{@link ChapterQuality#isHeavilyPolluted}）的章数——
-         * 全源都脏时选优只能挑最不脏的，存下来的仍可能是脏章，如实计数
-         * 供完成提示告知用户，不假装校验过就干净。
-         */
+
         public int residualPolluted;
     }
 
-    /** 「多源交叉校验」开关的 Prefs 键（「我的 → 下载」里拨动），默认开。 */
     public static final String PREF_KEY_CROSS_CHECK = "cross_check_download";
 
-    /** 一个已解析就绪的备用源通道：书源 + 其目录 + 对齐到主目录的下标表。 */
     private static final class BackupChannel {
         BookSource source;
         List<TocItem> toc;
         int[] align;
     }
 
-    /** 相邻两次网络抓取的最小间隔（毫秒）：串行 + 限速，不把源站打挂。 */
     private static final long FETCH_GAP_MS = 150L;
-    /** 进度回调节流：至少间隔这么久才再发一次（最后一章必发）。 */
+
     private static final long PROGRESS_GAP_MS = 150L;
 
     private static final BookDownloader INSTANCE = new BookDownloader();
@@ -97,7 +75,10 @@ public final class BookDownloader {
     private volatile long activeBookId = -1;
     private volatile boolean cancelRequested = false;
     private volatile Listener listener;
-    /** 取消后立即重下同书的排队重启（审查 H7），由 startLock 保护。 */
+
+    private volatile Future<?> currentTask;
+    private volatile boolean taskRunning;
+
     private final Object startLock = new Object();
     private Context pendingCtx;
     private Book pendingBook;
@@ -113,35 +94,42 @@ public final class BookDownloader {
         return activeBookId != -1;
     }
 
-    /** 取消当前下载（已下载章节保留）。 */
     public void cancel() {
+        Future<?> f;
+        boolean running;
         synchronized (startLock) {
             cancelRequested = true;
             pendingBook = null;
             pendingCtx = null;
             pendingListener = null;
+            f = currentTask;
+            running = taskRunning;
+        }
+        if (running && f != null) {
+            f.cancel(true);
         }
     }
 
-    /** 取消当前任务，并在下载线程真正退出后执行清理动作。 */
+    public void detachListener(Listener l) {
+        synchronized (startLock) {
+            if (listener == l) listener = null;
+            if (pendingListener == l) pendingListener = null;
+        }
+    }
+
     public void cancelAndThen(Runnable action) {
-        cancelRequested = true;
+        cancel();
         if (action != null) {
             exec.execute(action);
         }
     }
 
-    /**
-     * 开始/续下整本。已在下载同一本书时只换监听器（进度不断）；
-     * 正在下另一本书时以 error 回调拒绝，避免多任务并发打源站。
-     */
     public void start(Context ctx, final Book book, Listener l) {
         if (book == null) return;
         synchronized (startLock) {
             if (activeBookId == book.id) {
                 if (cancelRequested) {
-                    // 审查 H7：取消后立即重下同书——排队等当前任务退出后重启，
-                    // 不再只换 listener 把重下吞掉
+
                     pendingCtx = ctx.getApplicationContext();
                     pendingBook = book;
                     pendingListener = l;
@@ -162,11 +150,13 @@ public final class BookDownloader {
             listener = l;
             cancelRequested = false;
             activeBookId = book.id;
-            exec.execute(() -> run(appCtx, book));
+            taskRunning = false;
+            currentTask = exec.submit(() -> run(appCtx, book));
         }
     }
 
     private void run(Context ctx, Book book) {
+        taskRunning = true;
         Result result = new Result();
         BookDao bookDao = new BookDao(ctx);
         DownloadedStore store = new DownloadedStore(ctx);
@@ -183,14 +173,13 @@ public final class BookDownloader {
                 return;
             }
             BookSource src = BookSource.parse(row.rawJson);
-            // v2.1.0：漫画书（type=2）下载走图片分支：清单文本 + 图片落盘，
-            // 不做文字口径的多源交叉校验与污染计分（对 URL 清单无意义）
+
             final boolean comic = src.isComic();
 
             List<Chapter> chapters = bookDao.chapters(book.id);
             if (chapters == null || chapters.isEmpty()) {
                 String tocUrl = book.tocUrl != null ? book.tocUrl : book.bookUrl;
-                // 存量 tocUrl 若其实是详情页地址，先重新推导（同阅读器口径）
+
                 SearchBook sb = new SearchBook();
                 sb.name = book.name;
                 sb.author = book.author;
@@ -221,13 +210,12 @@ public final class BookDownloader {
             result.total = total;
             Set<Integer> have = store.downloadedIndexes(book.id);
             List<Integer> queue = DownloadLogic.pending(total, have);
-            int done = total - queue.size();
+
+            int done = DownloadLogic.validDoneCount(total, have);
             List<Integer> failed = new ArrayList<Integer>();
             store.saveMeta(book.id, total, done, DownloadedStore.STATUS_DOWNLOADING, failed);
             notifyProgress(book.id, done, total, 0);
 
-            // v1.6.0：交叉校验准备（开关关或无待下章节时跳过，行为同旧版）；
-            // 解析失败整体静默回退纯主源下载
             List<BackupChannel> backups = new ArrayList<BackupChannel>();
             if (!comic && !queue.isEmpty()
                     && Prefs.getBool(ctx, PREF_KEY_CROSS_CHECK, true)) {
@@ -250,11 +238,11 @@ public final class BookDownloader {
                 try {
                     if (comic) {
                         ok = downloadComicChapter(ctx, cache, store, src, book.id,
-                                book.bookUrl, idx, ch);
+                                book.bookUrl, idx, ch, cacheScope(book, true));
                     } else {
-                    // 主源正文：缓存优先、其次网络（与旧版同口径）；
-                    // 抓取异常不直接判失败——交叉校验开启时备用源还能兜底
-                    String mainTxt = ch.url == null ? null : cache.get(ch.url);
+
+                    String mainTxt = ch.url == null ? null
+                            : cache.get(ContentCache.key(cacheScope(book, false), ch.url));
                     if ((mainTxt == null || mainTxt.isEmpty())
                             && ch.url != null && !ch.url.isEmpty()) {
                         try {
@@ -262,14 +250,13 @@ public final class BookDownloader {
                         } catch (Exception ignored) {
                             mainTxt = null;
                         } finally {
-                            // v2.0.1：失败路径也留间隔——原先只有成功才睡，
-                            // 源站秒拒时逐章失败几乎无间隔，与类注释的礼貌口径不符
+
                             gapSleep();
                         }
                     }
                     String winTxt = mainTxt;
                     String winUrl = ch.url;
-                    int winKind = 0; // 0=未定/纯主源 1=主源胜出 2=备用胜出 3=仅主源可得
+                    int winKind = 0;
                     if (!backups.isEmpty()) {
                         List<ChapterQuality.Candidate> cands =
                                 new ArrayList<ChapterQuality.Candidate>();
@@ -280,6 +267,7 @@ public final class BookDownloader {
                         }
                         boolean gotBackup = false;
                         for (BackupChannel b : backups) {
+                            if (cancelRequested) break;
                             int bi = idx < b.align.length ? b.align[idx] : -1;
                             if (bi < 0 || bi >= b.toc.size()) {
                                 continue;
@@ -292,9 +280,9 @@ public final class BookDownloader {
                             try {
                                 bt = SourceEngine.fetchContent(b.source, item.url);
                             } catch (Exception ignored) {
-                                bt = null; // 单个备用源单章失败：静默跳过
+                                bt = null;
                             } finally {
-                                gapSleep(); // v2.0.1：同主源路径，失败也留间隔
+                                gapSleep();
                             }
                             if (bt != null && !bt.isEmpty()) {
                                 cands.add(new ChapterQuality.Candidate(bt, false));
@@ -324,7 +312,7 @@ public final class BookDownloader {
                             mainOnly++;
                         }
                     }
-                    } // else（文字章节路径）结束
+                    }
                 } catch (Exception e) {
                     ok = false;
                 }
@@ -334,7 +322,8 @@ public final class BookDownloader {
                     failed.add(idx);
                 }
                 long now = System.currentTimeMillis();
-                if (now - lastNotify >= PROGRESS_GAP_MS || done + failed.size() >= queue.size() + have.size()) {
+                if (now - lastNotify >= PROGRESS_GAP_MS
+                        || done + failed.size() >= total) {
                     lastNotify = now;
                     notifyProgress(book.id, done, total, failed.size());
                     store.saveMeta(book.id, total, done,
@@ -346,7 +335,7 @@ public final class BookDownloader {
             result.backupWins = backupWins;
             result.mainOnly = mainOnly;
             result.residualPolluted = residualPolluted;
-            result.done = Math.min(total, store.count(book.id));
+            result.done = DownloadLogic.validDoneCount(total, store.downloadedIndexes(book.id));
             result.failed = failed;
             int status = result.cancelled
                     ? DownloadedStore.STATUS_PARTIAL
@@ -364,12 +353,14 @@ public final class BookDownloader {
                             DownloadedStore.STATUS_PARTIAL, m.failed);
                 }
             } catch (Exception ignored) {
-                // 元数据回写失败不掩盖原始错误
+
             }
         } finally {
             final Listener l;
             synchronized (startLock) {
                 activeBookId = -1;
+                taskRunning = false;
+                currentTask = null;
                 l = listener;
                 listener = null;
                 if (pendingBook != null) {
@@ -381,7 +372,7 @@ public final class BookDownloader {
                     pendingListener = null;
                     cancelRequested = false;
                     activeBookId = pb.id;
-                    exec.execute(() -> run(pc, pb));
+                    currentTask = exec.submit(() -> run(pc, pb));
                 }
             }
             final Result r = result;
@@ -391,19 +382,14 @@ public final class BookDownloader {
         }
     }
 
-    /**
-     * 漫画章节下载（v2.1.0）：抓图片清单 → 清单文本存入 DownloadedStore
-     * （与正文缓存同一语义借用：content 存「每行一个图片 URL」，见
-     * ComicPages 类注释）→ 图片逐张落盘到 ComicImageLoader 磁盘缓存。
-     * 成功口径（v2.3.19 审查 H4）：全部图片落盘后才存清单并算成功；
-     * 缺图/取消整章判失败进 failed 列表，续下时会重试，不再出现
-     * 「清单已落库、图没下完却报完成且永不续下」。
-     */
     private boolean downloadComicChapter(Context ctx, ContentCache cache,
                                          DownloadedStore store, BookSource src,
-                                         long bookId, String bookUrl, int idx, Chapter ch) {
+                                         long bookId, String bookUrl, int idx, Chapter ch,
+                                         String cacheScope) {
         try {
-            String listText = ch.url == null ? null : cache.get(ch.url);
+            String cacheKey = ch.url == null ? null
+                    : ContentCache.key(cacheScope, ch.url);
+            String listText = cacheKey == null ? null : cache.get(cacheKey);
             List<String> urls = com.taotao.reading.source.ComicPages.splitImages(listText);
             if (urls.isEmpty()) {
                 if (ch.url == null || ch.url.isEmpty()) {
@@ -411,8 +397,9 @@ public final class BookDownloader {
                 }
                 urls = SourceEngine.fetchComicImages(src, bookUrl, ch.url);
                 listText = com.taotao.reading.source.ComicPages.joinImages(urls);
-                if (!listText.isEmpty()) {
-                    cache.put(ch.url, listText);
+
+                if (!listText.isEmpty() && !cancelRequested && cacheKey != null) {
+                    cache.put(cacheKey, listText);
                 }
             }
             if (urls.isEmpty() || listText == null || listText.isEmpty()) {
@@ -437,21 +424,19 @@ public final class BookDownloader {
         }
     }
 
-    /** 两次网络抓取之间的礼貌间隔；被中断时恢复中断标志（v1.3.0 审查口径）。 */
     private void gapSleep() {
+        if (cancelRequested) return;
         try {
             Thread.sleep(FETCH_GAP_MS);
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+
         }
     }
 
-    /**
-     * 交叉校验准备：按 {@link BackupSourcePicker} 选出备用源，逐个搜索同一本书
-     * （{@link SourceChanger#rank} 按书名归一化相等/作者相符打分取最佳）、
-     * 抓详情与目录、与主目录对齐。任一备用源解析失败只跳过该源；
-     * 整体异常返回已就绪的部分（可为空），绝不抛出。
-     */
+    private static String cacheScope(Book book, boolean comic) {
+        return ContentCache.scope(comic ? "comic" : "text", book.id, book.sourceUrl);
+    }
+
     private List<BackupChannel> prepareBackups(Context ctx, Book book,
                                                BookSource mainSrc, List<Chapter> chapters) {
         List<BackupChannel> out = new ArrayList<BackupChannel>();
@@ -510,11 +495,11 @@ public final class BookDownloader {
                     ch.align = ChapterAlign.align(mainTitles, bTitles);
                     out.add(ch);
                 } catch (Exception ignored) {
-                    // 单个备用源解析失败：静默跳过，不影响其余备用源与主下载
+
                 }
             }
         } catch (Exception ignored) {
-            // 准备阶段整体失败：回退纯主源下载
+
         }
         return out;
     }

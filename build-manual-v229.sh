@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# 涛涛阅读 v2.2.9 - 本 VM 手动构建脚本（build.ps1 的 POSIX 等价实现）
-# 背景：本 VM 里 Gradle 守护进程无法工作、且无 pwsh，故按 build.ps1 的同一语义
-# 用 SDK 工具链复刻：依赖 SHA-256 校验 -> JVM 自测前置（失败即中止）-> 资源/编译/
-# DEX/对齐/签名 -> badging 核对。依赖 jar 取自 v1.0.5 项目 app/libs（哈希已与
-# build.ps1 固定值逐一核对一致）+ 按固定哈希下载的 slf4j-nop。
-# 与 build.ps1 的差异：签名用 ~/tools/taotao-debug.keystore（与历史版本同证书，
-# 保证可覆盖安装；build.ps1 在 Windows 上会另行生成 %LOCALAPPDATA% 下的 keystore，
-# 证书不同，不可混用覆盖安装）。
-# 用法: ./build-manual-v229.sh  -> 产出 TaotaoReading-v2.2.9.apk
+
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,8 +11,6 @@ export PATH="$JAVA_HOME/bin:$BT:$ANDROID_HOME/platform-tools:$PATH"
 
 OLD_LIBS="$HOME/workspace/android-projects/TaotaoReading/app/libs"
 
-# 图标守卫（定稿决策，见 docs/DECISIONS.md）：图标为位图版，res 下出现
-# 矢量 ic_launcher_foreground.xml 或图标 PNG 不齐 15 个时构建直接失败。
 if find app/src/main/res -name 'ic_launcher_foreground.xml' | grep -q .; then
   echo "图标守卫失败: res 下存在矢量 ic_launcher_foreground.xml（定稿图标为位图版）" >&2; exit 1
 fi
@@ -32,7 +22,6 @@ OUT=build/manual-v229
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/test-classes" "$OUT/deps"
 
-# 0) 依赖就位 + SHA-256 校验（值与 build.ps1 固定表一致）
 declare -A SHA=(
   [jsoup-1.18.3.jar]=5BE1CCD3228AE5FD6EED1BD6D827BAC2BC65B91C20E9957D16EA65F739F15302
   [JsoupXpath-2.5.3.jar]=1BCD0643910663A6EB0E506803011B9145B5192B8905B1522AB07D0702CE394A
@@ -56,9 +45,6 @@ done
 LIBS=$(ls "$OUT"/deps/*.jar | tr '\n' ':')
 echo "==> 依赖 SHA-256 全部通过（7 个）"
 
-# 1) 编译资源 + 链接 + 生成 R 类
-# v1.5.1 的 Manifest 按 AGP 约定去掉了 package 属性与 uses-sdk 元素（由
-# build.gradle 提供）；手动管线等价处理：临时副本注入 package，link 时传 sdk 版本。
 aapt2 compile --dir app/src/main/res -o "$OUT/res.zip"
 sed 's|<manifest |<manifest package="com.taotao.reading" |' \
   app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
@@ -68,7 +54,6 @@ aapt2 link -o "$OUT/base.apk" -I "$JAR" \
   --java "$OUT/gen" "$OUT/res.zip"
 echo "==> 资源链接完成"
 
-# 2) JVM 自测前置（与 build.ps1 同口径：主源码+test 源集+功能桩一起编译，逐类运行）
 find app/src/main/java app/src/test/java teststubs "$OUT/gen" -name '*.java' > "$OUT/test-sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$JAR:$LIBS" \
   -d "$OUT/test-classes" @"$OUT/test-sources.txt"
@@ -84,14 +69,12 @@ while IFS= read -r f; do
 done < <(find app/src/test/java -name '*Test.java' | sort)
 echo "==> JVM 自测全部通过：$pass 类"
 
-# 3) 编译主源码（v1.5.1 主源集已无测试类）并转 DEX（依赖 jar 一并打入）
 find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$JAR:$LIBS" -d "$OUT/classes" @"$OUT/sources.txt"
 d8 --lib "$JAR" --min-api 26 --output "$OUT" \
   $(find "$OUT/classes" -name '*.class') "$OUT"/deps/*.jar
 echo "==> DEX 完成"
 
-# 4) 合并 dex、zipalign、签名（历史同一 keystore，保证覆盖安装）
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT" && zip -q unsigned.apk classes.dex)
 zipalign -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"

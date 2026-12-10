@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
 
-/** Dbg7 <sources.json> <index> <bodyFile> <js...> — 对 body 逐个跑 @js 探针脚本打印结果 */
 public final class Dbg7 {
     public static void main(String[] args) throws Exception {
         String json = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);

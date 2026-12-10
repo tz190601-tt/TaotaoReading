@@ -1,10 +1,5 @@
 package com.taotao.reading.glass;
 
-/**
- * TabIconBounce 缩放曲线的 JVM 自测（v1.0.8 新增）：
- * 起止为 1、峰值 1.25、有回弹过冲、全程有限且连续。
- * 全部断言通过以 0 退出；任一失败以 1 退出。
- */
 public final class TabIconBounceTest {
 
     private static int failures = 0;
@@ -30,7 +25,7 @@ public final class TabIconBounceTest {
                         && TabIconBounce.scaleAt(0.2f) < TabIconBounce.scaleAt(0.34f));
         check("回落段有过冲（<1）", TabIconBounce.scaleAt(0.7f) < 1f);
         check("收尾段回到 1 附近", TabIconBounce.scaleAt(0.99f) > 0.99f && TabIconBounce.scaleAt(0.99f) <= 1f);
-        // 全程有限、无跳变（相邻采样差 < 0.05）
+
         boolean smooth = true;
         float prev = TabIconBounce.scaleAt(0f);
         for (int i = 1; i <= 200; i++) {

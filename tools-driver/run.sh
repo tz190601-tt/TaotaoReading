@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用法: run.sh <json> <源名> <关键词> [章节序号]
+
 cd "$(dirname "$0")/.."
 export JAVA_HOME="$HOME/tools/jdk"
 JAR="$HOME/tools/android-sdk/platforms/android-35/android.jar"
