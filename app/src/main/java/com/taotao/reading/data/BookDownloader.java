@@ -97,6 +97,11 @@ public final class BookDownloader {
     private volatile long activeBookId = -1;
     private volatile boolean cancelRequested = false;
     private volatile Listener listener;
+    /** 取消后立即重下同书的排队重启（审查 H7），由 startLock 保护。 */
+    private final Object startLock = new Object();
+    private Context pendingCtx;
+    private Book pendingBook;
+    private Listener pendingListener;
 
     private BookDownloader() {}
 
@@ -110,7 +115,12 @@ public final class BookDownloader {
 
     /** 取消当前下载（已下载章节保留）。 */
     public void cancel() {
-        cancelRequested = true;
+        synchronized (startLock) {
+            cancelRequested = true;
+            pendingBook = null;
+            pendingCtx = null;
+            pendingListener = null;
+        }
     }
 
     /** 取消当前任务，并在下载线程真正退出后执行清理动作。 */
@@ -127,23 +137,33 @@ public final class BookDownloader {
      */
     public void start(Context ctx, final Book book, Listener l) {
         if (book == null) return;
-        if (activeBookId == book.id) {
-            listener = l;
-            return;
-        }
-        if (activeBookId != -1) {
-            final Result r = new Result();
-            r.error = "另一本书正在下载中，请等它完成或先取消";
-            if (l != null) {
-                App.onMain(() -> l.onFinished(book.id, r));
+        synchronized (startLock) {
+            if (activeBookId == book.id) {
+                if (cancelRequested) {
+                    // 审查 H7：取消后立即重下同书——排队等当前任务退出后重启，
+                    // 不再只换 listener 把重下吞掉
+                    pendingCtx = ctx.getApplicationContext();
+                    pendingBook = book;
+                    pendingListener = l;
+                } else {
+                    listener = l;
+                }
+                return;
             }
-            return;
+            if (activeBookId != -1) {
+                final Result r = new Result();
+                r.error = "另一本书正在下载中，请等它完成或先取消";
+                if (l != null) {
+                    App.onMain(() -> l.onFinished(book.id, r));
+                }
+                return;
+            }
+            final Context appCtx = ctx.getApplicationContext();
+            listener = l;
+            cancelRequested = false;
+            activeBookId = book.id;
+            exec.execute(() -> run(appCtx, book));
         }
-        final Context appCtx = ctx.getApplicationContext();
-        listener = l;
-        cancelRequested = false;
-        activeBookId = book.id;
-        exec.execute(() -> run(appCtx, book));
     }
 
     private void run(Context ctx, Book book) {
@@ -347,9 +367,23 @@ public final class BookDownloader {
                 // 元数据回写失败不掩盖原始错误
             }
         } finally {
-            activeBookId = -1;
-            final Listener l = listener;
-            listener = null;
+            final Listener l;
+            synchronized (startLock) {
+                activeBookId = -1;
+                l = listener;
+                listener = null;
+                if (pendingBook != null) {
+                    Context pc = pendingCtx;
+                    Book pb = pendingBook;
+                    pendingCtx = null;
+                    pendingBook = null;
+                    listener = pendingListener;
+                    pendingListener = null;
+                    cancelRequested = false;
+                    activeBookId = pb.id;
+                    exec.execute(() -> run(pc, pb));
+                }
+            }
             final Result r = result;
             if (l != null) {
                 App.onMain(() -> l.onFinished(book.id, r));
@@ -361,8 +395,9 @@ public final class BookDownloader {
      * 漫画章节下载（v2.1.0）：抓图片清单 → 清单文本存入 DownloadedStore
      * （与正文缓存同一语义借用：content 存「每行一个图片 URL」，见
      * ComicPages 类注释）→ 图片逐张落盘到 ComicImageLoader 磁盘缓存。
-     * 成功口径：清单落库且至少一张图落盘；个别图失败不整章判死
-     * （在线打开时加载器会再重试），取消时已落盘部分保留。
+     * 成功口径（v2.3.19 审查 H4）：全部图片落盘后才存清单并算成功；
+     * 缺图/取消整章判失败进 failed 列表，续下时会重试，不再出现
+     * 「清单已落库、图没下完却报完成且永不续下」。
      */
     private boolean downloadComicChapter(Context ctx, ContentCache cache,
                                          DownloadedStore store, BookSource src,
@@ -383,9 +418,6 @@ public final class BookDownloader {
             if (urls.isEmpty() || listText == null || listText.isEmpty()) {
                 return false;
             }
-            if (!store.put(bookId, idx, ch.url, listText)) {
-                return false;
-            }
             int got = 0;
             for (String u : urls) {
                 if (cancelRequested) {
@@ -396,7 +428,10 @@ public final class BookDownloader {
                 }
                 gapSleep();
             }
-            return got > 0;
+            if (got < urls.size()) {
+                return false;
+            }
+            return store.put(bookId, idx, ch.url, listText);
         } catch (Exception e) {
             return false;
         }

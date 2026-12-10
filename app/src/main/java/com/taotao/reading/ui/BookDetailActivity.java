@@ -302,7 +302,7 @@ public class BookDetailActivity extends Activity {
             }
             final long f = found;
             App.onMain(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed()) return;
                 shelfBookId = f;
                 if (f > 0) {
                     addBtn.setText("已在书架");
@@ -330,7 +330,7 @@ public class BookDetailActivity extends Activity {
             if (src == null) {
                 // 书源已被删除/损坏：给出明确文案，别让界面永远停在「正在加载详情…」
                 App.onMain(() -> {
-                    if (!isFinishing() && intro.isEmpty()) {
+                    if (!isFinishing() && !isDestroyed() && intro.isEmpty()) {
                         introText.setText("书源不可用，暂无简介");
                     }
                 });
@@ -365,7 +365,7 @@ public class BookDetailActivity extends Activity {
                 final int fTocCount = tocCount;
                 final String fKind = d.kind == null ? "" : d.kind.trim();
                 App.onMain(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
                     if (d.tocUrl != null && !d.tocUrl.isEmpty()) tocUrl = d.tocUrl;
                     if (d.intro != null && !d.intro.isEmpty()) {
                         intro = d.intro;
@@ -398,7 +398,7 @@ public class BookDetailActivity extends Activity {
                 });
             } catch (Exception e) {
                 App.onMain(() -> {
-                    if (!isFinishing() && intro.isEmpty()) introText.setText("详情加载失败，仍可加入书架后阅读");
+                    if (!isFinishing() && !isDestroyed() && intro.isEmpty()) introText.setText("详情加载失败，仍可加入书架后阅读");
                 });
             }
         });
@@ -413,6 +413,26 @@ public class BookDetailActivity extends Activity {
         readBtn.setEnabled(false);
         App.io().execute(() -> {
             try {
+                // v2.3.19 审查 M1：入架前在 IO 线程复查已存在（checkShelf
+                // 异步未回时连点会重复入架），已有则直接认领
+                for (Book exist : bookDao.listAll()) {
+                    if (exist.type == 1 && bookUrl != null
+                            && bookUrl.equals(exist.bookUrl)
+                            && (sourceUrl == null ? exist.sourceUrl == null
+                                    : sourceUrl.equals(exist.sourceUrl))) {
+                        final long existId = exist.id;
+                        App.onMain(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            shelfBookId = existId;
+                            addBtn.setText("已在书架");
+                            addBtn.setAlpha(0.55f);
+                            readBtn.setEnabled(true);
+                            refreshDownloadStatus();
+                            if (thenRead) openReader(existId);
+                        });
+                        return;
+                    }
+                }
                 Book b = new Book();
                 b.name = name;
                 b.author = author;
@@ -427,7 +447,15 @@ public class BookDetailActivity extends Activity {
                 b.lastReadTime = 0;
                 final long id = bookDao.insert(b);
                 App.onMain(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (id <= 0) {
+                        // 审查 M1：insert 失败不假报成功，恢复按钮可重试
+                        addBtn.setEnabled(true);
+                        readBtn.setEnabled(true);
+                        pendingDownload = false;
+                        Widgets.toast(this, "加入书架失败，请重试");
+                        return;
+                    }
                     shelfBookId = id;
                     addBtn.setText("已在书架");
                     addBtn.setAlpha(0.55f);
@@ -440,7 +468,7 @@ public class BookDetailActivity extends Activity {
                         App.io().execute(() -> {
                             final Book shelf = bookDao.get(id);
                             App.onMain(() -> {
-                                if (!isFinishing() && shelf != null) {
+                                if (!isFinishing() && !isDestroyed() && shelf != null) {
                                     DownloadUi.show(this, shelf,
                                             this::refreshDownloadStatus, null);
                                 }
@@ -453,7 +481,7 @@ public class BookDetailActivity extends Activity {
                 // 1.0 审查修复：原实现无 try/catch，入库失败时异常被线程池吞掉，
                 // 两个按钮已置灰、界面永久卡死。失败必须恢复按钮并提示
                 App.onMain(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
                     pendingDownload = false;
                     addBtn.setEnabled(true);
                     readBtn.setEnabled(true);
@@ -491,7 +519,7 @@ public class BookDetailActivity extends Activity {
                     SourceSwitchHelper.searchCandidates(this, bookName, bookAuthor, exclude);
             App.onMain(() -> {
                 loading.dismiss();
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed()) return;
                 if (ranked == null || ranked.isEmpty()) {
                     Widgets.toast(this, "未找到可换的书源");
                     return;
@@ -563,7 +591,7 @@ public class BookDetailActivity extends Activity {
                         this, shelf, oldChapters, shelf.lastChapterIndex, target);
                 App.onMain(() -> {
                     loading.dismiss();
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
                     sourceUrl = r.book.sourceUrl;
                     bookUrl = r.book.bookUrl;
                     tocUrl = r.book.tocUrl;
@@ -604,7 +632,7 @@ public class BookDetailActivity extends Activity {
         App.io().execute(() -> {
             final Book shelf = bookDao.get(id);
             App.onMain(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || isDestroyed()) return;
                 if (shelf == null) {
                     Widgets.toast(this, "书籍不存在");
                     return;

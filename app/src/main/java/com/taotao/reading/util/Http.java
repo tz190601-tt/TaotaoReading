@@ -175,11 +175,54 @@ public final class Http {
         try {
             return doRequest(url, method, headers, postBody, charset, timeoutMs, cookieKey);
         } catch (IOException e) {
-            if (!isRetryable(e)) {
+            // v2.3.19 审查 H7：非幂等方法不自动重试——POST 在服务端已
+            // 处理后超时会重复提交。仅 GET/HEAD 重试一次。
+            boolean idempotent = method == null || method.isEmpty()
+                    || "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
+            if (!idempotent || !isRetryable(e)) {
                 throw e;
             }
             return doRequest(url, method, headers, postBody, charset, timeoutMs, cookieKey);
         }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            return new URL(url).getHost();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean isCredentialHeader(String name) {
+        return "Authorization".equalsIgnoreCase(name)
+                || "Cookie".equalsIgnoreCase(name)
+                || "Proxy-Authorization".equalsIgnoreCase(name);
+    }
+
+    /** header 名只允许 token 字符，非法返回 null（丢弃该头）。 */
+    public static String sanitizeHeaderName(String name) {
+        if (name == null) return null;
+        String n = name.trim();
+        if (n.isEmpty()) return null;
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || "!#$%&'*+-.^_`|~".indexOf(c) >= 0;
+            if (!ok) return null;
+        }
+        return n;
+    }
+
+    /** header 值含 CR/LF/NUL 直接丢弃（防请求走私与运行时异常）。 */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) return null;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\r' || c == '\n' || c == 0) return null;
+        }
+        return value;
     }
 
     /** 不值得重试的错误：本地校验/上限类，重发结果必然相同。 */
@@ -201,6 +244,7 @@ public final class Http {
         }
         checkScheme(url);
         String curUrl = url;
+        String originHost = hostOf(url);
         String curMethod = (method == null || method.length() == 0) ? "GET" : method;
         String curBody = postBody;
         boolean autoFollow = "GET".equalsIgnoreCase(curMethod) || "HEAD".equalsIgnoreCase(curMethod);
@@ -216,16 +260,24 @@ public final class Http {
                 conn.setRequestMethod(curMethod);
                 conn.setRequestProperty("User-Agent", DEFAULT_UA);
                 conn.setRequestProperty("Accept-Encoding", "gzip");
+                // v2.3.19 审查 M1/M2：跨 host 重定向不带 Authorization/Cookie
+                // 等凭据头；野 header 名/值含 CR/LF 等非法字符直接丢弃，
+                // 防 setRequestProperty 抛运行时异常穿透引擎。
+                boolean sameHost = originHost != null
+                        && originHost.equalsIgnoreCase(hostOf(curUrl));
                 if (headers != null) {
                     for (Map.Entry<String, String> e : headers.entrySet()) {
-                        if (e.getKey() != null && e.getValue() != null) {
-                            conn.setRequestProperty(e.getKey(), e.getValue());
-                        }
+                        if (e.getKey() == null || e.getValue() == null) continue;
+                        if (!sameHost && isCredentialHeader(e.getKey())) continue;
+                        String name = sanitizeHeaderName(e.getKey());
+                        String value = sanitizeHeaderValue(e.getValue());
+                        if (name == null || value == null) continue;
+                        conn.setRequestProperty(name, value);
                     }
                 }
                 // v1.1.2：per-source Cookie——调用方未显式给 Cookie 头时，
                 // 自动带上该源已存的 Cookie（登录态靠它续上）。
-                if (cookieKey != null && !hasHeader(headers, "Cookie")) {
+                if (cookieKey != null && sameHost && !hasHeader(headers, "Cookie")) {
                     String cookie = SourceCookies.headerFor(cookieKey);
                     if (!cookie.isEmpty()) {
                         conn.setRequestProperty("Cookie", cookie);

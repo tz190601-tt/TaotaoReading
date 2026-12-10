@@ -330,8 +330,21 @@ public final class ComicPages {
                     continue;
                 }
                 String bare = u.trim();
+                if (bare.isEmpty()) {
+                    droppedPlaceholder++;
+                    continue;
+                }
                 if (bare.startsWith("data:")) {
                     kept.add(u);
+                    continue;
+                }
+                // v2.3.19 审查 M18：javascript:/file: 等非 http(s) 项不是图片，
+                // 整章只有这类项不能算有图成功（file 本地图除外，本地漫画用）
+                String lowerBare = bare.toLowerCase(Locale.ROOT);
+                if (!lowerBare.startsWith("http://") && !lowerBare.startsWith("https://")
+                        && !lowerBare.startsWith("file://")
+                        && lowerBare.contains(":")) {
+                    droppedPlaceholder++;
                     continue;
                 }
                 int optIdx = bare.indexOf(",{");
@@ -393,7 +406,10 @@ public final class ComicPages {
         Map<String, String> merged = new LinkedHashMap<>();
         if (sourceHeaders != null) {
             for (Map.Entry<String, String> e : sourceHeaders.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null) {
+                // Authorization 不拼进图片 URL 落盘（审查 M18：凭据 at-rest
+                // 且发往任意图片 CDN）；Cookie/UA/Referer 为防盗链必需保留
+                if (e.getKey() != null && e.getValue() != null
+                        && !"Authorization".equalsIgnoreCase(e.getKey())) {
                     merged.put(e.getKey(), e.getValue());
                 }
             }

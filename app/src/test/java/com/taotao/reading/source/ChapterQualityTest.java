@@ -32,7 +32,9 @@ public class ChapterQualityTest {
     public static void main(String[] args) {
         // ---------- score ----------
         checkEq("干净段 0 分", 0, ChapterQuality.score(CLEAN_TEXT));
-        checkEq("null/空文本 0 分", 0, ChapterQuality.score(null) + ChapterQuality.score(""));
+        // v2.3.19 审查 M19：空文本改最差扣分（原 0 分会让空章选优胜出）
+        checkEq("null/空文本最差分", ChapterQuality.EMPTY_PENALTY * 2,
+                ChapterQuality.score(null) + ChapterQuality.score(""));
         check("汤面脚手架段高分(>=300)", ChapterQuality.score(SOUP_TEXT) >= 300);
         int star = ChapterQuality.score(STAR_TEXT);
         check("星号乱码段计分(30<=s<100, 实际 " + star + ")", star >= 30 && star < 100);

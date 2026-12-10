@@ -262,6 +262,9 @@ public class ReaderView extends View {
     }
 
     private void repaginate(int keepOffset) {
+        // v2.3.19 审查 M11：重分页前统一停动画，防动画结束把 currentPage
+        // 设为旧分页的目标页越界（setTopInset/onSizeChanged 路径此前漏停）
+        cancelAnim();
         synchronized (pageRenderLock) {
             repaginateLocked(keepOffset);
         }

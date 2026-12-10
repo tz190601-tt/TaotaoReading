@@ -20,6 +20,13 @@ public final class CoverLoader {
                 }
             };
 
+    /** 在途请求合并 + 失败负缓存（审查 M4：同 URL 并发重复下载、失败封面滚动重下）。 */
+    private static final java.util.Set<String> IN_FLIGHT =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private static final java.util.Map<String, Long> FAILED_AT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long NEGATIVE_CACHE_MS = 60_000L;
+
     private CoverLoader() {}
 
     public static Bitmap peek(String url) {
@@ -33,11 +40,27 @@ public final class CoverLoader {
             cb.onLoaded(url, hit);
             return;
         }
+        Long failedAt = FAILED_AT.get(url);
+        if (failedAt != null && System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_MS) {
+            return;
+        }
+        if (!IN_FLIGHT.add(url)) {
+            return; // 同 URL 已在下载，完成后入缓存，下次绑定即命中
+        }
         App.io().execute(() -> {
-            Bitmap bmp = downloadBitmap(url);
-            if (bmp != null) {
-                CACHE.put(url, bmp);
-                App.onMain(() -> cb.onLoaded(url, bmp));
+            try {
+                Bitmap bmp = downloadBitmap(url);
+                if (bmp != null) {
+                    CACHE.put(url, bmp);
+                    FAILED_AT.remove(url);
+                    App.onMain(() -> cb.onLoaded(url, bmp));
+                } else {
+                    FAILED_AT.put(url, System.currentTimeMillis());
+                }
+            } catch (OutOfMemoryError oom) {
+                FAILED_AT.put(url, System.currentTimeMillis());
+            } finally {
+                IN_FLIGHT.remove(url);
             }
         });
     }
@@ -51,9 +74,18 @@ public final class CoverLoader {
      * 书架一屏几十张时内存直接爆。流不可复读时退回固定采样 2。
      */
     private static int sampleFor(int rawWidth) {
-        if (rawWidth <= TARGET_W) return 1;
+        return sampleFor(rawWidth, 0);
+    }
+
+    /** 采样同时约束宽/高/总像素（审查 M4：240×100000 长图只按宽采样
+     *  会解出约 96MB 位图）。 */
+    static int sampleFor(int rawWidth, int rawHeight) {
+        if (rawWidth <= 0) return 1;
         int s = 1;
         while (rawWidth / (s * 2) >= TARGET_W) s *= 2;
+        while (rawHeight > 0 && rawHeight / s > 720) s *= 2;
+        while (rawHeight > 0
+                && (long) (rawWidth / s) * (rawHeight / s) > 500_000L) s *= 2;
         return s;
     }
 
@@ -63,7 +95,7 @@ public final class CoverLoader {
         BitmapFactory.decodeFile(path, bounds);
         if (bounds.outWidth <= 0) return null;
         BitmapFactory.Options opt = new BitmapFactory.Options();
-        opt.inSampleSize = sampleFor(bounds.outWidth);
+        opt.inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight);
         return BitmapFactory.decodeFile(path, opt);
     }
 
@@ -113,7 +145,7 @@ public final class CoverLoader {
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             if (bounds.outWidth <= 0) return null;
             BitmapFactory.Options decOpt = new BitmapFactory.Options();
-            decOpt.inSampleSize = sampleFor(bounds.outWidth);
+            decOpt.inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight);
             return BitmapFactory.decodeByteArray(data, 0, data.length, decOpt);
         } catch (Exception e) {
             return null;

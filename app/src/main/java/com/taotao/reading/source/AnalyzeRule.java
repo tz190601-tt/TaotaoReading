@@ -113,11 +113,15 @@ public final class AnalyzeRule {
             for (String segment : splitOrSegments(rule)) {
                 List<Object> result = evalElementsSegment(ctx, base, segment);
                 if (!result.isEmpty()) {
+                    // v2.3.19 审查 H4：结果总量封顶，防 $..* 链式膨胀
+                    if (result.size() > 50000) {
+                        return new ArrayList<>(result.subList(0, 50000));
+                    }
                     return result;
                 }
             }
-        } catch (Exception ignored) {
-            // 规则引擎对外永不抛异常
+        } catch (Exception | StackOverflowError ignored) {
+            // 规则引擎对外永不抛异常（野规则嵌套递归的 SO 也收敛为空）
         }
         return empty;
     }
@@ -137,8 +141,8 @@ public final class AnalyzeRule {
                     return result.trim();
                 }
             }
-        } catch (Exception ignored) {
-            // 规则引擎对外永不抛异常
+        } catch (Exception | StackOverflowError ignored) {
+            // 规则引擎对外永不抛异常（野规则嵌套递归的 SO 也收敛为空）
         }
         return "";
     }
@@ -159,8 +163,8 @@ public final class AnalyzeRule {
                     return result;
                 }
             }
-        } catch (Exception ignored) {
-            // 规则引擎对外永不抛异常
+        } catch (Exception | StackOverflowError ignored) {
+            // 规则引擎对外永不抛异常（野规则嵌套递归的 SO 也收敛为空）
         }
         return empty;
     }

@@ -120,18 +120,19 @@ public final class TxtImporter {
                 throw new Exception("回填书籍信息失败");
             }
             return book;
-        } catch (Exception e) {
-            // 回滚：删章节与书行、删已写文件
+        } catch (Throwable e) {
+            // 回滚：删章节与书行、删已写文件；Error（如 OOM）也回滚（审查 H4）
             try {
                 dao.delete(id);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // 回滚失败也继续抛原异常
             }
             if (outFile != null && outFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 outFile.delete();
             }
-            throw e;
+            if (e instanceof Error) throw (Error) e;
+            throw (Exception) e;
         }
     }
 

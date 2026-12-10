@@ -186,6 +186,12 @@ public final class SourceEngine {
             // 未声明登录的源 403 多为站点风控，不误报登录。
             throw new LoginRequiredException(src, what, resp.code);
         }
+        // v2.3.19 审查 H1：HTTP 错误状态不再当成功解析——404/500 错误页
+        // 此前会被解析成空目录/假正文并记健康成功。抛网络型错误带状态码。
+        if (resp.code >= 400) {
+            throw new IOException("书源[" + srcName(src) + "]" + what
+                    + "请求失败：HTTP " + resp.code);
+        }
         return resp;
     }
 
@@ -204,6 +210,11 @@ public final class SourceEngine {
     private static final int MAX_SEARCH_RESULTS_PER_SOURCE = 60;
     private static final int MAX_TOC_PAGES = 20;
     private static final int MAX_CONTENT_PAGES = 10;
+    // v2.3.19 审查 H6：产物总量上限（单页 body 上限挡不住条目数膨胀）
+    private static final int MAX_EXPLORE_RESULTS_PER_SOURCE = 300;
+    private static final int MAX_TOC_ITEMS = 30000;
+    private static final int MAX_CONTENT_CHARS = 4_000_000;
+    private static final int MAX_COMIC_IMAGES = 2000;
 
     /** 块级标签集合：htmlToText 时在其前后产生换行。 */
     private static final Set<String> BLOCK_TAGS = new HashSet<>(Arrays.asList(
@@ -249,6 +260,10 @@ public final class SourceEngine {
             if (looksLikeLoginBlock(resp, spec.url)
                     || (resp.code == 403 && LoginUrlResolver.hasLogin(src))) {
                 throw new LoginRequiredException(src, "搜索", resp.code);
+            }
+            if (resp.code >= 400) {
+                throw new IOException("书源[" + srcName(src) + "]搜索请求失败：HTTP "
+                        + resp.code);
             }
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
@@ -897,6 +912,10 @@ public final class SourceEngine {
                     || (resp.code == 403 && LoginUrlResolver.hasLogin(src))) {
                 throw new LoginRequiredException(src, "发现页", resp.code);
             }
+            if (resp.code >= 400) {
+                throw new IOException("书源[" + srcName(src) + "]发现页请求失败：HTTP "
+                        + resp.code);
+            }
             String body = resp.body == null ? "" : resp.body;
             String baseUrl = resp.finalUrl != null && !resp.finalUrl.isEmpty()
                     ? resp.finalUrl : spec.url;
@@ -932,6 +951,7 @@ public final class SourceEngine {
                 }
                 captureItemVars(src, book, varsBefore, ctx);
                 out.add(book);
+                if (out.size() >= MAX_EXPLORE_RESULTS_PER_SOURCE) break;
             }
             if (rawCount > 0 && out.isEmpty()) {
                 throw invalidData("书源[" + srcName(src) + "]发现数据异常："
@@ -1326,6 +1346,10 @@ public final class SourceEngine {
                             + "（缺名 " + pageStats.droppedNoTitle + "、缺链接 "
                             + pageStats.droppedBadUrl + "）: " + srcName(src));
                 }
+                if (out.size() >= MAX_TOC_ITEMS) {
+                    log("fetchToc 章节数达上限截断: " + srcName(src));
+                    break;
+                }
                 current = next;
             }
         } catch (SourceDataException e) {
@@ -1641,6 +1665,11 @@ public final class SourceEngine {
                         all.append('\n');
                     }
                     all.append(pageText);
+                    if (all.length() > MAX_CONTENT_CHARS) {
+                        all.setLength(MAX_CONTENT_CHARS);
+                        log("fetchContent 正文达上限截断: " + srcName(src));
+                        break;
+                    }
                 }
                 String next = "";
                 if (nextRule != null && !nextRule.trim().isEmpty()) {
@@ -1763,11 +1792,13 @@ public final class SourceEngine {
                 ctx.baseUrl = baseUrl;
                 ctx.chapterUrl = current;
                 for (String u : extractComicImages(ctx, body, baseUrl, contentRule)) {
+                    if (out.size() >= MAX_COMIC_IMAGES) break;
                     String withOpt = ComicPages.withRequestHeaders(u, baseUrl, srcHeaders);
                     if (seen.add(withOpt)) {
                         out.add(withOpt);
                     }
                 }
+                if (out.size() >= MAX_COMIC_IMAGES) break;
                 String next = "";
                 if (nextRule != null && !nextRule.trim().isEmpty()) {
                     Object root = prepareRoot(body, baseUrl, nextRule);

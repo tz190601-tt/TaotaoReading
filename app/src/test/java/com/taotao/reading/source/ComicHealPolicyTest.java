@@ -69,7 +69,7 @@ public final class ComicHealPolicyTest {
         Map<String, SourceStats.Record> stats = new HashMap<String, SourceStats.Record>();
         SourceStats.Record bad = new SourceStats.Record();
         for (int i = 0; i < 3; i++) {
-            bad.record(SourceStats.Ring.CONTENT, false, SourceStats.FailKind.INVALID, i);
+            bad.record(SourceStats.Ring.CONTENT, false, SourceStats.FailKind.INVALID, System.currentTimeMillis());
         }
         stats.put("https://bad.example", bad);
         SourceStats.Record good = new SourceStats.Record();
@@ -110,7 +110,7 @@ public final class ComicHealPolicyTest {
         check("Result 含对齐章序", ComicSourceHealer.Result.class
                 .getField("chapterIndex").getType() == int.class);
         Method tryHeal = com.taotao.reading.reader.ComicReaderActivity.class
-                .getDeclaredMethod("tryHeal", int.class);
+                .getDeclaredMethod("tryHeal", int.class, int.class);
         check("阅读器已接自愈入口", tryHeal != null);
         Method trigger = com.taotao.reading.reader.ComicReaderActivity.class
                 .getDeclaredMethod("triggerImageHeal");

@@ -33,7 +33,7 @@ public final class SourceStatsTest {
     private static SourceStats.Record recordWith(SourceStats.Ring ring, int consec) {
         SourceStats.Record r = new SourceStats.Record();
         for (int i = 0; i < consec; i++) {
-            r.record(ring, false, SourceStats.FailKind.NETWORK, 1000L + i);
+            r.record(ring, false, SourceStats.FailKind.NETWORK, System.currentTimeMillis() + i);
         }
         return r;
     }

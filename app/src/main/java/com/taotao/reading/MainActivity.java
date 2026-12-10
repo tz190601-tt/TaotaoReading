@@ -48,6 +48,10 @@ public class MainActivity extends Activity {
     public static final int REQ_IMPORT_TXT = 1001;
     public static final int REQ_IMPORT_SOURCE = 1002;
 
+    /** v2.3.19 审查 H2：播种/迁移进程级守卫，防 recreate 后双份 check-then-insert。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean RULES_SEEDING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private PageView[] pages;
     private FrameLayout[] pageSlots;
     private int currentPage = -1;
@@ -78,6 +82,7 @@ public class MainActivity extends Activity {
         if (Prefs.getBool(this, KEY_MIG_TITLE_RULES, false)) {
             return;
         }
+        if (!RULES_SEEDING.compareAndSet(false, true)) return;
         final Context appContext = getApplicationContext();
         App.io().execute(new Runnable() {
             @Override
@@ -93,6 +98,10 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "净化规则迁移失败，将在下次启动重试", e);
+                } finally {
+                    RULES_SEEDING.set(false);
+                    // 迁移与播种串行：迁移结束后补触发播种（标记齐了会直接返回）
+                    seedBuiltinRulesOnce();
                 }
             }
         });
@@ -115,6 +124,7 @@ public class MainActivity extends Activity {
         if (packDone && cleanupDone) {
             return;
         }
+        if (!RULES_SEEDING.compareAndSet(false, true)) return;
         final Context appContext = getApplicationContext();
         App.io().execute(new Runnable() {
             @Override
@@ -143,7 +153,33 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "内置净化规则播种失败，将在下次启动重试", e);
+                } finally {
+                    RULES_SEEDING.set(false);
                 }
+            }
+        });
+    }
+
+    /**
+     * v2.3.19 审查 H4：导入中途进程被杀会留下 localPath 为空的本地占位
+     * 书行（点开即坏）。启动时清理 10 分钟前的此类孤儿行——时间门槛
+     * 避免误删正在导入中的占位行（recreate 时导入任务可能还在跑）。
+     */
+    private void cleanupOrphanLocalBooks() {
+        final Context appContext = getApplicationContext();
+        App.io().execute(() -> {
+            try {
+                com.taotao.reading.data.BookDao dao =
+                        new com.taotao.reading.data.BookDao(appContext);
+                long cutoff = System.currentTimeMillis() - 10L * 60 * 1000;
+                for (com.taotao.reading.data.Book b : dao.listAll()) {
+                    if (b.type == 0 && (b.localPath == null || b.localPath.isEmpty())
+                            && b.addTime > 0 && b.addTime < cutoff) {
+                        dao.delete(b.id);
+                    }
+                }
+            } catch (Exception ignored) {
+                // 清理失败不影响启动
             }
         });
     }
@@ -158,6 +194,7 @@ public class MainActivity extends Activity {
         com.taotao.reading.ui.SourceLoginActivity.initCookieStore(this);
         migrateReplaceRulesOnce();
         seedBuiltinRulesOnce();
+        cleanupOrphanLocalBooks();
         setupEdgeToEdge();
 
         FrameLayout root = new FrameLayout(this);
@@ -234,8 +271,12 @@ public class MainActivity extends Activity {
         });
         root.requestApplyInsets();
 
-        showPage(0);
-        tabBar.setSelected(0, false);
+        // v2.3.19 审查 M2：旋转/进程重建恢复上次 Tab，不回书架
+        int restorePage = savedInstanceState == null ? 0
+                : savedInstanceState.getInt("currentPage", 0);
+        int initialPage = restorePage >= 0 && restorePage < 4 ? restorePage : 0;
+        showPage(initialPage);
+        tabBar.setSelected(initialPage, false);
     }
 
     /** 沉浸式：内容延伸到状态栏/导航栏之下，系统栏透明，图标明暗随主题。 */
@@ -338,13 +379,23 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(android.os.Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("currentPage", Math.max(0, currentPage));
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        if (requestCode == REQ_IMPORT_TXT && bookshelfPage != null) {
-            bookshelfPage.handleImportResult(data.getData());
-        } else if (requestCode == REQ_IMPORT_SOURCE && sourcesPage != null) {
-            sourcesPage.handleImportResult(data.getData());
+        // v2.3.19 审查 M2：文件选择器期间进程被杀重建后页面懒创建未建，
+        // 导入结果不能因 sourcesPage==null 被吞——先建页再分发
+        if (requestCode == REQ_IMPORT_TXT) {
+            ensurePage(0);
+            if (bookshelfPage != null) bookshelfPage.handleImportResult(data.getData());
+        } else if (requestCode == REQ_IMPORT_SOURCE) {
+            ensurePage(2);
+            if (sourcesPage != null) sourcesPage.handleImportResult(data.getData());
         }
     }
 

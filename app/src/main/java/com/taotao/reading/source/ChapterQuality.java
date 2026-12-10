@@ -100,10 +100,13 @@ public final class ChapterQuality {
         return n;
     }
 
-    /** 洁净度扣分：null/空文本按 0 分（调用方不会把空文本列为候选）。 */
+    /** 空文本扣分（v2.3.19 审查 M19）：空章是最差候选，绝不能靠 0 分胜出。 */
+    public static final int EMPTY_PENALTY = 100000;
+
+    /** 洁净度扣分：null/空/纯空白按 EMPTY_PENALTY（最差）。 */
     public static int score(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
+        if (text == null || text.trim().isEmpty()) {
+            return EMPTY_PENALTY;
         }
         int s = 0;
         // 🅰 U+1F170 / 🅱 U+1F171 是星平面字符，按 code point 遍历计数

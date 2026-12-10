@@ -197,6 +197,11 @@ public final class JsEngine {
             Object prevResult = CURRENT_RESULT.get();
             CURRENT_RESULT.set(result);
             Scriptable prevScope = SCOPE_HOLDER.get();
+            // v2.3.19 审查 H2：嵌套求值（java.getString 内含 @js）保存并
+            // 恢复外层 deadline/activeScope，嵌套 deadline 取两者较小者，
+            // 防脚本循环嵌套无限续命、嵌套返回后外层作用域丢失。
+            Scriptable prevActiveScope = activeScope;
+            Object prevDeadline = cx.getThreadLocal("deadlineMs");
             try {
                 ensureScope(cx);
                 Scriptable evalScope = cx.newObject(scope);
@@ -205,7 +210,11 @@ public final class JsEngine {
                 activeScope = evalScope;
                 SCOPE_HOLDER.set(evalScope);
                 bindCommon(cx, result);
-                cx.putThreadLocal("deadlineMs", evalDeadlineMs());
+                long deadline = evalDeadlineMs();
+                if (prevDeadline instanceof Long) {
+                    deadline = Math.min(deadline, (Long) prevDeadline);
+                }
+                cx.putThreadLocal("deadlineMs", deadline);
                 Object raw = cx.evaluateString(evalScope, script, "rule", 1, null);
                 return fromJs(raw);
             } catch (Throwable t) {
@@ -214,7 +223,8 @@ public final class JsEngine {
                         + t.getClass().getSimpleName() + ": " + t.getMessage());
                 return null;
             } finally {
-                activeScope = null;
+                activeScope = prevActiveScope;
+                cx.putThreadLocal("deadlineMs", prevDeadline);
                 if (prevResult == null) {
                     CURRENT_RESULT.remove();
                 } else {

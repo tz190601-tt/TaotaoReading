@@ -207,9 +207,16 @@ public final class GlassDialog {
             } else if (message != null) {
                 TextView m = Widgets.text(ctx, message, Design.TEXT_BODY, secondary(), false);
                 m.setLineSpacing(0, 1.3f);
+                // v2.3.19 审查 M8：message 限高滚动，长简介不再把按钮顶出屏
+                int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+                MaxHeightScrollView msgScroll =
+                        new MaxHeightScrollView(ctx, Math.round(screenH * 0.5f));
+                msgScroll.addView(m, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT));
                 LinearLayout.LayoutParams lp = matchWrap();
                 if (hasHeader) lp.topMargin = Dimen.dp(ctx, 8);
-                card.addView(m, lp);
+                card.addView(msgScroll, lp);
                 hasHeader = true;
             }
 
@@ -510,7 +517,10 @@ public final class GlassDialog {
         public void show() {
             if (showing || panel == null) return;
             Activity activity = findActivity(ctx);
-            if (activity == null || activity.getWindow() == null) {
+            // v2.3.19 审查 M8：销毁守卫下沉到 Handle.show（build().show()
+            // 路径此前绕过 Builder 守卫往死 DecorView 挂浮层）
+            if (activity == null || activity.getWindow() == null
+                    || activity.isFinishing() || activity.isDestroyed()) {
                 // 无宿主 Activity 时无处可挂：保持未显示（与旧版宿主守卫同哲学）
                 return;
             }
@@ -533,6 +543,9 @@ public final class GlassDialog {
             scrim.setOnClickListener(v -> {
                 if (cancelable) dismiss();
             });
+            if (panel.getParent() instanceof ViewGroup) {
+                ((ViewGroup) panel.getParent()).removeView(panel);
+            }
             scrim.addView(panel, panelLayoutParams);
             ((ViewGroup) decorView).addView(scrim, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,

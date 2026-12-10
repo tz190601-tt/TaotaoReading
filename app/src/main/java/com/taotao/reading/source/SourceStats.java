@@ -153,7 +153,7 @@ public final class SourceStats {
         boolean sawIo = false;
         Throwable cur = t;
         int guard = 0;
-        while (cur != null && guard++ < 16) {
+        while (cur != null && guard++ < 64) {
             if (cur instanceof SourceEngine.SourceDataException) {
                 SourceEngine.SourceDataException.Kind k =
                         ((SourceEngine.SourceDataException) cur).kind;
@@ -175,13 +175,27 @@ public final class SourceStats {
     // 健康判定 / 排序 / 折叠
     // ------------------------------------------------------------------
 
-    /** 不健康判定：目录或正文任一环连续失败 ≥ 门槛。record 为 null 按健康（无证据不误杀）。 */
+    /** 不健康判定衰减期：最近事件超过此久的连续失败不再沉底（v2.3.19 审查 M20，
+     *  防源修好数月仍被折叠、且沉底后更少被点开的自证循环）。 */
+    public static final long UNHEALTHY_DECAY_MS = 7L * 24 * 3600 * 1000;
+
+    /** 不健康判定：目录或正文任一环连续失败 ≥ 门槛且最近事件在衰减期内。 */
     public static boolean isUnhealthy(Record record) {
+        return isUnhealthy(record, System.currentTimeMillis());
+    }
+
+    static boolean isUnhealthy(Record record, long nowMs) {
         if (record == null) {
             return false;
         }
-        return record.consecFail(Ring.TOC) >= UNHEALTHY_CONSEC_FAILS
-                || record.consecFail(Ring.CONTENT) >= UNHEALTHY_CONSEC_FAILS;
+        return ringUnhealthy(record, Ring.TOC, nowMs)
+                || ringUnhealthy(record, Ring.CONTENT, nowMs);
+    }
+
+    private static boolean ringUnhealthy(Record record, Ring ring, long nowMs) {
+        if (record.consecFail(ring) < UNHEALTHY_CONSEC_FAILS) return false;
+        long last = record.lastAt(ring);
+        return last <= 0 || nowMs - last <= UNHEALTHY_DECAY_MS;
     }
 
     private static Record lookup(Map<String, Record> stats, String sourceUrl) {
@@ -232,6 +246,7 @@ public final class SourceStats {
         List<SearchBook> demoted = new ArrayList<SearchBook>();
         for (SearchBook b : results) {
             if (b == null) {
+                healthy.add(null); // null 元素保留，不静默删除（审查 M20）
                 continue;
             }
             boolean bad = isUnhealthy(lookup(stats, b.sourceUrl));

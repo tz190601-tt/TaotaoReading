@@ -148,10 +148,20 @@ public final class WebViewFetcher {
      * 主抓取通道（OkHttp）的后续抓目录/抓图复用，不再是两条互不
      * 相通的会话。sourceKey 为空时行为与旧三参版完全一致。
      */
+    /** 只放行 http/https（审查 M4：file/content 等 scheme 不进 WebView）。 */
+    static boolean isHttpUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
+        return u.startsWith("http://") || u.startsWith("https://");
+    }
+
     public static Outcome fetchOutcome(String url, Map<String, String> headers,
                                        int timeoutMs, String sourceKey) {
         if (url == null || url.trim().isEmpty()) {
             return null;
+        }
+        if (!isHttpUrl(url)) {
+            return new Outcome(null, "scheme");
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             throw new IllegalStateException(
@@ -169,13 +179,17 @@ public final class WebViewFetcher {
         final AtomicReference<Result> resultRef = new AtomicReference<>();
         final AtomicReference<String> failureRef = new AtomicReference<>();
         final AtomicReference<WebView> viewRef = new AtomicReference<>();
+        // v2.3.19 审查 H5：超时取消标记——startLoad 尚未在主线程执行时
+        // 超时先到，旧逻辑拿到 null view 不销毁、随后照常建 WebView 泄漏
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         final String sKey = sourceKey;
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
                 try {
                     startLoad(ctx, url.trim(), hdrs, viewRef, resultRef, failureRef,
-                            latch, sKey);
+                            latch, sKey, cancelled);
                 } catch (Throwable t) {
                     SourceEngine.log("WebViewFetcher 创建失败: " + t);
                     failureRef.compareAndSet(null,
@@ -191,6 +205,7 @@ public final class WebViewFetcher {
             Thread.currentThread().interrupt();
         }
         if (!done) {
+            cancelled.set(true);
             SourceEngine.log("WebViewFetcher 超时(" + waitMs + "ms): " + url);
         }
         // 无论成败都回主线程销毁 WebView（WebView 只能在创建线程销毁）
@@ -224,7 +239,12 @@ public final class WebViewFetcher {
                                   final AtomicReference<Result> resultRef,
                                   final AtomicReference<String> failureRef,
                                   final CountDownLatch latch,
-                                  final String sourceKey) {
+                                  final String sourceKey,
+                                  final java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        if (cancelled.get()) {
+            latch.countDown();
+            return;
+        }
         final WebView wv = new WebView(ctx);
         viewRef.set(wv);
         // 1×1 附着到无窗口容器：部分内核对未 attach 的 WebView 会推迟渲染/JS
@@ -239,6 +259,8 @@ public final class WebViewFetcher {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setLoadsImagesAutomatically(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
         String ua = headerIgnoreCase(headers, "User-Agent");
         if (ua != null && !ua.trim().isEmpty()) {
             s.setUserAgentString(ua.trim());
@@ -286,6 +308,7 @@ public final class WebViewFetcher {
                 new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override
                     public void run() {
+                        if (cancelled.get()) return; // 超时后不再轮询已销毁 view
                         try {
                             view.evaluateJavascript(
                                     "document.documentElement.outerHTML",
@@ -311,8 +334,8 @@ public final class WebViewFetcher {
                                                 stableRounds[0], elapsed);
                                         if (decision == POLL_STOP) {
                                             if (lastHtml[0] != null) {
-                                                resultRef.set(new Result(
-                                                        lastHtml[0], lastUrl[0]));
+                                                resultRef.compareAndSet(null,
+                                                        new Result(lastHtml[0], lastUrl[0]));
                                             }
                                             latch.countDown();
                                         } else {
@@ -487,6 +510,9 @@ public final class WebViewFetcher {
         if (!hasHtml && !hasUrl) {
             return new JsOutcome(null, null, "empty");
         }
+        if (hasUrl && !isHttpUrl(url)) {
+            return new JsOutcome(null, null, "scheme");
+        }
         final Pattern pattern = compileCapture(captureRegex);
         if (captureRegex != null && !captureRegex.isEmpty() && pattern == null) {
             return new JsOutcome(null, null, "badregex");
@@ -505,13 +531,15 @@ public final class WebViewFetcher {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<JsOutcome> resultRef = new AtomicReference<>();
         final AtomicReference<WebView> viewRef = new AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         final String loadUrl = hasUrl ? url.trim() : "about:blank";
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
                 try {
                     startBridgeLoad(ctx, html, loadUrl, hdrs, js, pattern, mode,
-                            sourceKey, viewRef, resultRef, latch);
+                            sourceKey, viewRef, resultRef, latch, cancelled);
                 } catch (Throwable t) {
                     SourceEngine.log("WebViewFetcher 桥创建失败: " + t);
                     resultRef.compareAndSet(null, new JsOutcome(null, null,
@@ -526,6 +554,7 @@ public final class WebViewFetcher {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        if (!done) cancelled.set(true);
         final WebView wv = viewRef.getAndSet(null);
         if (wv != null) {
             new Handler(Looper.getMainLooper()).post(new Runnable() {
@@ -553,7 +582,12 @@ public final class WebViewFetcher {
                                         final int mode, final String sourceKey,
                                         final AtomicReference<WebView> viewRef,
                                         final AtomicReference<JsOutcome> resultRef,
-                                        final CountDownLatch latch) {
+                                        final CountDownLatch latch,
+                                        final java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        if (cancelled.get()) {
+            latch.countDown();
+            return;
+        }
         final WebView wv = new WebView(ctx);
         viewRef.set(wv);
         ViewGroup holder = new ViewGroup(ctx) {
@@ -566,6 +600,8 @@ public final class WebViewFetcher {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setLoadsImagesAutomatically(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
         String ua = headerIgnoreCase(headers, "User-Agent");
         if (ua != null && !ua.trim().isEmpty()) {
             s.setUserAgentString(ua.trim());

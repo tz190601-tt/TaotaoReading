@@ -715,7 +715,9 @@ public class ReaderActivity extends Activity {
                             if (row == null || row.rawJson == null) throw new Exception("书源不存在");
                             BookSource src = BookSource.parse(row.rawJson);
                             txt = SourceEngine.fetchContent(src, book.bookUrl, ch.url);
-                            if (txt != null && ch.url != null) contentCache.put(ch.url, txt);
+                            if (txt != null && !txt.trim().isEmpty() && ch.url != null) {
+                                contentCache.put(ch.url, txt);
+                            }
                             break;
                     }
                     // v1.8.0 在线章节质量兜底：未下载章节（缓存/在线抓取）的原文
@@ -749,8 +751,13 @@ public class ReaderActivity extends Activity {
                             }
                         }
                     }
+                    // v2.3.19 审查 M7：空正文判失败走错误页（含重试），
+                    // 不再展示空白页并存进度
+                    if (txt == null || txt.trim().isEmpty()) {
+                        throw new Exception("正文为空（源站未返回内容）");
+                    }
                     // 缓存里存的是原文，展示前才净化（每次加载同一确定性结果）
-                    final String ft = purify(txt == null ? "" : txt);
+                    final String ft = purify(txt);
                     App.onMain(new Runnable() {
                         @Override public void run() {
                             // 序号校验：快速连切时旧请求后到，直接丢弃，

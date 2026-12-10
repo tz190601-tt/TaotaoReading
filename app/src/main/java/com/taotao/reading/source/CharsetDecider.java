@@ -249,6 +249,13 @@ public final class CharsetDecider {
                 first = s;
             }
             int bad = countReplacement(s);
+            // v2.3.19 审查 M17：源作者强制声明的 charset 只要替换符极少
+            // （个别坏字节/正文 legit 含 U+FFFD）就直接采用，不让 GB18030
+            // 以「零替换符乱码」推翻声明（疑与 GBK 源搜索为 0 相关）
+            if (forcedCharset != null && s == first
+                    && bad <= Math.max(2, s.length() / 1000)) {
+                return s;
+            }
             if (bad == 0) {
                 // 最高优先级候选零替换符即胜出（正常路径不被低优先级候选干扰）；
                 // 若高优先级候选有替换符，后面的候选零替换符同样在此胜出，

@@ -17,13 +17,34 @@ import java.util.List;
 public class BookDao {
 
     private static DbHelper helper;
+    private static Context appContext;
     private static final Object LOCK = new Object();
 
     public BookDao(Context ctx) {
         synchronized (LOCK) {
+            if (appContext == null && ctx != null) {
+                appContext = ctx.getApplicationContext();
+            }
             if (helper == null) {
                 helper = new DbHelper(ctx);
             }
+        }
+    }
+
+    /**
+     * v2.3.19 审查 H1：删书时只删 App 自有目录下的文件。在线书的
+     * coverUrl/localPath 可能来自书源数据（file:// 指向任意路径），
+     * 不校验目录就 delete 会连带删掉数据库/其他本地书。canonical
+     * 路径必须落在 files/<subdir>/ 内才允许删。
+     */
+    static boolean isUnderAppFiles(String path, String subdir) {
+        if (path == null || appContext == null) return false;
+        try {
+            File root = new File(appContext.getFilesDir(), subdir).getCanonicalFile();
+            File f = new File(path).getCanonicalFile();
+            return f.getPath().startsWith(root.getPath() + File.separator);
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -94,7 +115,7 @@ public class BookDao {
                 return false;
             }
         }
-        if (removed && book != null && book.localPath != null) {
+        if (removed && book != null && isUnderAppFiles(book.localPath, "books")) {
             try {
                 File f = new File(book.localPath);
                 if (f.exists()) {
@@ -105,7 +126,8 @@ public class BookDao {
                 // 忽略文件删除异常
             }
         }
-        if (removed && book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")) {
+        if (removed && book != null && book.coverUrl != null && book.coverUrl.startsWith("file://")
+                && isUnderAppFiles(book.coverUrl.substring("file://".length()), "covers")) {
             try {
                 File cf = new File(book.coverUrl.substring("file://".length()));
                 if (cf.exists()) {

@@ -27,7 +27,8 @@ public final class SourceCompatibility {
             "getStringList", "setContent", "put", "log", "toast", "longToast",
             "toURL", "getWebViewUA", "cacheFile", "randomUUID", "timeFormat",
             "timeFormatUTC", "createSymmetricCrypto", "aesBase64DecodeToByteArray",
-            "aesBase64DecodeToString", "t2s", "s2t"));
+            "aesBase64DecodeToString", "t2s", "s2t",
+            "webView", "webViewGetSource", "webViewGetOverrideUrl"));
     private static final Set<String> SOURCE_SUPPORTED = new HashSet<>(Arrays.asList(
             "getKey", "getVariable", "setVariable", "getLoginHeader", "putLoginHeader"));
     private static final Set<String> COOKIE_SUPPORTED = new HashSet<>(Arrays.asList(

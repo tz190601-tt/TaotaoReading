@@ -525,6 +525,13 @@ public class SourcesPage extends PageView {
             return new int[]{0, 0};
         }
         // v1.5.1：整批一次事务提交（原逐条 upsert 各自 autocommit）
+        // v2.3.19 审查 M12：同批重复 URL 先去重（保留后一条），
+        // 导入计数不再虚报、DB 只落一行却报 N 个
+        java.util.Map<String, BookSource> dedup = new java.util.LinkedHashMap<>();
+        for (BookSource s : sources) {
+            if (s.bookSourceUrl != null) dedup.put(s.bookSourceUrl, s);
+        }
+        sources = new ArrayList<>(dedup.values());
         List<SourceDao.SourceRow> rows = new ArrayList<SourceDao.SourceRow>();
         int comics = 0;
         lastCompatibilitySummary = SourceCompatibility.summarizeBatch(sources);

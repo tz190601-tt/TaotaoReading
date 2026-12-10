@@ -2,6 +2,7 @@ package com.taotao.reading.ui;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -20,6 +21,8 @@ import android.widget.TextView;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.data.SourceStatsStore;
 import com.taotao.reading.source.BookSource;
+import com.taotao.reading.source.ExploreAggregate;
+import com.taotao.reading.source.ExploreCategories;
 import com.taotao.reading.source.LoginUrlResolver;
 import com.taotao.reading.source.SearchBook;
 import com.taotao.reading.source.SearchRanker;
@@ -38,13 +41,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 发现页：多书源并发搜索（结果实时回填）+ 书源发现分类浏览（ruleExplore 分页加载）。
  *
  * 状态行（statusText）状态机 ——「事件 → 文案」表（改文案时同步更新本表）：
- * 模式：BROWSE（空闲/分类列表）/ LOADING_KINDS（读某书源的分类中）/ EXPLORE（分类浏览中）/ SEARCH（搜索中及完成）。
+ * 模式：BROWSE（空闲/统一分类+按源入口）/ LOADING_KINDS（读某书源的分类中）/ EXPLORE（单源分类浏览中）/
+ * AGGREGATE（统一分类多源聚合浏览中，v2.3.17）/ SEARCH（搜索中及完成）。
  * 任何模式切换都自增 searchToken 作废在途异步回调；回调写文案前必须校验 token 与 mode，
  * 晚到的旧回调直接丢弃，不得把已退出模式的文案写回来。
  * ┌ 事件                                   → 文案
@@ -63,12 +73,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * ├ 搜索全部完成且无结果                   → 全部失败：所有书源都搜索失败，检查网络或书源可用性；
  * │                                          否则：没有搜到相关书籍，换个关键词试试
  * ├ 搜索超过总预算（45 秒）强制收尾        → 共找到 X 本（N 个书源超时未响应）；无结果时同上但带超时说明
+ * ├ 点统一分类                             → 正在聚合「分类名」· N 个源…
+ * ├ 聚合某源返回                           → 分类名 · 已聚合 X/Y 源 · Z 本
+ * ├ 聚合一轮完成                           → 分类名 · M 个源 · Z 本，下滑加载更多（失败源数后缀；全部源退出轮换则「已加载全部」）
+ * ├ 聚合一轮超时（20 秒看门狗）            → 同上，未返回源按失败退出轮换
  * └ 搜索时无启用书源                       → 还没有启用的书源，先去「书源」页导入（不切模式）
  */
 public class DiscoverPage extends PageView {
 
     /** 页面模式：状态文案与异步回调校验的依据（与 exploreMode 互补，后者只表示 EXPLORE）。 */
-    private enum Mode { BROWSE, LOADING_KINDS, EXPLORE, SEARCH }
+    private enum Mode { BROWSE, LOADING_KINDS, EXPLORE, AGGREGATE, SEARCH }
 
     private Mode mode = Mode.BROWSE;
 
@@ -82,9 +96,22 @@ public class DiscoverPage extends PageView {
     private TextView backToBrowseBtn;
     private LinearLayout header;
 
-    // explore 入口缓存指纹（静态，跨页面实例复用）：指纹未变且 exploreBox 已有内容时跳过重算。
+    // 分类聚合缓存（静态，跨页面实例复用，v2.3.17）：书源集合指纹未变时
+    // 直接复用预解析好的统一分类与按源列表，不重跑几十个源的分类 JS。
     // 0 表示尚无缓存（真实指纹经混合后几乎不可能为 0，见 computeExploreFingerprint）。
     private static volatile long sCachedExploreFingerprint;
+    private static volatile List<ExploreCategories.Category> sCachedCategories;
+    private static volatile List<BookSource> sCachedExploreSources;
+    /** 两阶段预解析是否都完成（含网络 JS 的源串行解析完才算完成）。 */
+    private static volatile boolean sCachedCategoriesComplete;
+    /** 正在预解析的指纹，防同一集合被多个页面实例重复解析。 */
+    private static volatile long sParsingFingerprint;
+    /** 「按源浏览」折叠状态（实例级，预解析分阶段刷新时保持）。 */
+    private boolean bySourceExpanded;
+    /** 分类分区展开状态（v2.3.18，实例级，预解析分阶段刷新时保持）。 */
+    private boolean novelExpanded;
+    private boolean comicExpanded;
+    private boolean sortExpanded;
     /** 每次 refreshExplore 自增；后台结果回主线程填充前比对，过期结果直接丢弃。 */
     private int exploreRefreshSeq;
     private final List<SearchBook> results = new ArrayList<>();
@@ -137,6 +164,28 @@ public class DiscoverPage extends PageView {
     private int explorePage;
     private boolean exploreLoading;
     private boolean exploreEnded;
+
+    // 统一分类聚合状态（v2.3.17）：与单源浏览互斥，共用结果列表与
+    // searchToken 竞态纪律；aggRound 区分同一分类的 successive 加载轮次，
+    // 看门狗关闭一轮后晚到回调凭 round 不符被丢弃。
+    private ExploreCategories.Category aggCategory;
+    private ExploreAggregate.Pager aggPager;
+    private boolean aggLoading;
+    private boolean aggEnded;
+    private int aggRound;
+    private boolean aggRoundClosed;
+    private int aggRoundDone;
+    private int aggRoundTotal;
+    private List<Integer> aggRoundIndices;
+    private boolean[] aggRoundDoneFlags;
+    /** 聚合去重索引（同名同作者 → results 下标），与 results 同步清。 */
+    private final Map<String, Integer> aggIndex = ExploreAggregate.newIndex();
+    /** 本轮聚合的真机健康统计快照（打开分类时后台加载）。 */
+    private volatile Map<String, SourceStats.Record> aggStats;
+    /** 聚合抓取并发上限：分类可覆盖 20+ 源，限流防请求风暴与池饥饿。 */
+    private static final int AGG_CONCURRENCY = 6;
+    /** 聚合一轮总预算：到点未返回的源按失败退出轮换（慢源不拖死整轮）。 */
+    private static final long AGG_ROUND_TIMEOUT_MS = 20_000L;
 
     public DiscoverPage(Context context) {
         super(context);
@@ -260,6 +309,8 @@ public class DiscoverPage extends PageView {
         exploreBox.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, 0);
         exploreScroll = new ScrollView(ctx);
         exploreScroll.setClipToPadding(false);
+        // insets 到达前的兜底底部避让（底栏 60 + 边距），onInsetsChanged 后以实测值为准
+        exploreScroll.setPadding(0, 0, 0, Dimen.dp(ctx, 120));
         exploreScroll.addView(exploreBox, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         contentArea.addView(exploreScroll, new FrameLayout.LayoutParams(
@@ -269,7 +320,7 @@ public class DiscoverPage extends PageView {
         resultList.setDivider(new android.graphics.drawable.ColorDrawable(
                 android.graphics.Color.TRANSPARENT));
         resultList.setDividerHeight(Dimen.dp(ctx, Design.SPACE_ITEM));
-        resultList.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, Design.SPACE_SECTION));
+        resultList.setPadding(padH, Dimen.dp(ctx, Design.HEADER_BOTTOM), padH, Dimen.dp(ctx, 120));
         resultList.setClipToPadding(false);
         adapter = new ResultAdapter(ctx);
         resultList.setAdapter(adapter);
@@ -288,9 +339,13 @@ public class DiscoverPage extends PageView {
             @Override
             public void onScroll(android.widget.AbsListView view, int firstVisible,
                                  int visibleCount, int totalCount) {
-                if (exploreMode && !exploreLoading && !exploreEnded
-                        && totalCount > 0 && firstVisible + visibleCount >= totalCount - 2) {
+                if (totalCount <= 0 || firstVisible + visibleCount < totalCount - 2) {
+                    return;
+                }
+                if (exploreMode && !exploreLoading && !exploreEnded) {
                     loadExplorePage(explorePage + 1);
+                } else if (mode == Mode.AGGREGATE && !aggLoading && !aggEnded) {
+                    loadAggregatePage();
                 }
             }
         });
@@ -317,6 +372,8 @@ public class DiscoverPage extends PageView {
         mode = Mode.BROWSE;
         exploreMode = false;
         exploreLoading = false;
+        aggLoading = false;
+        aggRound++; // 作废聚合在途回调与看门狗
         searchToken++;
         if (progress != null) progress.setVisibility(GONE);
         if (statusText != null) statusText.setText("");
@@ -471,6 +528,7 @@ public class DiscoverPage extends PageView {
     private void clearResults() {
         results.clear();
         resultKeys.clear();
+        aggIndex.clear();
     }
 
     @Override
@@ -482,13 +540,17 @@ public class DiscoverPage extends PageView {
                     Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         if (resultList != null) {
+            // 底部避让 = 底栏预留 + 一档呼吸距，滚到底最后一行完整露在底栏上方
             resultList.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
+                    Dimen.dp(getContext(), Design.SPACE_PAGE),
+                    bottomSpacePx + Dimen.dp(getContext(), Design.SPACE_ITEM));
         }
         if (exploreScroll != null) {
-            // 与 resultList 同理：底部 padding 留出玻璃底栏空间（clipToPadding=false，
-            // 内容可滚入该区域但静止时最后一行不被底栏遮挡）
-            exploreScroll.setPadding(0, 0, 0, bottomSpacePx);
+            // 与 resultList 同理：底部 padding 留出玻璃底栏空间再加一档区块距
+            // （clipToPadding=false，内容可滚入该区域但滚到底时最后一组完整可见，
+            // 不被悬浮底栏压住——v2.3.17 真机截图「其他」chip 半截压栏即此）
+            exploreScroll.setPadding(0, 0, 0,
+                    bottomSpacePx + Dimen.dp(getContext(), Design.SPACE_SECTION));
         }
     }
 
@@ -522,60 +584,503 @@ public class DiscoverPage extends PageView {
     }
 
     /**
-     * explore 入口刷新：onShown 只触发本方法，真正的 listAll + 逐份 parse 全部移到
-     * App.io() 后台线程（1735 个书源时主线程同步 parse 是进页卡顿的根源）。
-     * 指纹未变且 exploreBox 已有内容时直接跳过；后台算完回主线程填充，填充前校验
-     * 刷新序号与指纹仍是最新，防止用户刚导入新源时旧结果覆盖新状态。
+     * 浏览态刷新（v2.3.17 分类聚合）：后台预解析全部启用源的发现分类，
+     * 归并成统一分类后填充浏览区；「按源浏览」列表先行渲染，不等分类。
+     *
+     * <p>两阶段预解析：静态分类与纯本地 JS 并发 4 线程先行（v12 包
+     * 实测 43 源约 1 秒）；分类 JS 里含 java.ajax 等网络调用的源
+     * （{@link ExploreCategories#kindsJsMayUseNetwork}）延迟串行解析，
+     * 避免进发现页就对源站发请求风暴，解析完再刷新 chip 覆盖数。
+     * 单源解析有超时与异常隔离，一个源的 JS 卡住/报错只丢它自己的
+     * 分类，不拖死整页。结果按书源集合指纹静态缓存，源集合没变
+     * 不重解析。</p>
      */
     private void refreshExplore() {
         final int seq = ++exploreRefreshSeq;
-        final boolean hasContent = exploreBox.getChildCount() > 0;
         App.io().execute(() -> {
             List<SourceDao.SourceRow> rows = sourceDao.listAll();
             final long fingerprint = computeExploreFingerprint(rows);
-            if (hasContent && fingerprint == sCachedExploreFingerprint) {
-                return; // 书源集合没变，入口列表已是最新，跳过 1735 份 JSON 的重解析
+            if (fingerprint == sCachedExploreFingerprint && sCachedExploreSources != null) {
+                // 缓存命中：直接填充（预解析可能还在第二阶段，完成后会再刷新）
+                final List<ExploreCategories.Category> cats = sCachedCategories;
+                final List<BookSource> srcs = sCachedExploreSources;
+                final boolean complete = sCachedCategoriesComplete;
+                App.onMain(() -> {
+                    if (seq != exploreRefreshSeq) return;
+                    populateBrowse(cats, srcs, !complete);
+                });
+                return;
             }
-            List<BookSource> withExplore = new ArrayList<>();
-            for (SourceDao.SourceRow row : rows) {
-                if (!row.enabled) continue;
+            if (fingerprint == sParsingFingerprint) {
+                return; // 同一集合已在预解析，完成时会填充
+            }
+            sParsingFingerprint = fingerprint;
+            try {
+                List<BookSource> withExplore = new ArrayList<>();
+                for (SourceDao.SourceRow row : rows) {
+                    if (!row.enabled) continue;
+                    try {
+                        BookSource src = BookSource.parse(row.rawJson);
+                        if (src.exploreUrl != null && !src.exploreUrl.trim().isEmpty()) {
+                            withExplore.add(src);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                // 先占缓存并渲染按源入口，分类 chip 随预解析分阶段补齐
+                sCachedExploreFingerprint = fingerprint;
+                sCachedExploreSources = withExplore;
+                sCachedCategories = null;
+                sCachedCategoriesComplete = false;
+                App.onMain(() -> {
+                    if (seq != exploreRefreshSeq) return;
+                    populateBrowse(null, withExplore, true);
+                });
+
+                List<BookSource> fast = new ArrayList<>();
+                List<BookSource> netJs = new ArrayList<>();
+                for (BookSource src : withExplore) {
+                    if (ExploreCategories.kindsJsMayUseNetwork(src)) {
+                        netJs.add(src);
+                    } else {
+                        fast.add(src);
+                    }
+                }
+                Map<String, List<SourceEngine.ExploreKind>> kindsByUrl = new HashMap<>();
+                ExecutorService pool = Executors.newFixedThreadPool(4);
                 try {
-                    BookSource s = BookSource.parse(row.rawJson);
-                    if (s.exploreUrl != null && !s.exploreUrl.trim().isEmpty()) withExplore.add(s);
-                } catch (Exception ignored) {
+                    List<Future<?>> futs = new ArrayList<>();
+                    for (BookSource src : fast) {
+                        futs.add(pool.submit((Callable<Void>) () -> {
+                            List<SourceEngine.ExploreKind> kinds = parseKindsQuietly(src);
+                            synchronized (kindsByUrl) {
+                                kindsByUrl.put(src.bookSourceUrl, kinds);
+                            }
+                            return null;
+                        }));
+                    }
+                    for (Future<?> f : futs) {
+                        try {
+                            f.get(20, TimeUnit.SECONDS);
+                        } catch (Exception ignored) {
+                            // 单源超时/异常隔离：该源本轮无分类，其余照常
+                        }
+                    }
+                } finally {
+                    pool.shutdownNow();
+                }
+                publishCategories(fingerprint, withExplore, kindsByUrl, netJs.isEmpty());
+                // 第二阶段：含网络 JS 的源串行解析（通常只有个位数）
+                for (BookSource src : netJs) {
+                    if (fingerprint != sCachedExploreFingerprint) return; // 源集合已变，作废
+                    kindsByUrl.put(src.bookSourceUrl, parseKindsQuietly(src));
+                }
+                if (!netJs.isEmpty()) {
+                    publishCategories(fingerprint, withExplore, kindsByUrl, true);
+                }
+            } finally {
+                if (sParsingFingerprint == fingerprint) {
+                    sParsingFingerprint = 0;
                 }
             }
-            // 填充前再校验指纹仍是最新：解析期间若书源集合又变了（如刚导入新源），丢弃本次结果
-            long latest = computeExploreFingerprint(sourceDao.listAll());
-            if (latest != fingerprint) return;
-            final List<BookSource> result = withExplore;
-            App.onMain(() -> {
-                if (seq != exploreRefreshSeq) return; // 已有更新的刷新在途/完成，旧结果不覆盖
-                sCachedExploreFingerprint = fingerprint;
-                populateExplore(result);
-            });
         });
     }
 
-    /** 把已解析好的带 exploreUrl 的书源填进 exploreBox（只在主线程调用）。 */
-    private void populateExplore(List<BookSource> withExplore) {
+    /** 单源分类预解析：异常一律吞成空列表（隔离，不拖死整页）。 */
+    private static List<SourceEngine.ExploreKind> parseKindsQuietly(BookSource src) {
+        try {
+            List<SourceEngine.ExploreKind> kinds = SourceEngine.exploreKinds(src);
+            return kinds == null ? new ArrayList<>() : kinds;
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** 由已解析分类构建统一分类、写缓存并回主线程刷新浏览区。 */
+    private void publishCategories(long fingerprint, List<BookSource> withExplore,
+                                   Map<String, List<SourceEngine.ExploreKind>> kindsByUrl,
+                                   boolean complete) {
+        if (fingerprint != sCachedExploreFingerprint) return; // 源集合已变，旧结果作废
+        List<ExploreCategories.SourceKinds> sks = new ArrayList<>();
+        synchronized (kindsByUrl) {
+            for (BookSource src : withExplore) {
+                List<SourceEngine.ExploreKind> kinds = kindsByUrl.get(src.bookSourceUrl);
+                sks.add(new ExploreCategories.SourceKinds(src, kinds));
+            }
+        }
+        final List<ExploreCategories.Category> cats = ExploreCategories.build(sks);
+        sCachedCategories = cats;
+        sCachedCategoriesComplete = complete;
+        App.onMain(() -> {
+            // 只刷新浏览区内容，不碰状态文案；用户已进聚合/搜索时
+            // 浏览区在后台更新，返回时即是最新覆盖数
+            if (fingerprint == sCachedExploreFingerprint) {
+                populateBrowse(cats, withExplore, !complete);
+            }
+        });
+    }
+
+    /**
+     * 填充浏览区（只在主线程调用）：统一分类 chip 区（小说/漫画/榜单）
+     * + 底部可折叠的「按源浏览」。categories 为 null 表示预解析未完成，
+     * 先展示整理中提示与按源入口。
+     */
+    private void populateBrowse(List<ExploreCategories.Category> categories,
+                                List<BookSource> withExplore, boolean parsing) {
         Context ctx = getContext();
         exploreBox.removeAllViews();
-        if (withExplore.isEmpty()) return;
-        exploreBox.addView(Widgets.sectionTitle(ctx, "分类入口"));
-        for (BookSource s : withExplore) {
-            // v2.0.0：分类入口改卡片行（卡面 + 行间留白），去掉通栏分隔线
-            LinearLayout row = Widgets.settingRow(ctx, s.bookSourceName, "");
-            row.setBackground(Widgets.cardBg(ctx, Design.surface));
-            // v2.2.0：漫画源的分类入口在行尾标「漫画」，与文字源入口区分，
-            // 避免用户点进漫画分类却以为是文字书列表
-            Widgets.rowValue(ctx, row, s.isComic() ? "漫画" : "");
-            row.setOnClickListener(v -> onExploreSourceClicked(s));
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
-            exploreBox.addView(row, rlp);
+        if (withExplore == null || withExplore.isEmpty()) {
+            exploreBox.addView(Widgets.sectionTitle(ctx, "分类"));
+            TextView hint = Widgets.text(ctx, "还没有带发现分类的书源，先去「书源」页导入",
+                    Design.TEXT_SUB, Design.textSecondary, false);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+            exploreBox.addView(hint, hlp);
+            return;
         }
+        if (categories == null || categories.isEmpty()) {
+            exploreBox.addView(Widgets.sectionTitle(ctx, "分类"));
+            TextView hint = Widgets.text(ctx,
+                    parsing ? "正在整理各书源的分类…" : "书源没有可用的发现分类，可从下方按源浏览",
+                    Design.TEXT_SUB, Design.textSecondary, false);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+            exploreBox.addView(hint, hlp);
+        } else {
+            boolean first = true;
+            first = addSection(ctx, SEC_NOVEL, "小说分类",
+                    filterCategories(categories, false, false), first);
+            first = addSection(ctx, SEC_COMIC, "漫画分类",
+                    filterCategories(categories, true, false), first);
+            addSection(ctx, SEC_SORT, "榜单与更新",
+                    filterCategories(categories, null, true), first);
+            if (parsing) {
+                TextView hint = Widgets.text(ctx, "部分书源分类整理中，覆盖数稍后更新",
+                        Design.TEXT_CAPTION, Design.textTertiary, false);
+                LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                hlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+                exploreBox.addView(hint, hlp);
+            }
+        }
+        // 按源浏览：底部次级入口，默认折叠，点标题展开源列表（行为与旧版一致）
+        TextView bySourceTitle = Widgets.sectionTitle(ctx,
+                "按源浏览（" + withExplore.size() + "）" + (bySourceExpanded ? " ▾" : " ▸"));
+        bySourceTitle.setClickable(true);
+        bySourceTitle.setBackground(Widgets.pressBg(ctx, 0x00000000, Design.RADIUS_BUTTON));
+        bySourceTitle.setPadding(0, Dimen.dp(ctx, Design.SPACE_SM),
+                0, Dimen.dp(ctx, Design.SPACE_SM));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
+        bySourceTitle.setLayoutParams(tlp);
+        bySourceTitle.setOnClickListener(v -> {
+            bySourceExpanded = !bySourceExpanded;
+            populateBrowse(sCachedCategories, sCachedExploreSources,
+                    !sCachedCategoriesComplete);
+        });
+        exploreBox.addView(bySourceTitle);
+        if (bySourceExpanded) {
+            for (BookSource src : withExplore) {
+                LinearLayout row = Widgets.settingRow(ctx, src.bookSourceName, "");
+                row.setBackground(Widgets.cardBg(ctx, Design.surface));
+                Widgets.rowValue(ctx, row, src.isComic() ? "漫画" : "");
+                row.setOnClickListener(v -> onExploreSourceClicked(src));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+                exploreBox.addView(row, rlp);
+            }
+        }
+        // 底部留白，避免最后一行贴玻璃底栏
+        View spacer = new View(ctx);
+        exploreBox.addView(spacer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Dimen.dp(ctx, Design.SPACE_SECTION)));
+    }
+
+    // ---------- 分类分区展示（v2.3.18 展示优化，聚合逻辑不动） ----------
+    // 旧版 66 个同款浅灰胶囊平铺成墙、源数与分类名同权重，真机反馈「太草率」。
+    // 新版：题材区等宽网格卡片（4 列，分类名为主、源数降为弱化副行，
+    // 小说/漫画以低饱和 tint 区分），默认只展示高频前 N 个、其余折叠；
+    // 榜单区 2 列大卡（surface 卡面 + 类型标签 + 大标题），与题材区拉开形态。
+
+    private static final int SEC_NOVEL = 0;
+    private static final int SEC_COMIC = 1;
+    private static final int SEC_SORT = 2;
+
+    private static List<ExploreCategories.Category> filterCategories(
+            List<ExploreCategories.Category> categories, Boolean comic, boolean sort) {
+        List<ExploreCategories.Category> mine = new ArrayList<>();
+        for (ExploreCategories.Category c : categories) {
+            if (c.sort != sort) continue;
+            if (comic != null && c.comic != comic) continue;
+            mine.add(c);
+        }
+        return mine;
+    }
+
+    private boolean sectionExpanded(int sec) {
+        return sec == SEC_NOVEL ? novelExpanded
+                : sec == SEC_COMIC ? comicExpanded : sortExpanded;
+    }
+
+    private void setSectionExpanded(int sec, boolean expanded) {
+        if (sec == SEC_NOVEL) novelExpanded = expanded;
+        else if (sec == SEC_COMIC) comicExpanded = expanded;
+        else sortExpanded = expanded;
+    }
+
+    private static int sectionLimit(int sec) {
+        return sec == SEC_NOVEL ? DiscoverSections.NOVEL_LIMIT
+                : sec == SEC_COMIC ? DiscoverSections.COMIC_LIMIT
+                : DiscoverSections.SORT_LIMIT;
+    }
+
+    /** 分区强调色：小说品牌蓝、漫画低饱和红、榜单主文字色。 */
+    private static int sectionAccent(int sec) {
+        return sec == SEC_NOVEL ? Design.accent
+                : sec == SEC_COMIC ? Design.danger : Design.textPrimary;
+    }
+
+    /**
+     * 题材卡片底色 tint：小说用主题 accentSoft（品牌蓝浅底），漫画用
+     * danger 低透明度（低饱和暖色），均由语义 token 派生、明暗自适应；
+     * 文字仍 textPrimary，对比度与旧 surfaceAlt 胶囊同级。
+     */
+    private static int genreCardTint(int sec) {
+        if (sec == SEC_NOVEL) return Design.accentSoft;
+        return Color.argb(Design.dark ? 0x2E : 0x14,
+                Color.red(Design.danger), Color.green(Design.danger),
+                Color.blue(Design.danger));
+    }
+
+    /**
+     * 建一个分类分区并挂到浏览区：标题行（强调色竖条 + 标题 + 右侧
+     * 类数副信息）+ 网格卡片 + 展开/收起开关。返回 first 是否仍成立
+     * （本区为空未渲染时下一区仍是第一区，间距不叠加）。
+     */
+    private boolean addSection(Context ctx, int sec, String title,
+                               List<ExploreCategories.Category> mine, boolean first) {
+        if (mine.isEmpty()) return first;
+        LinearLayout section = new LinearLayout(ctx);
+        section.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Dimen.dp(ctx, first ? Design.SPACE_ITEM : Design.SPACE_SECTION);
+        section.setLayoutParams(slp);
+
+        LinearLayout headerRow = new LinearLayout(ctx);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        View bar = new View(ctx);
+        bar.setBackground(Widgets.roundedBg(sectionAccent(sec), 2, ctx));
+        headerRow.addView(bar, new LinearLayout.LayoutParams(
+                Dimen.dp(ctx, 3), Dimen.dp(ctx, 16)));
+        TextView titleView = Widgets.sectionTitle(ctx, title);
+        LinearLayout.LayoutParams tvlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tvlp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        headerRow.addView(titleView, tvlp);
+        headerRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView meta = Widgets.text(ctx,
+                mine.size() + (sec == SEC_SORT ? " 个入口" : " 类"),
+                Design.TEXT_CAPTION, Design.textTertiary, false);
+        headerRow.addView(meta);
+        section.addView(headerRow);
+
+        renderSectionBody(ctx, section, sec, mine, false);
+        exploreBox.addView(section);
+        return false;
+    }
+
+    /**
+     * 渲染/重渲染分区主体（网格 + 展开开关），标题行保留不动。
+     * 折叠切换时只重渲染本区并做淡入上浮，不整页重建、滚动位置不跳。
+     */
+    private void renderSectionBody(Context ctx, LinearLayout section, int sec,
+                                   List<ExploreCategories.Category> mine, boolean animate) {
+        while (section.getChildCount() > 1) section.removeViewAt(1);
+        boolean expanded = sectionExpanded(sec);
+        int limit = sectionLimit(sec);
+        if (sec == SEC_SORT) {
+            renderSortBody(ctx, section, mine, expanded);
+            if (animate) animateSectionBody(ctx, section);
+            return;
+        }
+        List<ExploreCategories.Category> visible =
+                DiscoverSections.visible(mine, limit, expanded);
+        int cols = 4;
+        int gap = Dimen.dp(ctx, Design.SPACE_SM);
+        for (int i = 0; i < visible.size(); i += cols) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = gap;
+            row.setLayoutParams(rlp);
+            for (int j = 0; j < cols; j++) {
+                int idx = i + j;
+                View cell = idx < visible.size()
+                        ? genreCard(ctx, sec, visible.get(idx))
+                        : new View(ctx);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        0, Dimen.dp(ctx, 62), 1f);
+                if (j > 0) clp.leftMargin = gap;
+                row.addView(cell, clp);
+            }
+            section.addView(row);
+        }
+        if (DiscoverSections.needsToggle(mine.size(), limit)) {
+            TextView toggle = Widgets.text(ctx,
+                    expanded ? "收起 ▴"
+                            : "展开全部 " + mine.size() + " 类 ▾",
+                    Design.TEXT_SUB, Design.accent, true);
+            toggle.setGravity(Gravity.CENTER);
+            toggle.setBackground(Widgets.pressBg(ctx, 0x00000000, Design.RADIUS_BUTTON));
+            toggle.setPadding(Dimen.dp(ctx, Design.SPACE_PAGE),
+                    Dimen.dp(ctx, 10), Dimen.dp(ctx, Design.SPACE_PAGE),
+                    Dimen.dp(ctx, 10));
+            toggle.setClickable(true);
+            toggle.setOnClickListener(v -> {
+                setSectionExpanded(sec, !sectionExpanded(sec));
+                renderSectionBody(ctx, section, sec, mine, true);
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.gravity = Gravity.CENTER_HORIZONTAL;
+            tlp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
+            section.addView(toggle, tlp);
+        }
+        if (animate) animateSectionBody(ctx, section);
+    }
+
+    private void animateSectionBody(Context ctx, LinearLayout section) {
+        for (int i = 1; i < section.getChildCount(); i++) {
+            View child = section.getChildAt(i);
+            child.setAlpha(0f);
+            child.setTranslationY(Dimen.dp(ctx, 8));
+            child.animate().alpha(1f).translationY(0f).setDuration(180).start();
+        }
+    }
+
+    /** 题材网格卡：分类名为主（粗体正文），源数降为弱化副行。 */
+    private View genreCard(Context ctx, int sec, ExploreCategories.Category c) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Widgets.pressBg(ctx, genreCardTint(sec), Design.RADIUS_CARD));
+        card.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10),
+                Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10));
+        card.setClickable(true);
+        card.setOnClickListener(v -> openAggregate(c));
+        TextView name = Widgets.text(ctx, c.displayName(),
+                Design.TEXT_BODY, Design.textPrimary, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(name);
+        TextView sub = Widgets.text(ctx, c.sourceCount() + " 个源",
+                Design.TEXT_CAPTION, Design.textTertiary, false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Dimen.dp(ctx, 2);
+        card.addView(sub, slp);
+        return card;
+    }
+
+    /**
+     * 榜单区主体（v2.3.19）：小说/漫画分成两组整齐排开，各带子标题
+     * （小说榜单蓝/漫画榜单红），组内 2 列卡；默认每组前 3
+     * （热门/最新/完结），展开全部后每组全显。卡面只留名称，
+     * 不再带类型标签与「N 个源聚合」小字。
+     */
+    private void renderSortBody(Context ctx, LinearLayout section,
+                                List<ExploreCategories.Category> mine,
+                                boolean expanded) {
+        int gap = Dimen.dp(ctx, Design.SPACE_SM);
+        for (boolean comic : new boolean[]{false, true}) {
+            List<ExploreCategories.Category> group =
+                    DiscoverSections.sortGroup(mine, comic);
+            if (group.isEmpty()) continue;
+            TextView sub = Widgets.text(ctx, comic ? "漫画榜单" : "小说榜单",
+                    Design.TEXT_SUB, comic ? Design.danger : Design.accent, true);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+            section.addView(sub, subLp);
+            List<ExploreCategories.Category> visible = DiscoverSections.visible(
+                    group, DiscoverSections.SORT_GROUP_LIMIT, expanded);
+            for (int i = 0; i < visible.size(); i += 2) {
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = gap;
+                row.setLayoutParams(rlp);
+                for (int j = 0; j < 2; j++) {
+                    int idx = i + j;
+                    View cell = idx < visible.size()
+                            ? sortCard(ctx, visible.get(idx)) : new View(ctx);
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            0, Dimen.dp(ctx, 54), 1f);
+                    if (j > 0) clp.leftMargin = gap;
+                    row.addView(cell, clp);
+                }
+                section.addView(row);
+            }
+        }
+        if (DiscoverSections.needsToggle(mine.size(), DiscoverSections.SORT_LIMIT)) {
+            TextView toggle = Widgets.text(ctx,
+                    expanded ? "收起 ▴" : "展开全部 " + mine.size() + " 个入口 ▾",
+                    Design.TEXT_SUB, Design.accent, true);
+            toggle.setGravity(Gravity.CENTER);
+            toggle.setBackground(Widgets.pressBg(ctx, 0x00000000, Design.RADIUS_BUTTON));
+            toggle.setPadding(Dimen.dp(ctx, Design.SPACE_PAGE),
+                    Dimen.dp(ctx, 10), Dimen.dp(ctx, Design.SPACE_PAGE),
+                    Dimen.dp(ctx, 10));
+            toggle.setClickable(true);
+            toggle.setOnClickListener(v -> {
+                setSectionExpanded(SEC_SORT, !sectionExpanded(SEC_SORT));
+                renderSectionBody(ctx, section, SEC_SORT, mine, true);
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.gravity = Gravity.CENTER_HORIZONTAL;
+            tlp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
+            section.addView(toggle, tlp);
+        }
+    }
+
+    /** 榜单卡：surface 卡面（微阴影）+ 名称，无小字。 */
+    private View sortCard(Context ctx, ExploreCategories.Category c) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Widgets.cardBg(ctx, Design.surface));
+        card.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_ITEM),
+                Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_ITEM));
+        card.setClickable(true);
+        card.setOnClickListener(v -> openAggregate(c));
+        TextView name = Widgets.text(ctx, c.name,
+                Design.TEXT_HEADING, Design.textPrimary, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(name);
+        return card;
     }
 
     /** 点击带 explore 的书源：后台解析其分类（可能含 JS 求值），单个直接进入，多个弹窗选择。 */
@@ -588,7 +1093,21 @@ public class DiscoverPage extends PageView {
         final int token = ++searchToken;
         statusText.setText("正在读取「" + source.bookSourceName + "」的分类…");
         App.io().execute(() -> {
-            List<SourceEngine.ExploreKind> kinds = SourceEngine.exploreKinds(source);
+            List<SourceEngine.ExploreKind> kinds;
+            try {
+                kinds = SourceEngine.exploreKinds(source);
+            } catch (Throwable t) {
+                // v2.3.19 审查 M3：exploreKinds JS 求值可抛，不 catch 界面
+                // 永久停在「正在读取分类…」、mode 卡死
+                App.onMain(() -> {
+                    if (token == searchToken && mode == Mode.LOADING_KINDS) {
+                        mode = Mode.BROWSE;
+                        statusText.setText("");
+                        Widgets.toast(ctx, "读取分类失败");
+                    }
+                });
+                return;
+            }
             App.onMain(() -> {
                 if (token != searchToken || mode != Mode.LOADING_KINDS) return; // 已切走，丢弃
                 if (kinds.isEmpty()) {
@@ -635,6 +1154,8 @@ public class DiscoverPage extends PageView {
         showResultMode();
         mode = Mode.EXPLORE;
         exploreMode = true;
+        aggLoading = false;
+        aggRound++;
         exploreSource = source;
         exploreKind = kind;
         explorePage = 0;
@@ -689,6 +1210,183 @@ public class DiscoverPage extends PageView {
             });
         });
     }
+
+    // ---------- 统一分类聚合（v2.3.17） ----------
+
+    /**
+     * 进入统一分类聚合浏览：并发抓所有支撑源的同一页，合并去重实时回填。
+     * 先后台加载真机健康统计快照（去重保留健康源 + 不健康沉底都要用），
+     * 再发起第一轮抓取；token 校验防备源期间用户切走。
+     */
+    private void openAggregate(ExploreCategories.Category category) {
+        Context ctx = getContext();
+        showResultMode();
+        mode = Mode.AGGREGATE;
+        exploreMode = false;
+        exploreLoading = false;
+        aggCategory = category;
+        aggPager = new ExploreAggregate.Pager(category.entries);
+        aggEnded = false;
+        aggLoading = false;
+        aggStats = null;
+        final int token = ++searchToken;
+        aggRound++;
+        clearResults();
+        notifyResultsChanged();
+        if (resultList != null) resultList.setSelection(0);
+        progress.setVisibility(VISIBLE);
+        statusText.setText("正在聚合「" + category.displayName() + "」· "
+                + category.sourceCount() + " 个源…");
+        List<String> urls = new ArrayList<>();
+        for (ExploreCategories.Entry e : category.entries) {
+            urls.add(e.source.bookSourceUrl);
+        }
+        App.io().execute(() -> {
+            Map<String, SourceStats.Record> stats = SourceStatsStore.loadAll(ctx, urls);
+            App.onMain(() -> {
+                if (token != searchToken || mode != Mode.AGGREGATE) return;
+                aggStats = stats;
+                loadAggregatePage();
+            });
+        });
+    }
+
+    /**
+     * 聚合一轮抓取：存活源各抓自己的下一页（限并发 6，单源失败静默
+     * 跳过但计数，空页/失败源退出轮换）。结果回主线程合并去重并按
+     * 健康度沉底，状态文案实时更新已聚合源数。20 秒看门狗强制收尾，
+     * 未返回源按失败退出，晚到回调凭 round 关闭被丢弃。
+     */
+    private void loadAggregatePage() {
+        if (aggLoading || aggPager == null || aggCategory == null || aggEnded) return;
+        final List<Integer> indices = aggPager.roundIndices();
+        if (indices.isEmpty()) {
+            aggEnded = true;
+            progress.setVisibility(GONE);
+            statusText.setText(aggStatusText(true));
+            return;
+        }
+        aggLoading = true;
+        aggRoundClosed = false;
+        aggRoundDone = 0;
+        aggRoundTotal = indices.size();
+        aggRoundIndices = indices;
+        aggRoundDoneFlags = new boolean[aggPager.total()];
+        final int round = ++aggRound;
+        final int token = searchToken;
+        final ExploreCategories.Category category = aggCategory;
+        progress.setVisibility(VISIBLE);
+        statusText.setText("正在聚合「" + category.displayName() + "」· 0/"
+                + aggRoundTotal + " 源…");
+        final Semaphore gate = new Semaphore(AGG_CONCURRENCY);
+        for (int idx : indices) {
+            final int entryIndex = idx;
+            final ExploreCategories.Entry entry = aggPager.entryAt(idx);
+            final int page = aggPager.pageAt(idx);
+            App.searchIo().execute(() -> {
+                List<SearchBook> found = null;
+                boolean error = false;
+                try {
+                    gate.acquire();
+                    try {
+                        // 过期免跑：已被新一轮/新模式顶替的排队任务直接放弃
+                        if (token == searchToken && round == aggRound) {
+                            found = SourceEngine.explore(entry.source, entry.kind, page);
+                        } else {
+                            error = true;
+                        }
+                    } finally {
+                        gate.release();
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    error = true;
+                } catch (Exception e) {
+                    error = true; // 单源失败静默跳过，计数在状态文案里
+                }
+                final List<SearchBook> f = found;
+                final boolean err = error;
+                App.onMain(() -> {
+                    if (token != searchToken || mode != Mode.AGGREGATE
+                            || round != aggRound || aggRoundClosed) {
+                        return; // 已切走或看门狗已收尾，晚到结果丢弃
+                    }
+                    if (aggRoundDoneFlags[entryIndex]) return;
+                    aggRoundDoneFlags[entryIndex] = true;
+                    aggRoundDone++;
+                    aggPager.mark(entryIndex, f == null ? 0 : f.size(), err);
+                    if (f != null && !f.isEmpty()) {
+                        ExploreAggregate.merge(results, aggIndex, f, aggStats);
+                        // 健康折叠：不健康源结果沉底并标注（与搜索同口径）
+                        SourceStats.demoteUnhealthy(results, aggStats);
+                        // demote 重排后索引下标失效，按新顺序重建
+                        rebuildAggIndex();
+                        notifyResultsChanged();
+                    }
+                    if (aggRoundDone >= aggRoundTotal) {
+                        finishAggregateRound();
+                    } else {
+                        statusText.setText(category.displayName() + " · 已聚合 "
+                                + aggRoundDone + "/" + aggRoundTotal + " 源 · "
+                                + results.size() + " 本");
+                    }
+                });
+            });
+        }
+        // 一轮看门狗：慢源（如单源 30 秒超时）不拖死整轮
+        App.mainHandler().postDelayed(() -> {
+            if (token != searchToken || mode != Mode.AGGREGATE
+                    || round != aggRound || aggRoundClosed || !aggLoading) {
+                return;
+            }
+            for (int idx : aggRoundIndices) {
+                if (!aggRoundDoneFlags[idx]) {
+                    aggRoundDoneFlags[idx] = true;
+                    aggPager.mark(idx, 0, true); // 未返回按失败退出轮换
+                }
+            }
+            finishAggregateRound();
+        }, AGG_ROUND_TIMEOUT_MS);
+    }
+
+    /** 聚合一轮收尾（主线程）：关进度圈、判定是否到底、写最终文案。 */
+    private void finishAggregateRound() {
+        aggRoundClosed = true;
+        aggLoading = false;
+        progress.setVisibility(GONE);
+        if (aggPager != null && aggPager.allDone()) {
+            aggEnded = true;
+        }
+        statusText.setText(aggStatusText(aggEnded));
+    }
+
+    /** 聚合状态文案：分类 · 源数 · 本数（+ 失败计数 / 加载提示）。 */
+    private String aggStatusText(boolean ended) {
+        String name = aggCategory == null ? "" : aggCategory.displayName();
+        if (results.isEmpty()) {
+            int failed = aggPager == null ? 0 : aggPager.failedCount();
+            return "「" + name + "」暂无数据"
+                    + (failed > 0 ? "（" + failed + " 个源失败）" : "");
+        }
+        StringBuilder sb = new StringBuilder(name)
+                .append(" · ").append(aggPager == null ? 0 : aggPager.total())
+                .append(" 个源 · ").append(results.size()).append(" 本");
+        int failed = aggPager == null ? 0 : aggPager.failedCount();
+        if (failed > 0) {
+            sb.append("（").append(failed).append(" 个源失败）");
+        }
+        sb.append(ended ? "，已加载全部" : "，下滑加载更多");
+        return sb.toString();
+    }
+
+    /** demoteUnhealthy 重排 results 后重建聚合去重索引。 */
+    private void rebuildAggIndex() {
+        aggIndex.clear();
+        for (int i = 0; i < results.size(); i++) {
+            aggIndex.put(ExploreAggregate.dedupKey(results.get(i)), i);
+        }
+    }
+
 
     // ---------- 搜索 ----------
 
@@ -766,6 +1464,8 @@ public class DiscoverPage extends PageView {
         searchKeyword = keyword;
         exploreMode = false; // 搜索与分类浏览互斥，进入搜索即退出浏览态
         exploreLoading = false;
+        aggLoading = false;
+        aggRound++;
         final int token = searchToken; // doSearch 已递增并捕获校验，此处沿用同一 token
         groupFilter = 0; // v2.2.3：新一轮搜索回到「全部」分段
         clearResults();

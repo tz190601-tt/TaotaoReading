@@ -69,8 +69,17 @@ public final class ComicImageLoader {
         return t;
     });
 
-    /** 已探明的原始尺寸缓存（url → [w,h]），供阅读器先占位后加载。 */
-    private static final Map<String, int[]> SIZE_CACHE = new ConcurrentHashMap<>();
+    /** 已探明的原始尺寸缓存（磁盘文件名 → [w,h]），有界 LRU（审查 L6：
+     *  原 ConcurrentHashMap 以完整 URL 为键只进不出、键含请求头选项）。 */
+    private static final Map<String, int[]> SIZE_CACHE =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String, int[]>(128, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(
+                                Map.Entry<String, int[]> eldest) {
+                            return size() > 512;
+                        }
+                    });
 
     private static volatile long lastTrimMs;
 
@@ -136,7 +145,7 @@ public final class ComicImageLoader {
 
     /** 已探明的原始尺寸（内存记录），无则 null。 */
     public static int[] peekSize(String url) {
-        return url == null ? null : SIZE_CACHE.get(url);
+        return url == null ? null : SIZE_CACHE.get(diskFileName(url));
     }
 
     /** 异步探尺寸：命中磁盘/网络后回主线程。尺寸会顺带把原图落盘，后续 load 走磁盘。 */
@@ -146,7 +155,7 @@ public final class ComicImageLoader {
             cb.onSize(url, 0, 0);
             return;
         }
-        int[] hit = SIZE_CACHE.get(url);
+        int[] hit = SIZE_CACHE.get(diskFileName(url));
         if (hit != null) {
             cb.onSize(url, hit[0], hit[1]);
             return;
@@ -195,11 +204,11 @@ public final class ComicImageLoader {
             return false;
         }
         File f = diskFile(ctx, url);
-        if (f != null && f.isFile() && f.length() > 0) {
+        if (f != null && f.isFile() && f.length() > 0 && isDecodableFile(f)) {
             return true;
         }
         byte[] data = fetchBytes(url);
-        if (data == null || data.length == 0) {
+        if (data == null || data.length == 0 || !isDecodableBytes(data)) {
             return false;
         }
         return writeDisk(ctx, url, data);
@@ -236,7 +245,7 @@ public final class ComicImageLoader {
 
     /** 探尺寸：本地图直接量；网络图先确保落盘再量 bounds，并记录尺寸。 */
     private static int[] probeSize(Context ctx, String url) {
-        int[] cached = SIZE_CACHE.get(url);
+        int[] cached = SIZE_CACHE.get(diskFileName(url));
         if (cached != null) {
             return cached;
         }
@@ -267,9 +276,31 @@ public final class ComicImageLoader {
             // 探不到尺寸不致命：阅读器用默认占位比例，位图到位后再校正高度
         }
         if (size[0] > 0 && size[1] > 0) {
-            SIZE_CACHE.put(url, size);
+            SIZE_CACHE.put(diskFileName(url), size);
         }
         return size;
+    }
+
+    private static boolean isDecodableFile(File f) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            return bounds.outWidth > 0 && bounds.outHeight > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isDecodableBytes(byte[] data) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            return bounds.outWidth > 0 && bounds.outHeight > 0;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static Bitmap loadBlocking(Context ctx, String url, int targetW) {
@@ -292,8 +323,13 @@ public final class ComicImageLoader {
             if (net == null || net.length == 0) {
                 return null;
             }
-            writeDisk(ctx, url, net);
+            if (isDecodableBytes(net)) {
+                writeDisk(ctx, url, net);
+            }
             return decodeBytes(net, targetW);
+        } catch (OutOfMemoryError oom) {
+            // 审查 M5：OOM 也收敛为加载失败回调，不抛死线程池任务
+            return null;
         } catch (Exception e) {
             return null;
         }
@@ -304,11 +340,13 @@ public final class ComicImageLoader {
         try {
             if (url.startsWith("file://")) {
                 java.nio.file.Path p = java.nio.file.Paths.get(url.substring("file://".length()));
+                if (java.nio.file.Files.size(p) > MAX_IMAGE_BYTES) return null;
                 return java.nio.file.Files.readAllBytes(p);
             }
             if (url.startsWith("data:")) {
                 int comma = url.indexOf(',');
                 if (comma > 0 && url.substring(0, comma).contains("base64")) {
+                    if (url.length() - comma > MAX_IMAGE_BYTES * 4L / 3 + 1024) return null;
                     return android.util.Base64.decode(url.substring(comma + 1),
                             android.util.Base64.DEFAULT);
                 }
@@ -432,16 +470,26 @@ public final class ComicImageLoader {
         if (f == null) {
             return false;
         }
+        // v2.3.19 审查 M4：临时文件 + rename 原子落盘，并发同图/进程被杀
+        // 不再留下截断残文件毒化缓存（只判 length>0 的旧口径会误认）
+        File tmp = new File(f.getParentFile(),
+                f.getName() + ".tmp-" + Thread.currentThread().getId());
         try {
-            FileOutputStream fos = new FileOutputStream(f);
+            FileOutputStream fos = new FileOutputStream(tmp);
             try {
                 fos.write(data);
+                fos.flush();
             } finally {
                 fos.close();
+            }
+            if (!tmp.renameTo(f)) {
+                tmp.delete();
+                return f.isFile() && f.length() > 0;
             }
             maybeTrim(ctx);
             return true;
         } catch (Exception e) {
+            tmp.delete();
             return false;
         }
     }

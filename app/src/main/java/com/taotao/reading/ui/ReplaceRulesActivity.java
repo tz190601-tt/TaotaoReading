@@ -53,6 +53,7 @@ public class ReplaceRulesActivity extends Activity {
     private ListView ruleList;
     private View emptyView;
     private RuleAdapter adapter;
+    private int reloadSeq;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -204,10 +205,12 @@ public class ReplaceRulesActivity extends Activity {
     // ------------------------------------------------------------------ 列表
 
     private void reload() {
+        final int seq = ++reloadSeq;
         App.io().execute(() -> {
             final List<ReplaceRule> loaded = dao.listAll();
             App.onMain(() -> {
-                if (isFinishing()) return;
+                // v2.3.19 审查 M13：旧 reload 后到不覆盖新列表
+                if (isFinishing() || isDestroyed() || seq != reloadSeq) return;
                 rules.clear();
                 if (loaded != null) rules.addAll(loaded);
                 boolean empty = rules.isEmpty();

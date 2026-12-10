@@ -47,21 +47,18 @@ public final class FriendlyError {
         }
         // 第一遍只找证书问题：它常埋在 SSLHandshakeException 的 cause 深处，
         // 若按链顺序判定会被上层 SSL 通用分支抢先命中、丢掉「证书异常」的准话。
-        for (Throwable t = e; t != null; t = t.getCause()) {
+        // cause 环防护（审查 L2）：深度上限挡 A→B→A 环，不只自引用
+        int guard = 0;
+        for (Throwable t = e; t != null && guard++ < 32; t = t.getCause()) {
             if (isCertProblem(t)) {
                 return "网站证书异常，无法建立安全连接";
             }
-            if (t.getCause() == t) {
-                break; // 自引用 cause 防死循环（极罕见）
-            }
         }
-        for (Throwable t = e; t != null; t = t.getCause()) {
+        guard = 0;
+        for (Throwable t = e; t != null && guard++ < 32; t = t.getCause()) {
             String hit = networkPhrase(t);
             if (hit != null) {
                 return hit;
-            }
-            if (t.getCause() == t) {
-                break;
             }
         }
         String m = e.getMessage();

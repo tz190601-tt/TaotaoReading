@@ -56,6 +56,9 @@ public final class EpubImporter {
      */
     private static final long MAX_UNPACKED_TOTAL = 100L * 1024 * 1024;
     private static final int MAX_ENTRIES = 5000;
+    /** v2.3.19 审查 H3：spine 重复引用同一章节可绕过解包上限放大内存。 */
+    private static final int MAX_SPINE_ITEMS = 10000;
+    private static final long MAX_CHAPTER_TEXT_CHARS = 64L * 1024 * 1024;
 
     /** 块级标签集合：转纯文本时在其前后产生换行（与 SourceEngine 一致）。 */
     private static final Set<String> BLOCK_TAGS = new HashSet<>(Arrays.asList(
@@ -182,6 +185,9 @@ public final class EpubImporter {
         if (spineIds.isEmpty()) {
             throw new Exception("EPUB 文件损坏：目录（spine）为空");
         }
+        if (spineIds.size() > MAX_SPINE_ITEMS) {
+            throw new Exception("EPUB 章节过多，超过 " + MAX_SPINE_ITEMS + " 章上限");
+        }
 
         // 4) 章节标题映射：NCX（EPUB2）优先，其次 EPUB3 nav 文档
         Map<String, String> tocTitles = loadNcxTitles(entries, manifest, spineTocId, opfDir);
@@ -192,8 +198,9 @@ public final class EpubImporter {
         // 5) 封面
         fillCover(result, entries, manifest, opf);
 
-        // 6) 按 spine 顺序逐章转纯文本
+        // 6) 按 spine 顺序逐章转纯文本（总文本量封顶，防重复引用放大）
         int chapterNo = 0;
+        long totalTextChars = 0;
         for (String idref : spineIds) {
             ManifestItem mi = manifest.get(idref);
             if (mi == null || !isHtmlType(mi.mediaType)) {
@@ -218,6 +225,10 @@ public final class EpubImporter {
             if (title == null || title.trim().isEmpty()) {
                 title = "第" + chapterNo + "章";
             }
+            totalTextChars += text == null ? 0 : text.length();
+            if (totalTextChars > MAX_CHAPTER_TEXT_CHARS) {
+                throw new Exception("EPUB 正文过大，超过上限");
+            }
             result.chapters.add(new ChapterText(title.trim(),
                     text == null ? "" : text));
         }
@@ -235,11 +246,14 @@ public final class EpubImporter {
             byte[] buf = new byte[64 * 1024];
             ZipEntry entry;
             long unpackedTotal = 0;
+            int rawEntries = 0;
             while ((entry = zin.getNextEntry()) != null) {
                 if (entry.isDirectory()) {
                     continue;
                 }
-                if (entries.size() >= MAX_ENTRIES) {
+                // 按原始条目计数：重复同名零长条目不增长 entries.size()，
+                // 只看 size 会被海量重复条目拖住空转（审查 H3）
+                if (++rawEntries > MAX_ENTRIES || entries.size() >= MAX_ENTRIES) {
                     throw new Exception("EPUB 文件条目过多，超过 " + MAX_ENTRIES + " 条上限");
                 }
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -695,8 +709,14 @@ public final class EpubImporter {
                 throw new Exception("回填书籍信息失败");
             }
             return book;
-        } catch (Exception e) {
-            // 回滚：删章节与书行、删已写文件（正文 + 封面）
+        } catch (Throwable e) {
+            // 回滚：删章节与书行、删已写文件（正文 + 封面）；Error（如 OOM）也回滚
+            if (e instanceof Error) {
+                try { dao.delete(id); } catch (Throwable ignored) {}
+                if (outFile != null) outFile.delete();
+                if (coverFile != null) coverFile.delete();
+                throw (Error) e;
+            }
             try {
                 dao.delete(id);
             } catch (Exception ignored) {
@@ -710,7 +730,7 @@ public final class EpubImporter {
                 //noinspection ResultOfMethodCallIgnored
                 coverFile.delete();
             }
-            throw e;
+            throw (Exception) e;
         }
     }
 

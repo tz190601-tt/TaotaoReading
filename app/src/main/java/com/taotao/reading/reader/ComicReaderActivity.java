@@ -84,7 +84,7 @@ public class ComicReaderActivity extends Activity {
     // v2.3.16 自愈（D 包）：本章内容是否来自整本下载（本地书不触发换源）、
     // 本章是否已试过自动换源（防失败循环）、分页模式下失败过的页集合
     private boolean chapterFromDownload;
-    private boolean healTriedForChapter;
+    private volatile boolean healTriedForChapter;
     private final java.util.Set<Integer> pagedFailedPages = new java.util.HashSet<>();
 
     private int mode = MODE_SCROLL;
@@ -565,7 +565,7 @@ public class ComicReaderActivity extends Activity {
                 // v2.3.16 自愈（D 包第 1 件）：在线抓取失败先自动换源，
                 // 换到健康源读出本章才算过；全败才把原始错误给用户，
                 // 不让自愈通道吞掉任何错误信息
-                final ComicSourceHealer.Result healed = tryHeal(idx);
+                final ComicSourceHealer.Result healed = tryHeal(idx, seq);
                 App.onMain(() -> {
                     if (!alive() || seq != loadSeq) {
                         return;
@@ -584,8 +584,9 @@ public class ComicReaderActivity extends Activity {
      * 尝试自动换源（后台线程调用）：成功返回已落库的结果，失败返回
      * null（汇总原因不外抛，调用方回落原始错误）。每章只试一次。
      */
-    private ComicSourceHealer.Result tryHeal(int idx) {
-        if (healTriedForChapter) {
+    private ComicSourceHealer.Result tryHeal(int idx, int seq) {
+        // v2.3.19 审查 H3：用户已切章时旧章换源不再启动、不吃新章机会
+        if (seq != loadSeq || healTriedForChapter) {
             return null;
         }
         healTriedForChapter = true;
@@ -626,17 +627,22 @@ public class ComicReaderActivity extends Activity {
         }
         healTriedForChapter = true;
         final int idx = chapterIndex;
+        final int seq = loadSeq;
+        final com.taotao.reading.data.Book bookSnap = book;
+        final java.util.List<com.taotao.reading.data.Chapter> chaptersSnap = chapters;
         setLoading(true);
         App.io().execute(() -> {
             ComicSourceHealer.Result healed = null;
             try {
-                healed = ComicSourceHealer.heal(this, book, chapters, idx);
+                healed = ComicSourceHealer.heal(this, bookSnap, chaptersSnap, idx);
             } catch (Exception ignored) {
                 // 全败：回主线程只提示，原始失败页保留
             }
             final ComicSourceHealer.Result fr = healed;
             App.onMain(() -> {
-                if (!alive()) {
+                // v2.3.19 审查 H3：换源期间已切章，旧结果不得劫持界面
+                if (!alive() || seq != loadSeq) {
+                    if (alive()) setLoading(false);
                     return;
                 }
                 setLoading(false);
@@ -682,6 +688,12 @@ public class ComicReaderActivity extends Activity {
     // ------------------------------------------------------------------
 
     private void showChapter(List<String> urls) {
+        if (urls == null || urls.isEmpty()) {
+            // v2.3.19 审查 M7：图片清单为空判失败，不展示空白章
+            setLoading(false);
+            showError("本话没有可读的图片（源站未返回内容）");
+            return;
+        }
         errorBox.setVisibility(View.GONE);
         pagedFailedPages.clear(); // v2.3.16：分页失败计数按章重置
         pageUrls = urls == null ? new ArrayList<>() : urls;
@@ -756,7 +768,7 @@ public class ComicReaderActivity extends Activity {
                     return;
                 }
                 slot.sizeKnown = true;
-                int h = Math.max(1, (int) ((long) slot.width * hgt / wdt));
+                int h = clampSlotHeight((long) slot.width * hgt / wdt);
                 if (h != slot.height) {
                     slot.height = h;
                     LinearLayout.LayoutParams p =
@@ -792,11 +804,13 @@ public class ComicReaderActivity extends Activity {
                 }
                 slot.loaded = true;
                 slot.failed = false;
+                // v2.3.19 审查 M1：成功收尾也要评估整章失败率
+                evaluateChapterImageHealth();
                 slot.image.setImageBitmap(bitmap);
                 slot.label.setVisibility(View.GONE);
                 // 位图实际比例与占位不符时以位图为准校正高度，减少滚动跳动
-                int h = Math.max(1, (int) ((long) slot.width * bitmap.getHeight()
-                        / Math.max(1, bitmap.getWidth())));
+                int h = clampSlotHeight((long) slot.width * bitmap.getHeight()
+                        / Math.max(1, bitmap.getWidth()));
                 if (Math.abs(h - slot.height) > 2) {
                     slot.height = h;
                     LinearLayout.LayoutParams p =
@@ -824,6 +838,12 @@ public class ComicReaderActivity extends Activity {
                 evaluateChapterImageHealth();
             }
         });
+    }
+
+    /** slot 高度钳制（审查 L1：极端宽高比防 int 溢出为负布局高）。 */
+    private int clampSlotHeight(long h) {
+        long max = (long) getResources().getDisplayMetrics().heightPixels * 20;
+        return (int) Math.max(1, Math.min(h, Math.max(1, max)));
     }
 
     private int contentWidth() {
@@ -889,11 +909,18 @@ public class ComicReaderActivity extends Activity {
             return;
         }
         final String url = pageUrls.get(page);
+        final int seq = loadSeq;
         pageImage.setImageBitmap(null);
         ComicImageLoader.load(this, url, contentWidth(), new ComicImageLoader.Callback() {
+            // v2.3.19 审查 H2：回调校验代次+URL，旧章迟到图不串到新章同页号
+            private boolean stale() {
+                return seq != loadSeq || page >= pageUrls.size()
+                        || !url.equals(pageUrls.get(page));
+            }
+
             @Override
             public void onLoaded(String u, Bitmap bitmap) {
-                if (!alive()) {
+                if (!alive() || stale()) {
                     return;
                 }
                 pagedFailedPages.remove(page);
@@ -904,7 +931,7 @@ public class ComicReaderActivity extends Activity {
 
             @Override
             public void onFailed(String u) {
-                if (!alive()) {
+                if (!alive() || stale()) {
                     return;
                 }
                 // v2.3.16：分页模式按不同页失败数触发换源（逐页看，
