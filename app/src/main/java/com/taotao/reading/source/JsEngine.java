@@ -561,16 +561,30 @@ public final class JsEngine {
             putStr(source, "bookSourceUrl", ctx.source.bookSourceUrl);
             putStr(source, "bookSourceName", ctx.source.bookSourceName);
             putStr(source, "bookSourceGroup", ctx.source.bookSourceGroup);
+            putStr(source, "bookSourceComment", ctx.source.bookSourceComment);
+            putStr(source, "searchUrl", ctx.source.searchUrl);
+            putStr(source, "exploreUrl", ctx.source.exploreUrl);
+            putStr(source, "header", ctx.source.header);
+            putStr(source, "loginUrl", ctx.source.loginUrl);
+            source.put("bookSourceType", source, ctx.source.bookSourceType);
 
             putStr(source, "key", ctx.source.bookSourceUrl);
             source.put("getKey", source, jsFunction((thisObj, args) ->
                     ctx.source.bookSourceUrl == null ? "" : ctx.source.bookSourceUrl));
             source.put("getVariable", source, jsFunction((thisObj, args) -> {
-                String name = argString(args, 0);
+                String name = args.length > 0 ? argString(args, 0) : "";
                 Object local = ctx.vars.get(name);
-                return local != null ? local : SourceRuleState.getSourceVariable(ctx.source, name);
+                Object v = local != null ? local
+                        : SourceRuleState.getSourceVariable(ctx.source, name);
+                return v == null && name.isEmpty() ? "" : v;
             }));
             source.put("setVariable", source, jsFunction((thisObj, args) -> {
+                if (args.length == 1) {
+                    Object value = Context.javaToJS(args[0], targetScope());
+                    SourceRuleState.setSourceVariable(ctx.source, "", fromJs(value));
+                    ctx.vars.put("", fromJs(value));
+                    return null;
+                }
                 String name = argString(args, 0);
                 Object value = args.length > 1 ? Context.javaToJS(args[1], targetScope()) : null;
                 SourceRuleState.setSourceVariable(ctx.source, name, fromJs(value));

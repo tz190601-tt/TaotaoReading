@@ -21,6 +21,8 @@ public class BookSource {
 
     public String bookSourceGroup = "";
 
+    public String bookSourceComment = "";
+
     public String searchUrl = "";
 
     public String exploreUrl = "";
@@ -118,6 +120,7 @@ public class BookSource {
             }
         }
         src.bookSourceGroup = Json.getString(map, "bookSourceGroup", "");
+        src.bookSourceComment = Json.getString(map, "bookSourceComment", "");
         src.searchUrl = Json.getString(map, "searchUrl", "");
         src.exploreUrl = Json.getString(map, "exploreUrl", "");
         Object ek = map.get("exploreKinds");

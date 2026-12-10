@@ -578,7 +578,7 @@ public final class ComicImageLoader {
         HttpURLConnection conn = null;
         InputStream in = null;
         try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(url)).openConnection();
             Http.relaxSsl(conn);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);

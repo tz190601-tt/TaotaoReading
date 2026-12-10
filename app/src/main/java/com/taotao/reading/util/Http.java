@@ -34,6 +34,29 @@ public final class Http {
     private Http() {
     }
 
+    public static String encodeUrlForRequest(String url) {
+        if (url == null) return null;
+        String u = url.trim();
+        StringBuilder out = new StringBuilder(u.length() + 16);
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c > 127 || c <= ' ' || c == '"' || c == '<' || c == '>'
+                    || c == '^' || c == '`' || c == '{' || c == '|' || c == '}'
+                    || c == '\\') {
+                byte[] bytes = String.valueOf(c).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                for (byte b : bytes) {
+                    out.append('%');
+                    String hex = Integer.toHexString(b & 0xFF).toUpperCase(Locale.ROOT);
+                    if (hex.length() < 2) out.append('0');
+                    out.append(hex);
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
     public static class Response {
         public int code;
         public String body;
@@ -323,7 +346,7 @@ public final class Http {
             timeoutMs = 15000;
         }
         checkScheme(url, strict);
-        String curUrl = url.trim();
+        String curUrl = encodeUrlForRequest(url);
         String curMethod = (method == null || method.length() == 0) ? "GET" : method;
         String curBody = postBody;
 
