@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private static final String KEY_SEED_BUILTIN_CLEANUP = "seed_builtin_cleanup_rules_v170";
 
     private static final String KEY_SEED_BUILTIN_RULEPACK = "seed_builtin_rulepack_v221";
+    private static final String KEY_BACKFILL_RULE_GROUPS = "backfill_rule_groups_v2326";
 
     private void migrateReplaceRulesOnce() {
         if (Prefs.getBool(this, KEY_MIG_TITLE_RULES, false)) {
@@ -96,7 +97,8 @@ public class MainActivity extends Activity {
     private void seedBuiltinRulesOnce() {
         final boolean packDone = Prefs.getBool(this, KEY_SEED_BUILTIN_RULEPACK, false);
         final boolean cleanupDone = Prefs.getBool(this, KEY_SEED_BUILTIN_CLEANUP, false);
-        if (packDone && cleanupDone) {
+        final boolean groupsDone = Prefs.getBool(this, KEY_BACKFILL_RULE_GROUPS, false);
+        if (packDone && cleanupDone && groupsDone) {
             return;
         }
         if (!RULES_SEEDING.compareAndSet(false, true)) return;
@@ -115,6 +117,31 @@ public class MainActivity extends Activity {
                         } else {
                             Log.w(TAG, "全套内置净化规则播种未全部写入，将在下次启动重试");
                             return;
+                        }
+                    }
+                    if (!groupsDone) {
+                        java.util.Map<String, String> groupByKey =
+                                new java.util.HashMap<String, String>();
+                        for (ReplaceRule b : BuiltinRulePack.builtinRules()) {
+                            groupByKey.put(b.name + '\u0001' + b.pattern, b.group);
+                        }
+                        for (ReplaceRule b : BuiltinCleanupRules.builtinRules()) {
+                            groupByKey.put(b.name + '\u0001' + b.pattern, b.group);
+                        }
+                        List<ReplaceRule> toFix = new java.util.ArrayList<ReplaceRule>();
+                        for (ReplaceRule r : existing) {
+                            if (r.group == null || r.group.trim().isEmpty()) {
+                                String g = groupByKey.get(r.name + '\u0001' + r.pattern);
+                                if (g != null && !g.isEmpty()) {
+                                    r.group = g;
+                                    toFix.add(r);
+                                }
+                            }
+                        }
+                        if (toFix.isEmpty() || dao.updateAll(toFix) == toFix.size()) {
+                            Prefs.putBoolSync(appContext, KEY_BACKFILL_RULE_GROUPS, true);
+                        } else {
+                            Log.w(TAG, "净化规则分组回填未全部写入，将在下次启动重试");
                         }
                     }
                     if (!cleanupDone) {

@@ -41,6 +41,7 @@ public class ReplaceDao {
                     r.pattern = BookDao.getString(c, "pattern");
                     r.replacement = BookDao.getString(c, "replacement");
                     r.enabled = BookDao.getInt(c, "enabled") != 0;
+                    r.group = BookDao.getString(c, "group_name");
                     out.add(r);
                 }
             } catch (Exception e) {
@@ -120,6 +121,37 @@ public class ReplaceDao {
         }
     }
 
+    public int updateAll(List<ReplaceRule> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return 0;
+        }
+        int ok = 0;
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase db = null;
+            try {
+                db = BookDao.db();
+                db.beginTransaction();
+                for (ReplaceRule rule : rules) {
+                    if (rule == null) {
+                        continue;
+                    }
+                    if (db.update("replace_rules", toValues(rule), "id=?",
+                            new String[]{String.valueOf(rule.id)}) > 0) {
+                        ok++;
+                    }
+                }
+                db.setTransactionSuccessful();
+            } catch (Exception ignored) {
+
+            } finally {
+                if (db != null && db.inTransaction()) {
+                    db.endTransaction();
+                }
+            }
+        }
+        return ok;
+    }
+
     public boolean delete(long id) {
         synchronized (BookDao.lock()) {
             try {
@@ -164,6 +196,7 @@ public class ReplaceDao {
         v.put("pattern", r.pattern);
         v.put("replacement", r.replacement);
         v.put("enabled", r.enabled ? 1 : 0);
+        v.put("group_name", r.group);
         return v;
     }
 }

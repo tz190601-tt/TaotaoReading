@@ -123,6 +123,8 @@ public final class ReplaceRuleImport {
             String rep = Json.getString(m, "replacement", "");
             r.replacement = rep == null ? "" : rep;
             r.enabled = Json.getBool(m, "isEnabled", true);
+            String group = Json.getString(m, "group", "");
+            r.group = group == null ? "" : group.trim();
             items.add(new Item(r, orderOf(m)));
         }
 
@@ -178,6 +180,7 @@ public final class ReplaceRuleImport {
                 m.put("replacement", r.replacement == null ? "" : r.replacement);
                 m.put("isRegex", Boolean.TRUE);
                 m.put("isEnabled", Boolean.valueOf(r.enabled));
+                m.put("group", r.group == null ? "" : r.group);
                 m.put("scope", "");
                 arr.add(m);
             }

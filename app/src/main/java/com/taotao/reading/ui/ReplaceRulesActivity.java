@@ -7,7 +7,9 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,6 +18,7 @@ import android.view.WindowInsets;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -26,15 +29,17 @@ import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
-import com.taotao.reading.util.PatternPreview;
 import com.taotao.reading.util.ReplaceRuleImport;
-import com.taotao.reading.util.TextTruncate;
+import com.taotao.reading.util.RuleDisplay;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -46,8 +51,13 @@ public class ReplaceRulesActivity extends Activity {
     private ReplaceDao dao;
 
     private final List<ReplaceRule> rules = new ArrayList<>();
+    private final List<Object> items = new ArrayList<>();
     private ListView ruleList;
     private View emptyView;
+    private TextView emptyTitle;
+    private LinearLayout chipRow;
+    private String selectedGroup = "全部";
+    private String query = "";
     private RuleAdapter adapter;
     private int reloadSeq;
 
@@ -117,7 +127,45 @@ public class ReplaceRulesActivity extends Activity {
         topLp.gravity = Gravity.TOP;
         root.addView(topBar, topLp);
 
+        EditText searchEt = new EditText(this);
+        searchEt.setHint("搜索规则");
+        searchEt.setSingleLine(true);
+        searchEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchEt.setTextSize(Design.TEXT_BODY);
+        searchEt.setTextColor(Design.textPrimary);
+        searchEt.setHintTextColor(Design.textTertiary);
+        searchEt.setBackground(Widgets.roundedBg(Design.surfaceAlt, Design.RADIUS_PILL, this));
+        int searchPadH = Dimen.dp(this, Design.SPACE_SECTION);
+        int searchPadV = Dimen.dp(this, Design.HEADER_TOP);
+        searchEt.setPadding(searchPadH, searchPadV, searchPadH, searchPadV);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        searchLp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        content.addView(searchEt, searchLp);
+        searchEt.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence cs, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence cs, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) {
+                query = e == null ? "" : e.toString();
+                applyFilter();
+            }
+        });
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipScroll.addView(chipRow);
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        chipLp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        chipLp.leftMargin = -padH;
+        chipLp.rightMargin = -padH;
+        chipRow.setPadding(padH, 0, padH, 0);
+        content.addView(chipScroll, chipLp);
+
         emptyView = Widgets.emptyState(this, Icons.LIST, "还没有净化规则", null);
+        emptyTitle = (TextView) ((LinearLayout) emptyView).getChildAt(1);
         emptyView.setVisibility(View.GONE);
         LinearLayout.LayoutParams evlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
@@ -192,21 +240,111 @@ public class ReplaceRulesActivity extends Activity {
                 if (isFinishing() || isDestroyed() || seq != reloadSeq) return;
                 rules.clear();
                 if (loaded != null) rules.addAll(loaded);
-                boolean empty = rules.isEmpty();
-                emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
-                ruleList.setVisibility(empty ? View.GONE : View.VISIBLE);
-                adapter.notifyDataSetChanged();
+                rebuildChips();
+                applyFilter();
             });
         });
     }
 
+    private void rebuildChips() {
+        LinkedHashSet<String> groups = new LinkedHashSet<>();
+        List<ReplaceRule> sorted = new ArrayList<>(rules);
+        Collections.sort(sorted, Comparator.comparingInt(r -> RuleDisplay.groupRank(r.group)));
+        for (ReplaceRule r : sorted) groups.add(RuleDisplay.groupLabel(r.group));
+        if (!"全部".equals(selectedGroup) && !groups.contains(selectedGroup)) {
+            selectedGroup = "全部";
+        }
+        chipRow.removeAllViews();
+        chipRow.addView(chip("全部"));
+        for (String g : groups) chipRow.addView(chip(g));
+    }
+
+    private TextView chip(final String label) {
+        boolean selected = label.equals(selectedGroup);
+        TextView c = Widgets.text(this, label, Design.TEXT_SUB,
+                selected ? 0xFFFFFFFF : Design.textPrimary, selected);
+        c.setGravity(Gravity.CENTER);
+        c.setSingleLine(true);
+        c.setBackground(Widgets.pressBg(this,
+                selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL));
+        int padH = Dimen.dp(this, Design.SPACE_SECTION);
+        int padV = Dimen.dp(this, Design.SPACE_SM);
+        c.setPadding(padH, padV, padH, padV);
+        c.setClickable(true);
+        c.setOnClickListener(v -> {
+            selectedGroup = label;
+            rebuildChips();
+            applyFilter();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Dimen.dp(this, Design.SPACE_SM);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private void applyFilter() {
+        List<ReplaceRule> filtered = new ArrayList<>();
+        for (ReplaceRule r : rules) {
+            if (!"全部".equals(selectedGroup)
+                    && !selectedGroup.equals(RuleDisplay.groupLabel(r.group))) {
+                continue;
+            }
+            if (!RuleDisplay.matches(r.name, r.group, r.pattern, r.replacement, query)) {
+                continue;
+            }
+            filtered.add(r);
+        }
+        Collections.sort(filtered,
+                Comparator.comparingInt(r -> RuleDisplay.groupRank(r.group)));
+        items.clear();
+        boolean withHeaders = query.trim().isEmpty() && "全部".equals(selectedGroup);
+        String lastGroup = null;
+        for (ReplaceRule r : filtered) {
+            String g = RuleDisplay.groupLabel(r.group);
+            if (withHeaders && !g.equals(lastGroup)) {
+                items.add(g);
+                lastGroup = g;
+            }
+            items.add(r);
+        }
+        boolean empty = items.isEmpty();
+        emptyTitle.setText(rules.isEmpty() ? "还没有净化规则" : "没有匹配的规则");
+        emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+        ruleList.setVisibility(empty ? View.GONE : View.VISIBLE);
+        adapter.notifyDataSetChanged();
+    }
+
     private class RuleAdapter extends BaseAdapter {
-        @Override public int getCount() { return rules.size(); }
-        @Override public Object getItem(int position) { return rules.get(position); }
+        @Override public int getCount() { return items.size(); }
+        @Override public Object getItem(int position) { return items.get(position); }
         @Override public long getItemId(int position) { return position; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int position) {
+            return items.get(position) instanceof String ? 1 : 0;
+        }
+        @Override public boolean isEnabled(int position) {
+            return !(items.get(position) instanceof String);
+        }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            Object item = items.get(position);
+            if (item instanceof String) {
+                TextView header;
+                if (convertView == null) {
+                    header = Widgets.text(ReplaceRulesActivity.this, "",
+                            Design.TEXT_SUB, Design.textTertiary, true);
+                    int padH = Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_PAGE);
+                    header.setPadding(padH, Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_SECTION),
+                            padH, Dimen.dp(ReplaceRulesActivity.this, Design.SPACE_SM));
+                    header.setBackgroundColor(Design.bg);
+                } else {
+                    header = (TextView) convertView;
+                }
+                header.setText((String) item);
+                return header;
+            }
             RowHolder h;
             if (convertView == null) {
 
@@ -222,9 +360,9 @@ public class ReplaceRulesActivity extends Activity {
             } else {
                 h = (RowHolder) convertView.getTag();
             }
-            final ReplaceRule r = rules.get(position);
-            h.title.setText(r.name == null || r.name.isEmpty() ? "未命名规则" : r.name);
-            h.summary.setText(summaryOf(r));
+            final ReplaceRule r = (ReplaceRule) item;
+            h.title.setText(RuleDisplay.displayName(r.name, r.pattern, r.group));
+            h.summary.setText(RuleDisplay.summary(r.group, r.replacement));
 
             h.toggle.setOnCheckedChangeListener(null);
             h.toggle.setChecked(r.enabled);
@@ -239,15 +377,6 @@ public class ReplaceRulesActivity extends Activity {
         TextView title;
         TextView summary;
         android.widget.Switch toggle;
-    }
-
-    private static String summaryOf(ReplaceRule r) {
-
-        String p = PatternPreview.preview(r.pattern);
-        String rep = PatternPreview.preview(r.replacement);
-        String s = p + "  →  " + (rep.isEmpty() ? "（删除）" : rep);
-
-        return TextTruncate.ellipsize(s, 60);
     }
 
     private void toggleEnabled(final ReplaceRule r, final boolean checked) {
@@ -275,9 +404,11 @@ public class ReplaceRulesActivity extends Activity {
         final EditText patternEt = field("正则表达式", isNew ? "" : nn(rule.pattern));
         final EditText replacementEt = field("替换为（可空，支持 $1 分组引用）",
                 isNew ? "" : nn(rule.replacement));
+        final EditText groupEt = field("分组（可空）", isNew ? "" : nn(rule.group));
         box.addView(nameEt);
         box.addView(withTopMargin(patternEt, Design.HEADER_TOP));
         box.addView(withTopMargin(replacementEt, Design.HEADER_TOP));
+        box.addView(withTopMargin(groupEt, Design.HEADER_TOP));
 
         final GlassDialog.Handle[] holder = new GlassDialog.Handle[1];
         if (!isNew) {
@@ -304,14 +435,15 @@ public class ReplaceRulesActivity extends Activity {
                 .positive("保存", () -> saveRule(rule, isNew,
                         nameEt.getText().toString(),
                         patternEt.getText().toString(),
-                        replacementEt.getText().toString()))
+                        replacementEt.getText().toString(),
+                        groupEt.getText().toString()))
                 .build();
         holder[0] = d;
         d.show();
     }
 
     private void saveRule(ReplaceRule existing, boolean isNew,
-                          String name, String pattern, String replacement) {
+                          String name, String pattern, String replacement, String group) {
         String p = pattern == null ? "" : pattern.trim();
         if (p.isEmpty()) {
             Widgets.toast(this, "正则表达式不能为空");
@@ -328,6 +460,7 @@ public class ReplaceRulesActivity extends Activity {
         r.name = n.isEmpty() ? p : n;
         r.pattern = p;
         r.replacement = replacement == null ? "" : replacement;
+        r.group = group == null ? "" : group.trim();
         if (isNew) {
             r.enabled = true;
         }

@@ -21,8 +21,8 @@ android {
         applicationId = "com.taotao.reading"
         minSdk = 26
         targetSdk = 35
-        versionCode = 79
-        versionName = "2.3.25"
+        versionCode = 80
+        versionName = "2.3.26"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {
@@ -54,7 +54,7 @@ dependencies {
 tasks.register('runJvmTests') {
     group = 'verification'
     description = 'Runs every *Test.java main() under src/test/java; fails if any exits non-zero.'
-    dependsOn 'compileDebugUnitTestJavaWithJavac'
+    dependsOn 'compileDebugUnitTestJavaWithJavac', 'compileDebugJavaWithJavac'
     doLast {
         def stubDir = layout.buildDirectory.dir('jvmTestStubs').get().asFile
         stubDir.mkdirs()
@@ -70,7 +70,17 @@ tasks.register('runJvmTests') {
         if (testFiles.isEmpty()) {
             throw new GradleException('runJvmTests: no *Test.java found under src/test/java')
         }
-        def cp = files(stubDir) + sourceSets.test.runtimeClasspath
+        def testClasses = tasks.named('compileDebugUnitTestJavaWithJavac').get()
+                .destinationDirectory.get().asFile
+        def mainClasses = tasks.named('compileDebugJavaWithJavac').get()
+                .destinationDirectory.get().asFile
+        def sdkDir = extensions.getByName('android').sdkDirectory
+        def androidJar = new File(sdkDir, 'platforms/android-35/android.jar')
+        if (!androidJar.isFile()) {
+            throw new GradleException("runJvmTests: android.jar not found at ${androidJar}")
+        }
+        def cp = files(stubDir, testClasses, mainClasses, androidJar) +
+                configurations.named('debugUnitTestRuntimeClasspath').get()
         def failures = []
         testFiles.each { f ->
             def cls = testRoot.toPath().relativize(f.toPath()).toString()
@@ -79,6 +89,7 @@ tasks.register('runJvmTests') {
             def result = javaexec {
                 classpath = cp
                 mainClass = cls
+                workingDir = rootProject.projectDir
                 jvmArgs '-Dfile.encoding=UTF-8',
                         "-Dtestdata.dir=${rootProject.file('testdata').absolutePath}"
                 ignoreExitValue = true

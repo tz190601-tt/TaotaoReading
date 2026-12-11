@@ -6,4 +6,5 @@ public class ReplaceRule {
     public String pattern;
     public String replacement;
     public boolean enabled = true;
+    public String group;
 }

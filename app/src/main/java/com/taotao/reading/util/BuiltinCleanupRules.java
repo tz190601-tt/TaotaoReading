@@ -33,6 +33,7 @@ public final class BuiltinCleanupRules {
             r.pattern = pair[1];
             r.replacement = "";
             r.enabled = true;
+            r.group = "内容清理";
             out.add(r);
         }
         return out;
