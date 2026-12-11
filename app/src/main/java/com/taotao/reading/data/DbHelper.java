@@ -12,7 +12,7 @@ import java.io.File;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 5;
+    public static final int DB_VERSION = 6;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -89,6 +89,15 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "url TEXT,"
                     + "content TEXT,"
                     + "PRIMARY KEY(book_id, idx))";
+
+    private static final String SQL_READING_TIME =
+            "CREATE TABLE IF NOT EXISTS reading_time("
+                    + "book_key TEXT,"
+                    + "book_name TEXT,"
+                    + "type INTEGER DEFAULT 0,"
+                    + "day INTEGER DEFAULT 0,"
+                    + "seconds INTEGER DEFAULT 0,"
+                    + "PRIMARY KEY(book_key, type, day))";
 
     public static final String PREF_KEY_CORRUPT_NOTICE = "db_corrupt_notice_pending";
 
@@ -171,6 +180,7 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_REPLACE_RULES);
         db.execSQL(SQL_DOWNLOADS);
         db.execSQL(SQL_DOWNLOADED_CHAPTERS);
+        db.execSQL(SQL_READING_TIME);
     }
 
     @Override
@@ -193,6 +203,10 @@ public class DbHelper extends SQLiteOpenHelper {
             addColumnIfMissing(db, "sources", "health_status", "INTEGER DEFAULT 0");
             addColumnIfMissing(db, "sources", "health_ms", "INTEGER DEFAULT -1");
             addColumnIfMissing(db, "sources", "health_time", "INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 6) {
+
+            db.execSQL(SQL_READING_TIME);
         }
     }
 

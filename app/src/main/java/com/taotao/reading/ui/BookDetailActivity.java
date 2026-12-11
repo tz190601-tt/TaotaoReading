@@ -27,6 +27,8 @@ import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.DownloadedStore;
+import com.taotao.reading.data.ReadingStats;
+import com.taotao.reading.data.ReadingStatsDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.reader.ReaderActivity;
 import com.taotao.reading.source.BookDetail;
@@ -56,6 +58,7 @@ public class BookDetailActivity extends Activity {
     private TextView dlBtn;
     private TextView readBtn;
     private TextView dlStatus;
+    private TextView readTimeLine;
     private BookDao bookDao;
     private long shelfBookId = -1;
 
@@ -186,6 +189,9 @@ public class BookDetailActivity extends Activity {
         comicMetaLine.setVisibility(View.GONE);
         info.addView(comicMetaLine);
         info.addView(infoLine("来源：在线书源"));
+        readTimeLine = infoLine("");
+        readTimeLine.setVisibility(View.GONE);
+        info.addView(readTimeLine);
         dlStatus = infoLine("");
         dlStatus.setVisibility(View.GONE);
         info.addView(dlStatus);
@@ -281,6 +287,10 @@ public class BookDetailActivity extends Activity {
                 }
             }
             final long f = found;
+            final long readSeconds = f > 0
+                    ? ReadingStats.bookSeconds(new ReadingStatsDao(this).loadAll(),
+                            ReadingStats.bookKeyOf(f))
+                    : 0;
             App.onMain(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 shelfBookId = f;
@@ -290,8 +300,39 @@ public class BookDetailActivity extends Activity {
                     addBtn.setAlpha(0.55f);
                 }
                 refreshDownloadStatus();
+                renderReadTime(readSeconds);
             });
         });
+    }
+
+    private void renderReadTime(long seconds) {
+        if (readTimeLine == null) {
+            return;
+        }
+        if (seconds > 0) {
+            readTimeLine.setText("已读 " + ReadingStats.formatDuration(seconds));
+            readTimeLine.setVisibility(View.VISIBLE);
+        } else {
+            readTimeLine.setVisibility(View.GONE);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshDownloadStatus();
+        if (shelfBookId > 0) {
+            final long id = shelfBookId;
+            App.io().execute(() -> {
+                long seconds = ReadingStats.bookSeconds(
+                        new ReadingStatsDao(this).loadAll(), ReadingStats.bookKeyOf(id));
+                App.onMain(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        renderReadTime(seconds);
+                    }
+                });
+            });
+        }
     }
 
     private BookSource loadSource() {
@@ -641,10 +682,4 @@ public class BookDetailActivity extends Activity {
         });
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-
-        refreshDownloadStatus();
     }
-}

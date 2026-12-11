@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -38,6 +39,8 @@ import com.taotao.reading.data.ContentCache;
 import com.taotao.reading.data.DownloadLogic;
 import com.taotao.reading.data.DownloadedStore;
 import com.taotao.reading.data.OnlineFallbackFetcher;
+import com.taotao.reading.data.ReadingStats;
+import com.taotao.reading.data.ReadingTimeTracker;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
@@ -163,6 +166,9 @@ public class ReaderActivity extends Activity {
     private TtsPlayer ttsPlayer;
     private List<TtsSegmenter.Segment> ttsSegments;
     private boolean ttsActive = false;
+    private ReadingTimeTracker readingTracker;
+    private ReadingTimeTracker ttsTracker;
+    private boolean activityResumed = false;
     private boolean pendingTts = false;
     private static final float[] TTS_RATES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
     private int ttsRateIdx = 1;
@@ -239,6 +245,8 @@ public class ReaderActivity extends Activity {
                 Prefs.getInt(this, "tts_rate_idx", 1)));
         book = bookDao.get(bookId);
         if (book == null) { Widgets.toast(this, "书籍不存在"); finish(); return; }
+        readingTracker = new ReadingTimeTracker(this, bookId, book.name, ReadingStats.TYPE_TEXT);
+        ttsTracker = new ReadingTimeTracker(this, bookId, book.name, ReadingStats.TYPE_TTS);
 
         buildUi();
         applyBrightness();
@@ -284,6 +292,7 @@ public class ReaderActivity extends Activity {
                 else if (zone == 0) prevChapter(true);
             }
             @Override public void onPageChanged(int pageIndex, int pageCount) {
+                if (readingTracker != null) readingTracker.onInteraction();
                 updateProgressUi();
                 saveProgress();
                 scheduleAutoRead();
@@ -311,7 +320,7 @@ public class ReaderActivity extends Activity {
                 else if (zone == 0) prevChapter(true);
             }
             @Override public int pageCount() { return readerView.getPageCount(); }
-            @Override public void onInteraction() { wakeGlPolling(); }
+            @Override public void onInteraction() { if (readingTracker != null) readingTracker.onInteraction(); wakeGlPolling(); }
         });
         glProvider = new CurlView.PageProvider() {
             @Override public int getPageCount() { return readerView.getPageCount(); }
@@ -947,8 +956,32 @@ public class ReaderActivity extends Activity {
         });
     }
 
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (readingTracker != null) readingTracker.onInteraction();
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void startReadingTimerIfNeeded() {
+        if (activityResumed && readingTracker != null
+                && (!ttsActive || (ttsPlayer != null && ttsPlayer.isPaused()))) {
+            readingTracker.onForeground();
+        }
+    }
+
+    private void switchToTtsTimer() {
+        if (readingTracker != null) readingTracker.onBackground();
+        if (ttsTracker != null) ttsTracker.onForeground();
+    }
+
+    private void switchToReadingTimer() {
+        if (ttsTracker != null) ttsTracker.onBackground();
+        startReadingTimerIfNeeded();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        activityResumed = true;
+        startReadingTimerIfNeeded();
 
         if (!myThemeStamp.isEmpty()
                 && !myThemeStamp.equals(Design.currentStamp(this))) {
@@ -963,6 +996,8 @@ public class ReaderActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        activityResumed = false;
+        if (readingTracker != null) readingTracker.onBackground();
 
         syncGlNow();
         if (glView != null && glActive) {
@@ -976,6 +1011,8 @@ public class ReaderActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (readingTracker != null) readingTracker.onBackground();
+        if (ttsTracker != null) ttsTracker.onBackground();
         stopGlPolling();
         saveProgress();
         progressSaver.flush();
@@ -1054,6 +1091,7 @@ public class ReaderActivity extends Activity {
         if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
         if (ttsRateBtn != null) ttsRateBtn.setText(rateLabel(TTS_RATES[ttsRateIdx]));
         if (ttsBar != null) ttsBar.setVisibility(View.VISIBLE);
+        switchToTtsTimer();
         ensureTtsPlayer();
 
         if (ttsPlayer != null) ttsPlayer.start(ttsSegments, from, TTS_RATES[ttsRateIdx]);
@@ -1104,6 +1142,7 @@ public class ReaderActivity extends Activity {
                 ttsActive = false;
                 pendingTts = false;
                 if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+                switchToReadingTimer();
             }
             @Override public void onSegmentStart(int index) {
                 if (!alive()) return;
@@ -1145,8 +1184,12 @@ public class ReaderActivity extends Activity {
         if (ttsPlayer == null) return;
         if (ttsPlayer.isSpeaking()) {
             ttsPlayer.pause();
+            if (ttsTracker != null) ttsTracker.onBackground();
+            if (activityResumed && readingTracker != null) readingTracker.onForeground();
             if (ttsPauseBtn != null) ttsPauseBtn.setText("继续");
         } else if (ttsPlayer.isPaused()) {
+            if (readingTracker != null) readingTracker.onBackground();
+            if (ttsTracker != null) ttsTracker.onForeground();
             ttsPlayer.resume();
             if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
         }
@@ -1164,6 +1207,7 @@ public class ReaderActivity extends Activity {
         ttsActive = false;
         if (ttsPlayer != null) { try { ttsPlayer.stop(); } catch (Exception ignored) {} }
         if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+        switchToReadingTimer();
     }
 
     private static String errMsg(Exception e) {

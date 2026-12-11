@@ -26,6 +26,8 @@ import com.taotao.reading.data.Chapter;
 import com.taotao.reading.data.ComicImageLoader;
 import com.taotao.reading.data.ContentCache;
 import com.taotao.reading.data.DownloadedStore;
+import com.taotao.reading.data.ReadingStats;
+import com.taotao.reading.data.ReadingTimeTracker;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.glass.GlassBar;
 import com.taotao.reading.glass.GlassHelper;
@@ -56,6 +58,7 @@ public class ComicReaderActivity extends Activity {
 
     private long bookId;
     private Book book;
+    private ReadingTimeTracker readingTracker;
     private BookDao bookDao;
     private ContentCache contentCache;
     private DownloadedStore downloadedStore;
@@ -140,6 +143,7 @@ public class ComicReaderActivity extends Activity {
             finish();
             return;
         }
+        readingTracker = new ReadingTimeTracker(this, bookId, book.name, ReadingStats.TYPE_COMIC);
         mode = Prefs.getInt(this, PREF_MODE, MODE_SCROLL);
         buildUi();
         hideSystemBars();
@@ -185,6 +189,7 @@ public class ComicReaderActivity extends Activity {
         pageList.setBackgroundColor(Color.BLACK);
         scrollView.addView(pageList, new FrameLayout.LayoutParams(-1, -2));
         scrollView.setOnScrollChangeListener((v, sx, sy, osx, osy) -> {
+            if (readingTracker != null) readingTracker.onInteraction();
             if (mode == MODE_SCROLL) {
                 onScrollSettled(sy, true);
             }
@@ -1119,14 +1124,28 @@ public class ComicReaderActivity extends Activity {
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (readingTracker != null) readingTracker.onInteraction();
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (readingTracker != null) readingTracker.onForeground();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        if (readingTracker != null) readingTracker.onBackground();
         saveProgress();
         progressSaver.flush();
     }
 
     @Override
     protected void onDestroy() {
+        if (readingTracker != null) readingTracker.onBackground();
         destroyed = true;
         saveProgress();
         progressSaver.flush();
