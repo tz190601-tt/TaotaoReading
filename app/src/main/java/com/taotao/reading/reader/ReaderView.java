@@ -51,6 +51,18 @@ public class ReaderView extends View {
 
     private final Object pageRenderLock = new Object();
 
+    private final GlPageCache<Bitmap> glPageCache = new GlPageCache<>(2);
+
+    public static final class GlPageBitmap {
+        public final Bitmap bitmap;
+        public final boolean cached;
+
+        GlPageBitmap(Bitmap bitmap, boolean cached) {
+            this.bitmap = bitmap;
+            this.cached = cached;
+        }
+    }
+
     static final class RenderSnapshot {
         String text;
         String chapterTitle;
@@ -229,9 +241,11 @@ public class ReaderView extends View {
         int v = Math.max(0, px);
         if (v == topInsetPx) return;
         synchronized (pageRenderLock) { topInsetPx = v; }
+        glPageCache.invalidateAll();
         repaginate(getCurrentPageStartOffset());
     }
     public void setChapterTitle(String t) {
+        glPageCache.invalidateAll();
         synchronized (pageRenderLock) {
             chapterTitle = t == null ? "" : t;
             pageBitmapsDirty = true;
@@ -239,6 +253,7 @@ public class ReaderView extends View {
         invalidate();
     }
     public void setColors(int bg, int fg) {
+        glPageCache.invalidateAll();
         synchronized (pageRenderLock) {
             bgColor = bg; fgColor = fg;
             textPaint.setColor(fg); metaPaint.setColor(fg);
@@ -261,6 +276,7 @@ public class ReaderView extends View {
     private int paraGapPx() { return settings.paragraphSpacing ? Math.round(lineHeightPx() * 0.5f) : 0; }
 
     public void setContent(String chapterText, ReaderSettings s, int startOffset) {
+        glPageCache.invalidateAll();
         cancelAnim();
         synchronized (pageRenderLock) {
             text = chapterText == null ? "" : chapterText;
@@ -276,6 +292,7 @@ public class ReaderView extends View {
     }
 
     public void applySettings(ReaderSettings s) {
+        glPageCache.invalidateAll();
         cancelAnim();
         int off = getCurrentPageStartOffset();
         boolean needsRepaginate = s != null && layoutChanged(s);
@@ -495,7 +512,7 @@ public class ReaderView extends View {
         return turnPageInstant(idx);
     }
 
-    public Bitmap renderPageBitmap(int idx) {
+    public GlPageBitmap renderPageBitmap(int idx, int chapterIndex, Object owner) {
         if (getWidth() <= 0 || getHeight() <= 0) return null;
         final RenderSnapshot snap;
         final Paint snapTextPaint;
@@ -507,13 +524,38 @@ public class ReaderView extends View {
             snapTextPaint = new Paint(textPaint);
             snapMetaPaint = new Paint(metaPaint);
         }
+        long stamp = GlPageCache.layoutStamp(
+                snap.settings.fontSizeSp, snap.settings.lineSpacing,
+                snap.settings.marginDp, snap.settings.paragraphSpacing,
+                snap.settings.theme, snap.settings.fontFamily,
+                snap.settings.eyeCare, snap.bgColor, snap.topInsetPx,
+                snap.chapterTitle);
+        GlPageCache.Key key = new GlPageCache.Key(chapterIndex, idx,
+                snap.pages.size(), stamp, snap.width, snap.height);
         try {
+            Bitmap cached = glPageCache.get(key, owner);
+            if (cached != null && !cached.isRecycled()
+                    && cached.getWidth() == snap.width
+                    && cached.getHeight() == snap.height) {
+                cached.eraseColor(snap.bgColor);
+                Canvas c = new Canvas(cached);
+                drawPageAt(c, idx, snap, snapTextPaint, snapMetaPaint);
+                return new GlPageBitmap(cached, true);
+            }
             Bitmap bmp = Bitmap.createBitmap(snap.width, snap.height, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
             drawPageAt(c, idx, snap, snapTextPaint, snapMetaPaint);
-            return bmp;
+            glPageCache.put(key, owner, bmp);
+            return new GlPageBitmap(bmp, true);
         } catch (OutOfMemoryError e) {
-            return null;
+            try {
+                Bitmap blank = Bitmap.createBitmap(Math.max(1, snap.width),
+                        Math.max(1, snap.height), Bitmap.Config.ARGB_8888);
+                blank.eraseColor(snap.bgColor);
+                return new GlPageBitmap(blank, false);
+            } catch (OutOfMemoryError e2) {
+                return null;
+            }
         }
     }
 

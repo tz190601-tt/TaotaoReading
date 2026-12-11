@@ -71,6 +71,7 @@ public class CurlView extends GLSurfaceView implements View.OnTouchListener,
 	private PointerPosition mPointerPos = new PointerPosition();
 
 	private CurlRenderer mRenderer;
+	private GlErrorListener mGlErrorListener;
 	private boolean mRenderLeftPage = true;
 	private SizeChangedObserver mSizeChangedObserver;
 
@@ -632,6 +633,23 @@ public class CurlView extends GLSurfaceView implements View.OnTouchListener,
 	private class PointerPosition {
 		PointF mPos = new PointF();
 		float mPressure;
+	}
+
+	public interface GlErrorListener {
+
+		public void onGlError(Throwable t);
+	}
+
+	public void setGlErrorListener(GlErrorListener listener) {
+		mGlErrorListener = listener;
+	}
+
+	@Override
+	public void onGlError(Throwable t) {
+		GlErrorListener listener = mGlErrorListener;
+		if (listener != null) {
+			listener.onGlError(t);
+		}
 	}
 
 	public interface SizeChangedObserver {

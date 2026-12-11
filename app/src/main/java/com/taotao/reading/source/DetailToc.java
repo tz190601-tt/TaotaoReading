@@ -29,6 +29,9 @@ import static com.taotao.reading.source.EngineSupport.*;
 
 final class DetailToc {
 
+    private static final java.util.regex.Pattern DIGITS_PATTERN =
+            java.util.regex.Pattern.compile("\\d+");
+
     private DetailToc() {
     }
 
@@ -494,8 +497,7 @@ final class DetailToc {
                                                   String nameRule, String urlRule,
                                                   List<TocItem> out, Set<String> visited) {
         try {
-            java.util.regex.Matcher num = java.util.regex.Pattern
-                    .compile("\\d+").matcher(nextUrl);
+            java.util.regex.Matcher num = DIGITS_PATTERN.matcher(nextUrl);
             String bestPrefix = null;
             String bestSuffix = null;
             int bestMax = 0;

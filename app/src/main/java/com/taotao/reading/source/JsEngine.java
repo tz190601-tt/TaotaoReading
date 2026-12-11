@@ -57,6 +57,15 @@ public final class JsEngine {
         }
     }
 
+    private static final java.util.regex.Pattern RESULT_ASSIGN_PATTERN =
+            java.util.regex.Pattern.compile("(?m)^\\s*result\\s*=[^=]");
+
+    private static final java.util.regex.Pattern R_ASSIGN_PATTERN =
+            java.util.regex.Pattern.compile("(?m)^\\s*r\\s*=[^=]");
+
+    private static final java.util.regex.Pattern PKCS7_PADDING_PATTERN =
+            java.util.regex.Pattern.compile("(?i)pkcs7padding");
+
     static final int MAX_SCRIPT_CHARS = 2 * 1024 * 1024;
 
     static final int MAX_JS_STRING_CHARS = 16 * 1024 * 1024;
@@ -238,8 +247,9 @@ public final class JsEngine {
                     : first.startsWith("r.replace(") ? "r" : null;
             if (var != null && first.endsWith(")")) {
                 String rest = script.substring(nl + 1);
-                boolean assignsLater = java.util.regex.Pattern.compile(
-                        "(?m)^\\s*" + var + "\\s*=[^=]").matcher(rest).find();
+                boolean assignsLater = ("result".equals(var)
+                        ? RESULT_ASSIGN_PATTERN : R_ASSIGN_PATTERN)
+                        .matcher(rest).find();
                 String[] restLines = rest.split("\n");
                 String lastLine = "";
                 for (int i = restLines.length - 1; i >= 0; i--) {
@@ -1507,7 +1517,7 @@ public final class JsEngine {
 
         CryptoBridge(String transformation, String key, String iv) {
             String t = transformation == null ? "" : transformation.trim();
-            t = t.replaceAll("(?i)pkcs7padding", "PKCS5Padding");
+            t = PKCS7_PADDING_PATTERN.matcher(t).replaceAll("PKCS5Padding");
             this.transformation = t.isEmpty() ? "AES/CBC/PKCS5Padding" : t;
             this.key = normalizedKeyBytes(key);
             this.iv = normalizedIvBytes(iv);

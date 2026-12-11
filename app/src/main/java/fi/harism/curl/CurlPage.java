@@ -30,6 +30,8 @@ public class CurlPage {
 	private int mColorFront;
 	private Bitmap mTextureBack;
 	private Bitmap mTextureFront;
+	private boolean mBorrowedBack;
+	private boolean mBorrowedFront;
 	private boolean mTexturesChanged;
 
 	public CurlPage() {
@@ -68,14 +70,16 @@ public class CurlPage {
 	}
 
 	public void recycle() {
-		if (mTextureFront != null && !mTextureFront.isRecycled()) {
+		if (!mBorrowedFront && mTextureFront != null && !mTextureFront.isRecycled()) {
 			mTextureFront.recycle();
 		}
+		mBorrowedFront = false;
 		mTextureFront = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);
 		mTextureFront.eraseColor(mColorFront);
-		if (mTextureBack != null && !mTextureBack.isRecycled()) {
+		if (!mBorrowedBack && mTextureBack != null && !mTextureBack.isRecycled()) {
 			mTextureBack.recycle();
 		}
+		mBorrowedBack = false;
 		mTextureBack = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);
 		mTextureBack.eraseColor(mColorBack);
 		mTexturesChanged = false;
@@ -102,6 +106,14 @@ public class CurlPage {
 	}
 
 	public void setTexture(Bitmap texture, int side) {
+		setTextureInternal(texture, side, false);
+	}
+
+	public void setTextureBorrowed(Bitmap texture, int side) {
+		setTextureInternal(texture, side, true);
+	}
+
+	private void setTextureInternal(Bitmap texture, int side, boolean borrowed) {
 		if (texture == null) {
 			texture = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565);
 			if (side == SIDE_BACK) {
@@ -109,24 +121,33 @@ public class CurlPage {
 			} else {
 				texture.eraseColor(mColorFront);
 			}
+			borrowed = false;
 		}
 		switch (side) {
 		case SIDE_FRONT:
-			if (mTextureFront != null)
+			if (!mBorrowedFront && mTextureFront != null
+					&& mTextureFront != texture)
 				mTextureFront.recycle();
 			mTextureFront = texture;
+			mBorrowedFront = borrowed;
 			break;
 		case SIDE_BACK:
-			if (mTextureBack != null)
+			if (!mBorrowedBack && mTextureBack != null
+					&& mTextureBack != texture)
 				mTextureBack.recycle();
 			mTextureBack = texture;
+			mBorrowedBack = borrowed;
 			break;
 		case SIDE_BOTH:
-			if (mTextureFront != null)
+			if (!mBorrowedFront && mTextureFront != null
+					&& mTextureFront != texture)
 				mTextureFront.recycle();
-			if (mTextureBack != null)
+			if (!mBorrowedBack && mTextureBack != null
+					&& mTextureBack != texture
+					&& mTextureBack != mTextureFront)
 				mTextureBack.recycle();
 			mTextureFront = mTextureBack = texture;
+			mBorrowedFront = mBorrowedBack = borrowed;
 			break;
 		}
 		mTexturesChanged = true;

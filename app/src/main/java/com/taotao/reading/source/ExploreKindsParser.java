@@ -29,6 +29,9 @@ import static com.taotao.reading.source.EngineSupport.*;
 
 final class ExploreKindsParser {
 
+    private static final java.util.regex.Pattern TEMPLATE_PLACEHOLDER_PATTERN =
+            java.util.regex.Pattern.compile("\\{\\{[^}]*\\}\\}");
+
     private ExploreKindsParser() {
     }
 
@@ -341,7 +344,7 @@ final class ExploreKindsParser {
         if (h >= 0) {
             u = u.substring(0, h);
         }
-        u = u.replaceAll("\\{\\{[^}]*\\}\\}", "");
+        u = TEMPLATE_PLACEHOLDER_PATTERN.matcher(u).replaceAll("");
         String[] parts = u.split("/");
         for (int i = parts.length - 1; i >= 0; i--) {
             String seg = parts[i].trim();

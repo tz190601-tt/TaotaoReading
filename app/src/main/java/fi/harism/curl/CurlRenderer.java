@@ -76,6 +76,14 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 
 	@Override
 	public synchronized void onDrawFrame(GL10 gl) {
+		try {
+			onDrawFrameInternal(gl);
+		} catch (Throwable t) {
+			mObserver.onGlError(t);
+		}
+	}
+
+	private synchronized void onDrawFrameInternal(GL10 gl) {
 
 		mObserver.onDrawFrame();
 
@@ -97,6 +105,14 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 
 	@Override
 	public void onSurfaceChanged(GL10 gl, int width, int height) {
+		try {
+			onSurfaceChangedInternal(gl, width, height);
+		} catch (Throwable t) {
+			mObserver.onGlError(t);
+		}
+	}
+
+	private void onSurfaceChangedInternal(GL10 gl, int width, int height) {
 		gl.glViewport(0, 0, width, height);
 		mViewportWidth = width;
 		mViewportHeight = height;
@@ -123,6 +139,14 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 
 	@Override
 	public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+		try {
+			onSurfaceCreatedInternal(gl, config);
+		} catch (Throwable t) {
+			mObserver.onGlError(t);
+		}
+	}
+
+	private void onSurfaceCreatedInternal(GL10 gl, EGLConfig config) {
 		gl.glClearColor(0f, 0f, 0f, 1f);
 		gl.glShadeModel(GL10.GL_SMOOTH);
 		gl.glHint(GL10.GL_PERSPECTIVE_CORRECTION_HINT, GL10.GL_NICEST);
@@ -212,5 +236,7 @@ public class CurlRenderer implements GLSurfaceView.Renderer {
 		public void onPageSizeChanged(int width, int height);
 
 		public void onSurfaceCreated();
+
+		public void onGlError(Throwable t);
 	}
 }

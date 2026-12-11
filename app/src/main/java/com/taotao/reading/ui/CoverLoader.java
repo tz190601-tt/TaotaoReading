@@ -103,12 +103,29 @@ public final class CoverLoader {
                 return null;
             }
         }
+        try {
+            return downloadBitmapAttempt(url, opt, false);
+        } catch (javax.net.ssl.SSLException e) {
+            try {
+                return downloadBitmapAttempt(url, opt, true);
+            } catch (Exception e2) {
+                return null;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Bitmap downloadBitmapAttempt(String url,
+            com.taotao.reading.source.CharsetDecider.UrlOptions opt,
+            boolean relaxSsl) throws Exception {
         java.io.InputStream in = null;
         java.net.HttpURLConnection conn = null;
         try {
-            conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            conn = (java.net.HttpURLConnection) new java.net.URL(
+                    com.taotao.reading.util.Http.encodeUrlForRequest(url)).openConnection();
 
-            com.taotao.reading.util.Http.relaxSsl(conn);
+            if (relaxSsl) com.taotao.reading.util.Http.relaxSsl(conn);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setRequestProperty("User-Agent",
@@ -131,8 +148,6 @@ public final class CoverLoader {
             BitmapFactory.Options decOpt = new BitmapFactory.Options();
             decOpt.inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight);
             return BitmapFactory.decodeByteArray(data, 0, data.length, decOpt);
-        } catch (Exception e) {
-            return null;
         } finally {
             if (in != null) try { in.close(); } catch (Exception ignored) {}
 

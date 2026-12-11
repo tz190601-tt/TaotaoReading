@@ -5,7 +5,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.24`（versionCode 78），主线分支 `main`
+- 当前版本：`2.3.25`（versionCode 79），主线分支 `main`
+- v2.3.25：v2.3.24 审查清单一轮收尾（tao 批准全做）。①CI 自测接线：89 个手写 `main()` 自测此前在 Gradle `testDebugUnitTest` 下发现 0 个用例、绿灯空转——新增 `runJvmTests` task 枚举 `src/test/java/**/*Test.java` 逐个调用 `main()`，任一非零退出即失败并输出实际执行类数，CI 改跑该 task（CI 真绿待推送后验，本地以手动 harness 等价实证，含必然失败断言能被抓住）。②GL 卷页回落：激活段（可见/onResume/provider/同步）与渲染线程 Surface/绘制/尺寸回调异常统一接回落入口，失败即会话内禁用 GL、退回 Canvas 阅读，不黑屏不崩溃，成功设备路径零变化。③GL 页图 2 槽小缓存：键含章节/页/总页数/排版快照（字号/行距/边距/段距/主题/字体/护眼/纸色/顶距/章名）/宽高，同键同 owner 复用位图先清空再绘，排版或内容变化立即失效；缓存图以 borrowed 纹理交给 CurlPage、永不 recycle（淘汰交 GC），杜绝 use-after-recycle；分配失败回落空白底色页。④图片 TLS 严格优先：漫画图片、封面、书源体检三处原无条件放宽证书与主机名校验，改默认严格 TLS、握手失败（SSLException）后受控放宽重试一次并记录，与正文通道口径对齐；http 明文源兼容保留。⑤正则静态常量：JsEngine 归一化/PKCS7、ExploreKindsParser 模板占位、DetailToc 数字模式提为静态 Pattern（DetailToc href 模式依赖可变 prefix/suffix，保留方法内编译）。⑥README 计数与网络口径同步。新增 JVM 自测 `GlPageCacheTest`，测试总数 90 类。签名：历史 debug keystore。欠账：CI 待推送后验；GL 回落与页图缓存真机手感、图片 TLS 严格优先后各 CDN 真机表现待验；远端图标仍为 v2.3.9 重绘版（位图 PNG 二进制通道推不了，等 tao 决定本地提交）。
 - v2.3.24：字体对齐修复 + 书源稳定性专项（基线 v2.3.23，含 v2.3.23 未单独推送的发现页计数清理）。①发现页分类卡/榜单卡文字水平+垂直居中（根因：卡片远宽于 2–3 字分类名、文字左对齐显参差），玻璃标杆常量未动。②引擎六修：eval 内层脚本归一化 + 可选链改写失败降级（修 v2.3.22 暴露 loginUrl 后打死 MangaDex 的回归）；JavaBridge 桩补齐（startBrowserAwait/refreshExplore/searchBook/reGetBook）；`<js>…</js>/path` 混合 searchUrl 与 @js 返回 `url,{options}` 二次解析（米读搜索 404 根因）；Legado `text.关键词` 选择器实现（笔趣阁80/3 目录 5→1676 章）；目录分页上限 50→150、中途失败返回部分、尾页模式明确时 6 线程并发抓取（1676 章目录约 226s→70s）；搜索直达详情页时合成结果（速读谷）。③配套最终书源包 v15（27 条 = 文字 17 + 漫画 10，全 enabled，书源包文件不在本仓库）：五轮稳定性复测后保留 27 条（其中 24 条每轮全通；酷酷追漫 VM 风控 403、真机目录曾通保留；开心漫画正文走 WebView 待真机），剔除 11 条（和图书 CF+加密 JS、漫画台已并入看漫画、笔趣阁5/漫客栈与保留源同后端重复、磨铁中文/栗子漫画/漫画吧连接重置、飘天文学/包子漫画（备用）/好看漫画三轮 403 未真机确认、奇漫屋三轮全超时）；注意导入 v15 只按 URL 覆盖、不删除已装的这 11 条，清源重导最干净。新增 JVM 自测 `V2324SourceFinalTest`，测试总数 89 类全绿。签名：历史 debug keystore。欠账：对齐真容、开心 WebView 正文、酷酷在真机网络、知音/新人/漫蛙图片 CDN 真机下载待验；远端图标仍为 v2.3.9 重绘版（位图 PNG 二进制通道推不了，等 tao 决定本地提交）。
 - v2.3.23：发现页计数小字清理（基线 v2.3.22，tao 真机截图指令）。分类卡去掉「N 个源」副行、卡高 62→46dp 单行居中；分区标题右侧「N 类/N 个入口」、展开按钮计数、聚合加载/结果中的源数一并去掉；按源浏览（N）、失败计数、搜索状态等功能信息保留。聚合逻辑与玻璃标杆未动。JVM 自测 88 类全绿。欠账：卡片真容待真机（后经 v2.3.24 居中对齐一并交付）。
 - v2.3.22：漫画源打通专项（tao 指令修「进目录出不来画面」）。引擎三修：①`bookSourceComment` 此前根本未解析、JS 里 `source.bookSourceComment` 为 undefined，靠它 eval 取真实域名的奇漫屋与靠它校验标记的开心漫画正文规则必然失败——现已解析并暴露给 JS（连同 searchUrl/exploreUrl/header/loginUrl/bookSourceType）；②`source.getVariable()`/`setVariable(v)` 无参/单参 Legado 语义补齐；③图片与书源请求 URL 的中文/空格等非法字符统一百分号编码（知音漫客图片 URL 带未编码中文路径，Java 请求被 CDN 重置）。书源包 v14（38 条，未删源）：漫客栈 sign 接口失效，搜索/详情/目录/正文整体切同系 mkzcdn 接口（与武芊同款，harness 实测图片 3/3）；开心漫画站点改加密 params + XHR blob 图、旧规则取 data-original 必然为空，正文规则改先试旧提取、空则用 java.webView 桥读页面解密后的 params.chapter_images。VM 风控组（包子备用/酷酷/栗子/漫画吧/好看）无确定性死亡证据，保留待真机。JVM 自测 88 类全绿；开心 WebView 桥与奇漫屋真站待真机验。
@@ -116,7 +117,7 @@
 - **JS 沙箱**：Rhino 引擎装白名单 ClassShutter，第三方书源脚本仅可见 jsoup 解析对象、Java 桥工具与少量安全 JDK 类型，Runtime / 文件系统 / 反射 / ClassLoader / Android API 一律不可见；指令计数观察者限制单次求值时长，搜索场景另设单源 12s JS 预算（v1.1.3 起），Java 桥网络调用超时随本次 deadline 收缩。
 - **正则防护**：RegexGuard 给输入包一层带截止时间的 CharSequence，灾难性回溯超时即中止该条规则，按规则失败跳过处理。
 - **调度隔离**：交互池（固定 8 线程）只跑详情、目录、正文、书架读写、换源外层等用户在等的任务；搜索池（固定 24 线程）专供发现页搜索与换源候选全源扇出，队列再长也只堵自己；两池均为守护线程。换源候选 30s 等待上限，收尾后先拷贝稳定快照再排序，迟到结果自然丢弃。
-- **网络**：响应体（含 gzip 解压后）16MB 上限；读体设绝对截止期（不少于 30s，且为连接/读取超时的 3 倍），防慢速滴漏型服务器拖长连接；带 body 请求手动处理 301/302/303 转 GET、307/308 保持方法与 body，最多跟随 5 次；字符集在「声明（Content-Type > meta 嗅探）→ UTF-8 → GB18030」候选中按替换符计数择优，GB2312 映射为 GBK。书源与封面请求放宽 SSL 信任链与主机名校验（仅本工具类的网络行为，不影响 App 其他请求）；IOException 瞬时错误自动重试一次，本地校验与响应上限类错误不重试。
+- **网络**：响应体（含 gzip 解压后）16MB 上限；读体设绝对截止期（不少于 30s，且为连接/读取超时的 3 倍），防慢速滴漏型服务器拖长连接；带 body 请求手动处理 301/302/303 转 GET、307/308 保持方法与 body，最多跟随 5 次；字符集在「声明（Content-Type > meta 嗅探）→ UTF-8 → GB18030」候选中按替换符计数择优，GB2312 映射为 GBK。书源、漫画图片、封面与体检请求默认严格 TLS（系统信任链 + 主机名校验）；握手失败时受控放宽一次并记录放宽主机，兼容证书配置不当的免费源站；http 明文源保留兼容；IOException 瞬时错误自动重试一次，本地校验与响应上限类错误不重试。
 - **错误提示**：底层异常经 FriendlyError 翻译为简短人话（证书、SSL、超时、解析、拒绝、连接重置等分类映射）；原始异常只进日志，界面不暴露异常类名、OpenSSL 错误码与十六进制句柄。
 - **解析与导入**：JSON 嵌套深度 256 上限；EPUB 原始 50MB、解压总量 100MB、条目 5000、DOM 深度 256 封顶；TXT 50MB 上限，编码按 BOM → 严格 UTF-8 → 严格 GBK 探测，识别失败明确报错，不静默产出乱码。
 - **阅读链路**：章节加载带单调序号，快速连切时旧请求回调直接丢弃，不上屏、不写旧进度；本地书落盘恒为 UTF-8，读取恒按 UTF-8 解码，修复旧编码标记导致的 GBK 导入乱码；vendor BlurView 控制器监听泄漏已修复。
@@ -140,14 +141,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 68 个零框架 JVM 自测类，由 build.ps1 统一运行
+app/src/test/java/            # 90 个零框架 JVM 自测类，由 build.ps1 / Gradle runJvmTests 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 66 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 90 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```

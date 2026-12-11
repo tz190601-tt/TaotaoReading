@@ -21,8 +21,8 @@ android {
         applicationId = "com.taotao.reading"
         minSdk = 26
         targetSdk = 35
-        versionCode = 78
-        versionName = "2.3.24"
+        versionCode = 79
+        versionName = "2.3.25"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {
@@ -49,4 +49,47 @@ dependencies {
     implementation 'cn.wanghaomiao:JsoupXpath:2.5.3'
     implementation 'org.mozilla:rhino:1.7.15'
     runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
+}
+
+tasks.register('runJvmTests') {
+    group = 'verification'
+    description = 'Runs every *Test.java main() under src/test/java; fails if any exits non-zero.'
+    dependsOn 'compileDebugUnitTestJavaWithJavac'
+    doLast {
+        def stubDir = layout.buildDirectory.dir('jvmTestStubs').get().asFile
+        stubDir.mkdirs()
+        def stubSources = fileTree(rootProject.file('teststubs')) { include '**/*.java' }.files
+        if (!stubSources.isEmpty()) {
+            exec {
+                commandLine(['javac', '-encoding', 'UTF-8', '-d', stubDir.absolutePath]
+                        + stubSources.collect { it.absolutePath })
+            }
+        }
+        def testRoot = file('src/test/java')
+        def testFiles = fileTree(testRoot) { include '**/*Test.java' }.files.sort { it.path }
+        if (testFiles.isEmpty()) {
+            throw new GradleException('runJvmTests: no *Test.java found under src/test/java')
+        }
+        def cp = files(stubDir) + sourceSets.test.runtimeClasspath
+        def failures = []
+        testFiles.each { f ->
+            def cls = testRoot.toPath().relativize(f.toPath()).toString()
+                    .replace(File.separator, '.').replaceAll(/\.java$/, '')
+            println "RUN ${cls}"
+            def result = javaexec {
+                classpath = cp
+                mainClass = cls
+                jvmArgs '-Dfile.encoding=UTF-8',
+                        "-Dtestdata.dir=${rootProject.file('testdata').absolutePath}"
+                ignoreExitValue = true
+            }
+            if (result.exitValue != 0) {
+                failures.add("${cls} (exit ${result.exitValue})")
+            }
+        }
+        println "runJvmTests: executed ${testFiles.size()} test classes, ${failures.size()} failed"
+        if (!failures.isEmpty()) {
+            throw new GradleException("runJvmTests failures: ${failures.join(', ')}")
+        }
+    }
 }

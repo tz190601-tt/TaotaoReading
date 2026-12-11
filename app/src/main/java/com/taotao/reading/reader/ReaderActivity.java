@@ -109,6 +109,7 @@ public class ReaderActivity extends Activity {
     private final GlPageSync glSync = new GlPageSync();
     private final Handler glHandler = new Handler(Looper.getMainLooper());
     private boolean glActive = false;
+    private boolean glFailedSession = false;
     private boolean glPolling = false;
     private final GlPollPolicy glPollPolicy = new GlPollPolicy();
     private final Runnable glTick = new Runnable() {
@@ -293,7 +294,14 @@ public class ReaderActivity extends Activity {
             }
         });
 
-        glView = new GlCurlView(this);
+        try {
+            glView = new GlCurlView(this);
+        } catch (Throwable t) {
+            glView = null;
+            glFailedSession = true;
+            System.out.println("[TaotaoReader] GL 视图创建失败，回落 Canvas: " + t);
+        }
+        if (glView != null) {
         glView.setVisibility(View.GONE);
         glView.setHost(new GlCurlView.Host() {
             @Override public void onTapZone(int zone) {
@@ -308,14 +316,25 @@ public class ReaderActivity extends Activity {
         glProvider = new CurlView.PageProvider() {
             @Override public int getPageCount() { return readerView.getPageCount(); }
             @Override public void updatePage(CurlPage page, int width, int height, int index) {
-                Bitmap bmp = readerView.renderPageBitmap(index);
+                ReaderView.GlPageBitmap rendered =
+                        readerView.renderPageBitmap(index, chapterIndex, page);
+                Bitmap bmp = rendered == null ? null : rendered.bitmap;
+                boolean cached = rendered != null && rendered.cached;
                 if (bmp == null) {
-
-                    bmp = Bitmap.createBitmap(Math.max(1, width), Math.max(1, height),
-                            Bitmap.Config.ARGB_8888);
-                    bmp.eraseColor(settings.bgColor());
+                    try {
+                        bmp = Bitmap.createBitmap(Math.max(1, width), Math.max(1, height),
+                                Bitmap.Config.ARGB_8888);
+                        bmp.eraseColor(settings.bgColor());
+                    } catch (OutOfMemoryError e) {
+                        bmp = null;
+                    }
+                    cached = false;
                 }
-                page.setTexture(bmp, CurlPage.SIDE_BOTH);
+                if (cached) {
+                    page.setTextureBorrowed(bmp, CurlPage.SIDE_BOTH);
+                } else {
+                    page.setTexture(bmp, CurlPage.SIDE_BOTH);
+                }
 
                 page.setColor(android.graphics.Color.argb(110, 230, 230, 230), CurlPage.SIDE_BACK);
             }
@@ -329,7 +348,15 @@ public class ReaderActivity extends Activity {
             }
         });
         glView.setBackgroundColor(settings.bgColor());
+        glView.setGlErrorListener(new CurlView.GlErrorListener() {
+            @Override public void onGlError(final Throwable t) {
+                glHandler.post(new Runnable() {
+                    @Override public void run() { onGlFailure(t); }
+                });
+            }
+        });
         blurTarget.addView(glView, new FrameLayout.LayoutParams(-1, -1));
+        }
 
         topBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark());
         LinearLayout topIn = new LinearLayout(this);
@@ -787,57 +814,84 @@ public class ReaderActivity extends Activity {
     }
 
     private boolean glShouldBeActive() {
-        return settings != null && settings.pageAnim == ReaderSettings.PAGE_ANIM_CURL
+        return !glFailedSession && glView != null
+                && settings != null && settings.pageAnim == ReaderSettings.PAGE_ANIM_CURL
                 && readerView != null && readerView.getPageCount() > 0
                 && readerView.getWidth() > 0;
     }
 
+    private void onGlFailure(Throwable t) {
+        System.out.println("[TaotaoReader] GL 卷页失败，回落 Canvas: " + t);
+        glFailedSession = true;
+        glActive = false;
+        if (readerView != null) readerView.setGlDriven(false);
+        if (glView != null) {
+            try { glView.setVisibility(View.GONE); } catch (Throwable ignored) {}
+            try { glView.onPause(); } catch (Throwable ignored) {}
+        }
+        stopGlPolling();
+        if (readerView != null) readerView.invalidate();
+    }
+
     private void refreshGlMode() {
-        if (glView == null) return;
-        boolean want = glShouldBeActive();
-        if (want && !glActive) {
-            glActive = true;
-            readerView.setGlDriven(true);
-            glSync.reset();
-            glView.setBackgroundColor(settings.bgColor());
-            glView.setVisibility(View.VISIBLE);
-            glView.onResume();
-            glView.setPageProvider(glProvider);
-            syncGlNow();
-            ensureGlPolling();
-        } else if (!want && glActive) {
-            syncGlNow();
-            glActive = false;
-            readerView.setGlDriven(false);
-            glView.setVisibility(View.GONE);
-            glView.onPause();
-        } else if (want) {
-            ensureGlPolling();
+        if (glView == null || glFailedSession) return;
+        try {
+            boolean want = glShouldBeActive();
+            if (want && !glActive) {
+                glActive = true;
+                readerView.setGlDriven(true);
+                glSync.reset();
+                glView.setBackgroundColor(settings.bgColor());
+                glView.setVisibility(View.VISIBLE);
+                glView.onResume();
+                glView.setPageProvider(glProvider);
+                syncGlNow();
+                ensureGlPolling();
+            } else if (!want && glActive) {
+                syncGlNow();
+                glActive = false;
+                readerView.setGlDriven(false);
+                glView.setVisibility(View.GONE);
+                glView.onPause();
+            } else if (want) {
+                ensureGlPolling();
+            }
+        } catch (Throwable t) {
+            onGlFailure(t);
         }
     }
 
     void refreshGlContent() {
-        if (glView == null) return;
-        refreshGlMode();
-        if (!glActive) return;
-        glSync.reset();
-        glView.setBackgroundColor(settings.bgColor());
-        glView.setPageProvider(glProvider);
-        syncGlNow();
+        if (glView == null || glFailedSession) return;
+        try {
+            refreshGlMode();
+            if (!glActive) return;
+            glSync.reset();
+            glView.setBackgroundColor(settings.bgColor());
+            glView.setPageProvider(glProvider);
+            syncGlNow();
+        } catch (Throwable t) {
+            onGlFailure(t);
+        }
     }
 
     private boolean syncGlNow() {
-        if (!glActive || glView == null) return false;
-        GlPageSync.Action a = glSync.decide(glView.getCurrentIndex(),
-                readerView.getCurrentPageIndex(), readerView.getPageCount());
-        if (a == GlPageSync.Action.PUSH_TO_GL) {
-            glView.setCurrentIndex(glSync.targetIndex());
-            return true;
-        } else if (a == GlPageSync.Action.PULL_FROM_GL) {
-            readerView.setCurrentPageIndex(glSync.targetIndex());
-            return true;
+        if (!glActive || glView == null || glFailedSession) return false;
+        try {
+            GlPageSync.Action a = glSync.decide(glView.getCurrentIndex(),
+                    readerView.getCurrentPageIndex(), readerView.getPageCount());
+            if (a == GlPageSync.Action.PUSH_TO_GL) {
+                glView.setCurrentIndex(glSync.targetIndex());
+                return true;
+            } else if (a == GlPageSync.Action.PULL_FROM_GL) {
+                readerView.setCurrentPageIndex(glSync.targetIndex());
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            onGlFailure(t);
+            return false;
         }
-        return false;
     }
 
     private String purify(String txt) {
@@ -901,7 +955,9 @@ public class ReaderActivity extends Activity {
             recreate();
             return;
         }
-        if (glView != null && glActive) glView.onResume();
+        if (glView != null && glActive && !glFailedSession) {
+            try { glView.onResume(); } catch (Throwable t) { onGlFailure(t); }
+        }
         refreshGlMode();
     }
 
@@ -909,7 +965,9 @@ public class ReaderActivity extends Activity {
         super.onPause();
 
         syncGlNow();
-        if (glView != null && glActive) glView.onPause();
+        if (glView != null && glActive) {
+            try { glView.onPause(); } catch (Throwable ignored) {}
+        }
         stopGlPolling();
 
         if (autoReadOn) setAutoRead(false);

@@ -575,11 +575,26 @@ public final class ComicImageLoader {
         if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
             return null;
         }
+        try {
+            return fetchBytesAttempt(url, opt, false);
+        } catch (javax.net.ssl.SSLException e) {
+            try {
+                return fetchBytesAttempt(url, opt, true);
+            } catch (Exception e2) {
+                return null;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static byte[] fetchBytesAttempt(String url, CharsetDecider.UrlOptions opt,
+                                            boolean relaxSsl) throws Exception {
         HttpURLConnection conn = null;
         InputStream in = null;
         try {
             conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(url)).openConnection();
-            Http.relaxSsl(conn);
+            if (relaxSsl) Http.relaxSsl(conn);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
             conn.setInstanceFollowRedirects(true);
@@ -609,8 +624,6 @@ public final class ComicImageLoader {
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();
-        } catch (Exception e) {
-            return null;
         } finally {
             if (in != null) {
                 try {
