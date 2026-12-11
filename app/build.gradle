@@ -51,47 +51,55 @@ dependencies {
     runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
 }
 
+def jvmTestProject = project
+def jvmTestRootDir = rootProject.projectDir
+def jvmTestStubSourcesDir = rootProject.file('teststubs')
+def jvmTestDataDir = rootProject.file('testdata')
+def jvmTestRoot = file('src/test/java')
+def jvmTestStubDir = layout.buildDirectory.dir('jvmTestStubs')
+def jvmTestAndroidExtension = extensions.getByName('android')
+def jvmTestSdkDirectory = jvmTestAndroidExtension.sdkDirectory
+def jvmTestCompileSdk = jvmTestAndroidExtension.compileSdk
+
 tasks.register('runJvmTests') {
     group = 'verification'
     description = 'Runs every *Test.java main() under src/test/java; fails if any exits non-zero.'
     dependsOn 'compileDebugUnitTestJavaWithJavac', 'compileDebugJavaWithJavac'
     doLast {
-        def stubDir = layout.buildDirectory.dir('jvmTestStubs').get().asFile
+        def stubDir = jvmTestStubDir.get().asFile
         stubDir.mkdirs()
-        def stubSources = fileTree(rootProject.file('teststubs')) { include '**/*.java' }.files
+        def stubSources = jvmTestProject.fileTree(jvmTestStubSourcesDir) { include '**/*.java' }.files
         if (!stubSources.isEmpty()) {
-            exec {
+            jvmTestProject.exec {
                 commandLine(['javac', '-encoding', 'UTF-8', '-d', stubDir.absolutePath]
                         + stubSources.collect { it.absolutePath })
             }
         }
-        def testRoot = file('src/test/java')
-        def testFiles = fileTree(testRoot) { include '**/*Test.java' }.files.sort { it.path }
+        def testFiles = jvmTestProject.fileTree(jvmTestRoot) { include '**/*Test.java' }.files.sort { it.path }
         if (testFiles.isEmpty()) {
             throw new GradleException('runJvmTests: no *Test.java found under src/test/java')
         }
-        def testClasses = tasks.named('compileDebugUnitTestJavaWithJavac').get()
-                .destinationDirectory.get().asFile
-        def mainClasses = tasks.named('compileDebugJavaWithJavac').get()
-                .destinationDirectory.get().asFile
-        def sdkDir = extensions.getByName('android').sdkDirectory
-        def androidJar = new File(sdkDir, 'platforms/android-35/android.jar')
+        def testClasses = jvmTestProject.tasks.named('compileDebugUnitTestJavaWithJavac').get().destinationDirectory.get().asFile
+        def mainClasses = jvmTestProject.tasks.named('compileDebugJavaWithJavac').get().destinationDirectory.get().asFile
+        def sdkDir = jvmTestSdkDirectory instanceof File ?
+                jvmTestSdkDirectory : jvmTestSdkDirectory.get().asFile
+        def androidJar = new File(sdkDir, "platforms/android-${jvmTestCompileSdk}/android.jar")
         if (!androidJar.isFile()) {
             throw new GradleException("runJvmTests: android.jar not found at ${androidJar}")
         }
-        def cp = files(stubDir, testClasses, mainClasses, androidJar) +
-                configurations.named('debugUnitTestRuntimeClasspath').get()
+        def cp = jvmTestProject.files(stubDir, testClasses, mainClasses, androidJar) +
+                jvmTestProject.configurations.named('debugUnitTestRuntimeClasspath').get()
         def failures = []
         testFiles.each { f ->
-            def cls = testRoot.toPath().relativize(f.toPath()).toString()
+            def cls = jvmTestRoot.toPath().relativize(f.toPath()).toString()
                     .replace(File.separator, '.').replaceAll(/\.java$/, '')
             println "RUN ${cls}"
-            def result = javaexec {
+            def result = jvmTestProject.javaexec {
                 classpath = cp
                 mainClass = cls
-                workingDir = rootProject.projectDir
+                workingDir = jvmTestRootDir
                 jvmArgs '-Dfile.encoding=UTF-8',
-                        "-Dtestdata.dir=${rootProject.file('testdata').absolutePath}"
+                        "-Dtestdata.dir=${jvmTestDataDir.absolutePath}"
                 ignoreExitValue = true
             }
             if (result.exitValue != 0) {
