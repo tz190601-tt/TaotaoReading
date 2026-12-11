@@ -23,7 +23,7 @@
 ## 液态玻璃落地（控件层专用，正文层不用）
 
 - 用在：底部 Tab 胶囊栏、阅读菜单顶/底栏、排版设置 Sheet、搜索框、悬浮按钮、详情页底部操作条、弹窗。
-- 实现路线（2026-11-30 酷安调研定版，详见 `docs/coolapk-glass-research.md`）：酷安 v16.6.1 用的是 Kyant0 的 Backdrop（Compose，本项目用不了其代码），但其材质配方数值可 1:1 抄。View 体系用 **vendor Dimezis BlurView 源码**（纯 Java、Apache-2.0、改包名 `com.taotao.reading.glass`）：BlurTarget 把内容层录制到 RenderNode，BlurView 用 RenderEffect 链加工后重绘，采样近零开销；三后端覆盖 API 26+（31+ RenderEffect / 29–30 OpenGL / <29 RenderScript 降采样）。
+- 实现路线（2026-11-30 酷安调研定版）：酷安 v16.6.1 用的是 Kyant0 的 Backdrop（Compose，本项目用不了其代码），但其材质配方数值可 1:1 抄。View 体系用 **vendor Dimezis BlurView 源码**（纯 Java、Apache-2.0、改包名 `com.taotao.reading.glass`）：BlurTarget 把内容层录制到 RenderNode，BlurView 用 RenderEffect 链加工后重绘，采样近零开销；三后端覆盖 API 26+（31+ RenderEffect / 29–30 OpenGL / <29 RenderScript 降采样）。
 - 真折射（lens）在 View 体系无公开 API，第一版不做；做扎实「背景模糊 + tint + 边缘高光 + 弹簧指示器」档——正是酷安三档材质中的第二档。组件接口按"材质可替换"设计，未来可换引擎。
 - 材质三档做成设置项（对齐酷安）：背景模糊（默认）/ 半透明（省电或低端机）/ 液态玻璃（预留）。帧率持续 <50fps 时自动升降采样档并提示切半透明。
 - 底栏定版参数：悬浮胶囊左右边距 16dp、底部 inset+12dp、高 60dp 全圆角；模糊半径 20 起调；tint 浅色 #FAFAFA@40%、深色 #121212@45%；0.7dp 白色渐变描边（顶部 0.55→底部 0.08）+ 内侧顶部高光；elevation 10dp；选中指示器 42dp 胶囊、可拖拽跟手、弹簧动效（stiffness ~380、dampingRatio ~0.78）。
@@ -91,5 +91,4 @@ MainActivity（四 Tab 容器 + 启动迁移）
 
 ### 审查决策记录
 
-v1.3.0 全项目审查的发现、修复与待拍板项见工程根目录 `AUDIT.md`；
 产品级定稿决策见 `docs/DECISIONS.md`（图标、默认翻页等红线以该文件为准）。

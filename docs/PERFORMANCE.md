@@ -5,7 +5,7 @@
 - Android Emulator API 37，x86_64，AEHD 硬件加速
 - 1080×2400，420 dpi，2 GB RAM，SwiftShader 渲染
 - Release APK，`2.3.3 / 57`，独立发布签名
-- 本地 TXT：`testdata/test-novel.txt`，5 页
+- 本地 TXT 样本，5 页
 
 该环境适合比较回归方向和内存趋势，不代表真实手机的绝对帧率。
 
@@ -38,7 +38,7 @@
 
 - 本地 TXT 导入成功，5 页分页与连续翻页可用。
 - 书架、发现、书源、我的四个 Tab 可依次首次创建并显示。
-- `testdata/legado-comic-sources.json` 导入成功：33 个漫画源，32 个启用。
+- Legado 漫画源包导入成功：33 个漫画源，32 个启用。
 - 搜索可返回结果并进入详情页。
 
 ## 外部源兼容进展
