@@ -21,8 +21,8 @@ android {
         applicationId = "com.taotao.reading"
         minSdk = 26
         targetSdk = 35
-        versionCode = 76
-        versionName = "2.3.22"
+        versionCode = 78
+        versionName = "2.3.24"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {

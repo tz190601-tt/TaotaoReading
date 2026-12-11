@@ -1767,6 +1767,12 @@ public final class AnalyzeRule {
         if (step.startsWith("tag.")) {
             return step.substring(4);
         }
+        if (step.startsWith("text.")) {
+            String rest = step.substring(5).trim();
+            if (!rest.isEmpty()) {
+                return ":containsOwn(" + rest.replace(")", "\\)") + ")";
+            }
+        }
         return step;
     }
 

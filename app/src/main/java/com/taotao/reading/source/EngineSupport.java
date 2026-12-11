@@ -36,7 +36,7 @@ final class EngineSupport {
 
     static final long LIST_JS_BUDGET_MS = 12_000L;
     static final int MAX_SEARCH_RESULTS_PER_SOURCE = 60;
-    static final int MAX_TOC_PAGES = 50;
+    static final int MAX_TOC_PAGES = 150;
     static final int MAX_CONTENT_PAGES = 10;
     static final int MAX_EXPLORE_RESULTS_PER_SOURCE = 300;
     static final int MAX_TOC_ITEMS = 30000;

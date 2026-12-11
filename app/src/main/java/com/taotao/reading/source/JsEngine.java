@@ -309,6 +309,13 @@ public final class JsEngine {
                     i = Integer.parseInt(rewritten[2]);
                     continue;
                 }
+                int look = i + 2;
+                while (look < n && Character.isWhitespace(code.charAt(look))) look++;
+                if (look >= n || code.charAt(look) != '[') {
+                    out.append('.');
+                }
+                i += 2;
+                continue;
             }
             out.append(c);
             i++;
@@ -542,6 +549,15 @@ public final class JsEngine {
         ScriptableObject.putProperty(targetScope(), "baseUrl", ctx.baseUrl == null ? "" : ctx.baseUrl);
         ScriptableObject.putProperty(targetScope(), "key", ctx.key == null ? "" : ctx.key);
         ScriptableObject.putProperty(targetScope(), "page", ctx.page);
+        ScriptableObject.putProperty(targetScope(), "eval", jsFunction((thisObj, args) -> {
+            if (args.length == 0 || args[0] == null) return null;
+            String code = String.valueOf(args[0]);
+            if (code.length() > MAX_SCRIPT_CHARS) return null;
+            Context current = Context.getCurrentContext();
+            if (current == null) return null;
+            return current.evaluateString(targetScope(),
+                    normalizeScript(code), "eval", 1, null);
+        }));
 
         NativeObject book = new NativeObject();
         putStr(book, "name", ctx.bookName);
@@ -1149,6 +1165,25 @@ public final class JsEngine {
 
         public void longToast(Object msg) {
             showToast(String.valueOf(msg), true);
+        }
+
+        public String startBrowserAwait(String url, String title) {
+            return "";
+        }
+
+        public String startBrowserAwait(String url, String title, boolean refetch) {
+            return "";
+        }
+
+        public void refreshExplore() {
+        }
+
+        public Object searchBook(String keyword) {
+            return null;
+        }
+
+        public Object reGetBook() {
+            return null;
         }
 
         private void showToast(final String msg, final boolean longDuration) {

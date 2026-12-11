@@ -781,11 +781,6 @@ public class DiscoverPage extends PageView {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         tvlp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
         headerRow.addView(titleView, tvlp);
-        headerRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView meta = Widgets.text(ctx,
-                mine.size() + (sec == SEC_SORT ? " 个入口" : " 类"),
-                Design.TEXT_CAPTION, Design.textTertiary, false);
-        headerRow.addView(meta);
         section.addView(headerRow);
 
         renderSectionBody(ctx, section, sec, mine, false);
@@ -821,7 +816,7 @@ public class DiscoverPage extends PageView {
                         ? genreCard(ctx, sec, visible.get(idx))
                         : new View(ctx);
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        0, Dimen.dp(ctx, 62), 1f);
+                        0, Dimen.dp(ctx, 46), 1f);
                 if (j > 0) clp.leftMargin = gap;
                 row.addView(cell, clp);
             }
@@ -829,8 +824,7 @@ public class DiscoverPage extends PageView {
         }
         if (DiscoverSections.needsToggle(mine.size(), limit)) {
             TextView toggle = Widgets.text(ctx,
-                    expanded ? "收起 ▴"
-                            : "展开全部 " + mine.size() + " 类 ▾",
+                    expanded ? "收起 ▴" : "展开全部 ▾",
                     Design.TEXT_SUB, Design.accent, true);
             toggle.setGravity(Gravity.CENTER);
             toggle.setBackground(Widgets.pressBg(ctx, 0x00000000, Design.RADIUS_BUTTON));
@@ -864,24 +858,21 @@ public class DiscoverPage extends PageView {
     private View genreCard(Context ctx, int sec, ExploreCategories.Category c) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setGravity(Gravity.CENTER);
         card.setBackground(Widgets.pressBg(ctx, genreCardTint(sec), Design.RADIUS_CARD));
-        card.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10),
-                Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10));
+        card.setPadding(Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 10),
+                Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 10));
         card.setClickable(true);
         card.setOnClickListener(v -> openAggregate(c));
         TextView name = Widgets.text(ctx, c.displayName(),
                 Design.TEXT_BODY, Design.textPrimary, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(name);
-        TextView sub = Widgets.text(ctx, c.sourceCount() + " 个源",
-                Design.TEXT_CAPTION, Design.textTertiary, false);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = Dimen.dp(ctx, 2);
-        card.addView(sub, slp);
+        name.setGravity(Gravity.CENTER);
+        name.setIncludeFontPadding(false);
+        card.addView(name, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         return card;
     }
 
@@ -924,7 +915,7 @@ public class DiscoverPage extends PageView {
         }
         if (DiscoverSections.needsToggle(mine.size(), DiscoverSections.SORT_LIMIT)) {
             TextView toggle = Widgets.text(ctx,
-                    expanded ? "收起 ▴" : "展开全部 " + mine.size() + " 个入口 ▾",
+                    expanded ? "收起 ▴" : "展开全部 ▾",
                     Design.TEXT_SUB, Design.accent, true);
             toggle.setGravity(Gravity.CENTER);
             toggle.setBackground(Widgets.pressBg(ctx, 0x00000000, Design.RADIUS_BUTTON));
@@ -948,7 +939,7 @@ public class DiscoverPage extends PageView {
     private View sortCard(Context ctx, ExploreCategories.Category c) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setGravity(Gravity.CENTER);
         card.setBackground(Widgets.cardBg(ctx, Design.surface));
         card.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_ITEM),
                 Dimen.dp(ctx, 14), Dimen.dp(ctx, Design.SPACE_ITEM));
@@ -958,7 +949,11 @@ public class DiscoverPage extends PageView {
                 Design.TEXT_HEADING, Design.textPrimary, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        card.addView(name);
+        name.setGravity(Gravity.CENTER);
+        name.setIncludeFontPadding(false);
+        card.addView(name, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         return card;
     }
 
@@ -1101,8 +1096,7 @@ public class DiscoverPage extends PageView {
         notifyResultsChanged();
         if (resultList != null) resultList.setSelection(0);
         progress.setVisibility(VISIBLE);
-        statusText.setText("正在聚合「" + category.displayName() + "」· "
-                + category.sourceCount() + " 个源…");
+        statusText.setText("正在聚合「" + category.displayName() + "」…");
         List<String> urls = new ArrayList<>();
         for (ExploreCategories.Entry e : category.entries) {
             urls.add(e.source.bookSourceUrl);
@@ -1227,8 +1221,7 @@ public class DiscoverPage extends PageView {
                     + (failed > 0 ? "（" + failed + " 个源失败）" : "");
         }
         StringBuilder sb = new StringBuilder(name)
-                .append(" · ").append(aggPager == null ? 0 : aggPager.total())
-                .append(" 个源 · ").append(results.size()).append(" 本");
+                .append(" · ").append(results.size()).append(" 本");
         int failed = aggPager == null ? 0 : aggPager.failedCount();
         if (failed > 0) {
             sb.append("（").append(failed).append(" 个源失败）");

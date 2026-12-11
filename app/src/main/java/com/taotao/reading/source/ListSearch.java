@@ -113,6 +113,27 @@ final class ListSearch {
                 }
             }
 
+            if (rawCount == 0 && out.isEmpty() && !baseUrl.equals(spec.url)
+                    && src.ruleBookInfo != null) {
+                String name = AnalyzeRule.getString(ctx, root,
+                        src.ruleBookInfo.get("name"));
+                String kw = ctx.key == null ? "" : ctx.key.trim();
+                if (name != null && !name.trim().isEmpty() && !kw.isEmpty()
+                        && (name.contains(kw) || kw.contains(name.trim()))) {
+                    SearchBook book = new SearchBook();
+                    book.name = name.trim();
+                    book.author = AnalyzeRule.getString(ctx, root,
+                            src.ruleBookInfo.get("author"));
+                    book.coverUrl = resolve(baseUrl, AnalyzeRule.getString(ctx, root,
+                            src.ruleBookInfo.get("coverUrl")));
+                    book.bookUrl = baseUrl;
+                    book.sourceUrl = src.bookSourceUrl;
+                    book.sourceName = src.bookSourceName;
+                    book.sourceType = src.bookSourceType;
+                    cleanDisplayFields(book);
+                    out.add(book);
+                }
+            }
             if (rawCount > 0 && out.isEmpty()) {
                 throw invalidData("书源[" + srcName(src) + "]搜索数据异常："
                         + "共解析到 " + rawCount + " 条结果，但全部缺少书名或链接"

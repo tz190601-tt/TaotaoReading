@@ -346,13 +346,23 @@ final class DetailToc {
                     log("fetchToc 页数达上限 " + MAX_TOC_PAGES
                             + " 截断（目录可能不完整）: " + srcName(src));
                 }
+                if (firstPage && !viaWebView && next != null && !next.isEmpty()
+                        && out.size() > sizeBefore
+                        && fetchRemainingTocPagesParallel(src, ctx, body, baseUrl,
+                                next, listRule, nameRule, urlRule, out, visited)) {
+                    break;
+                }
                 current = next;
             }
         } catch (SourceEngine.SourceDataException e) {
             throw e;
         } catch (IOException e) {
-            e.printStackTrace();
-            throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + FriendlyError.of(e), e);
+            if (out.isEmpty()) {
+                e.printStackTrace();
+                throw new Exception("书源[" + srcName(src) + "]目录抓取失败: " + FriendlyError.of(e), e);
+            }
+            log("fetchToc 分页抓取失败，返回已取 " + out.size() + " 章: "
+                    + srcName(src) + " err=" + FriendlyError.of(e));
         } catch (Exception e) {
 
             e.printStackTrace();
@@ -476,6 +486,141 @@ final class DetailToc {
                                        String nextRule, List<TocItem> out) {
         return parseTocPage(ctx, root, baseUrl, listRule, nameRule, urlRule,
                 nextRule, out, new SourceEngine.TocStats());
+    }
+
+    static boolean fetchRemainingTocPagesParallel(BookSource src, RuleContext ctx,
+                                                  String firstBody, String baseUrl,
+                                                  String nextUrl, String listRule,
+                                                  String nameRule, String urlRule,
+                                                  List<TocItem> out, Set<String> visited) {
+        try {
+            java.util.regex.Matcher num = java.util.regex.Pattern
+                    .compile("\\d+").matcher(nextUrl);
+            String bestPrefix = null;
+            String bestSuffix = null;
+            int bestMax = 0;
+            while (num.find()) {
+                String prefix = nextUrl.substring(0, num.start());
+                String suffix = nextUrl.substring(num.end());
+                int nextPage;
+                try {
+                    nextPage = Integer.parseInt(num.group());
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (nextPage < 2 || nextPage > 20) {
+                    continue;
+                }
+                java.util.regex.Pattern hrefPat = java.util.regex.Pattern.compile(
+                        "href=[\"']" + java.util.regex.Pattern.quote(
+                                stripOrigin(prefix)) + "(\\d+)"
+                                + java.util.regex.Pattern.quote(suffix) + "[\"']");
+                java.util.regex.Matcher hm = hrefPat.matcher(firstBody);
+                Set<Integer> found = new HashSet<>();
+                int max = 0;
+                while (hm.find()) {
+                    int p = Integer.parseInt(hm.group(1));
+                    found.add(p);
+                    if (p > max) {
+                        max = p;
+                    }
+                }
+                if (found.contains(nextPage) && found.size() >= 3 && max >= 4
+                        && max > bestMax) {
+                    bestPrefix = prefix;
+                    bestSuffix = suffix;
+                    bestMax = max;
+                }
+            }
+            if (bestPrefix == null) {
+                return false;
+            }
+            int lastPage = Math.min(bestMax, MAX_TOC_PAGES);
+            List<String> urls = new ArrayList<>();
+            for (int p = 2; p <= lastPage; p++) {
+                String u = bestPrefix + p + bestSuffix;
+                if (visited.add(u)) {
+                    urls.add(u);
+                }
+            }
+            if (urls.size() < 3) {
+                return false;
+            }
+            log("fetchToc 目录分页并发抓取 " + urls.size() + " 页: " + srcName(src));
+            Http.Response[] resps = new Http.Response[urls.size()];
+            java.util.concurrent.ExecutorService pool =
+                    java.util.concurrent.Executors.newFixedThreadPool(6);
+            try {
+                List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+                for (int i = 0; i < urls.size(); i++) {
+                    final int idx = i;
+                    futures.add(pool.submit(() -> {
+                        try {
+                            resps[idx] = fetchPage(src, urls.get(idx), "目录页");
+                        } catch (Exception e) {
+                            resps[idx] = null;
+                        }
+                    }));
+                }
+                for (java.util.concurrent.Future<?> f : futures) {
+                    f.get();
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            if (resps[0] == null) {
+                visited.removeAll(urls);
+                return false;
+            }
+            for (int i = 0; i < urls.size(); i++) {
+                if (resps[i] == null) {
+                    try {
+                        resps[i] = fetchPage(src, urls.get(i), "目录页");
+                    } catch (Exception e) {
+                        resps[i] = null;
+                    }
+                }
+            }
+            for (int i = 0; i < urls.size(); i++) {
+                Http.Response resp = resps[i];
+                if (resp == null) {
+                    log("fetchToc 并发分页第 " + (i + 2) + " 页重试仍失败，跳过: "
+                            + srcName(src));
+                    continue;
+                }
+                String pageBase = resp.finalUrl != null && !resp.finalUrl.isEmpty()
+                        ? resp.finalUrl : urls.get(i);
+                ctx.baseUrl = pageBase;
+                Object root = prepareRoot(resp.body == null ? "" : resp.body,
+                        pageBase, listRule);
+                if (root == null) {
+                    break;
+                }
+                int before = out.size();
+                parseTocPage(ctx, root, pageBase, listRule, nameRule, urlRule,
+                        null, out, new SourceEngine.TocStats());
+                if (out.size() == before) {
+                    log("fetchToc 并发分页第 " + (i + 2) + " 页零新增，继续: "
+                            + srcName(src));
+                }
+                if (out.size() >= MAX_TOC_ITEMS) {
+                    break;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            log("fetchToc 并发分页异常，回退串行: " + e);
+            return false;
+        }
+    }
+
+    private static String stripOrigin(String url) {
+        int scheme = url.indexOf("://");
+        if (scheme < 0) {
+            return url;
+        }
+        int slash = url.indexOf('/', scheme + 3);
+        return slash < 0 ? url : url.substring(slash);
     }
 
     static boolean shouldTryWebViewFallback(boolean firstPage, boolean viaWebView,

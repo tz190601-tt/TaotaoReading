@@ -71,45 +71,12 @@ final class RequestBuilder {
         spec.cookieKey = src == null ? null : src.bookSourceUrl;
         spec.headers.putAll(parseHeader(src.header));
         String raw = rawTemplate == null ? "" : rawTemplate.trim();
-        String urlPart = raw;
-        int optIdx = raw.indexOf(",{");
-        if (optIdx > 0 && raw.endsWith("}")) {
-            urlPart = raw.substring(0, optIdx);
-            String optJson = raw.substring(optIdx + 1);
-            try {
-                Map<String, Object> opt = Json.asObject(Json.parse(optJson));
-                String method = Json.getString(opt, "method", "");
-                if (!method.isEmpty()) {
-                    spec.method = method.toUpperCase(Locale.ROOT);
-                }
-                String body = Json.getString(opt, "body", "");
-                if (!body.isEmpty()) {
-                    spec.body = body;
-
-                    if (method.isEmpty()) {
-                        spec.method = "POST";
-                    }
-                }
-                String charset = Json.getString(opt, "charset", "");
-                if (!charset.isEmpty()) {
-                    spec.charset = charset;
-                }
-                Object headers = opt.get("headers");
-                if (headers instanceof Map) {
-                    spec.headers.putAll(flattenStringMap(Json.asObject(headers)));
-                } else if (headers instanceof String && !((String) headers).trim().isEmpty()) {
-                    try {
-                        spec.headers.putAll(flattenStringMap(
-                                Json.asObject(Json.parse((String) headers))));
-                    } catch (RuntimeException ignored) {
-
-                    }
-                }
-            } catch (RuntimeException ignored) {
-
-            }
-        }
+        String urlPart = applyUrlOptions(spec, raw);
         urlPart = evalUrlJs(ctx, urlPart);
+        urlPart = applyUrlOptions(spec, urlPart == null ? "" : urlPart.trim());
+        if (src != null && urlPart != null && urlPart.trim().startsWith("/")) {
+            urlPart = resolveKindUrl(src.bookSourceUrl, urlPart.trim());
+        }
 
         String encodedKey = CharsetDecider.encodeFormValue(keyword, spec.charset);
         spec.url = AnalyzeRule.substituteTemplates(ctx, null,
@@ -119,6 +86,49 @@ final class RequestBuilder {
                     replacePlaceholders(spec.body, encodedKey, page)).text;
         }
         return spec;
+    }
+
+    static String applyUrlOptions(SourceEngine.RequestSpec spec, String raw) {
+        if (raw == null) {
+            return "";
+        }
+        int optIdx = raw.indexOf(",{");
+        if (optIdx <= 0 || !raw.endsWith("}")) {
+            return raw;
+        }
+        String optJson = raw.substring(optIdx + 1);
+        try {
+            Map<String, Object> opt = Json.asObject(Json.parse(optJson));
+            String method = Json.getString(opt, "method", "");
+            if (!method.isEmpty()) {
+                spec.method = method.toUpperCase(Locale.ROOT);
+            }
+            String body = Json.getString(opt, "body", "");
+            if (!body.isEmpty()) {
+                spec.body = body;
+                if (method.isEmpty()) {
+                    spec.method = "POST";
+                }
+            }
+            String charset = Json.getString(opt, "charset", "");
+            if (!charset.isEmpty()) {
+                spec.charset = charset;
+            }
+            Object headers = opt.get("headers");
+            if (headers instanceof Map) {
+                spec.headers.putAll(flattenStringMap(Json.asObject(headers)));
+            } else if (headers instanceof String && !((String) headers).trim().isEmpty()) {
+                try {
+                    spec.headers.putAll(flattenStringMap(
+                            Json.asObject(Json.parse((String) headers))));
+                } catch (RuntimeException ignored) {
+
+                }
+            }
+            return raw.substring(0, optIdx);
+        } catch (RuntimeException ignored) {
+            return raw;
+        }
     }
 
     static String evalUrlJs(RuleContext ctx, String urlPart) {
@@ -131,9 +141,17 @@ final class RequestBuilder {
             if (lower.startsWith("@js:")) {
                 return JsEngine.stringify(ctx.js().eval(t.substring(4), null));
             }
-            if (lower.startsWith("<js>") && lower.endsWith("</js>")) {
-                return JsEngine.stringify(
-                        ctx.js().eval(t.substring(4, t.length() - 5), null));
+            if (lower.startsWith("<js>")) {
+                int end = lower.indexOf("</js>");
+                if (end >= 0) {
+                    String evaluated = JsEngine.stringify(
+                            ctx.js().eval(t.substring(4, end), null));
+                    String rest = t.substring(end + 5);
+                    if (rest.trim().isEmpty()) {
+                        return evaluated;
+                    }
+                    return (evaluated == null ? "" : evaluated) + rest;
+                }
             }
         } catch (Throwable ignored) {
 

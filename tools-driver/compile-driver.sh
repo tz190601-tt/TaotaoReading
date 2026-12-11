@@ -19,7 +19,7 @@ fi
 LIBS=$(ls "$OUT"/deps/*.jar | tr '\n' ':')
 
 GEN=""
-if [ -d build/manual-v2310/gen ]; then GEN=build/manual-v2310/gen; fi
+if [ -d build/manual-v2323/gen ]; then GEN=build/manual-v2323/gen; fi
 find app/src/main/java teststubs tools-driver ${GEN} -name '*.java' > "$OUT/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$JAR:$LIBS" -d "$OUT/classes" @"$OUT/sources.txt"
 echo "DRIVER CLASSES OK"
