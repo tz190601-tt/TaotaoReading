@@ -605,22 +605,33 @@ public class ReplaceRulesActivity extends Activity {
         ReplaceRuleImport.Result res = ReplaceRuleImport.parse(text);
 
         ReplaceRuleImport.dedupe(res, dao.listAll());
-        int ok = dao.insertAll(res.rules);
-        final int okCount = ok;
+        ReplaceDao.InsertResult inserted = dao.insertAllWithResult(res.rules);
+        final int okCount = inserted.ok;
+        final int failed = inserted.failed;
         final int skipped = res.skippedInvalid + res.skippedScoped + res.skippedDuplicate;
         final int invalid = res.skippedInvalid;
         final int scoped = res.skippedScoped;
         final int dup = res.skippedDuplicate;
         App.onMain(() -> {
             if (isFinishing()) return;
-            if (okCount == 0 && skipped == 0) {
+            if (okCount == 0 && skipped == 0 && failed == 0) {
                 Widgets.toastLong(this, "没有解析到有效净化规则，检查 JSON 格式");
-            } else if (skipped == 0) {
-                Widgets.toast(this, "导入成功 " + okCount + " 条");
             } else {
-                Widgets.toastLong(this, "导入成功 " + okCount + " 条，跳过 " + skipped
-                        + " 条（非法 " + invalid + " 条，带作用范围 " + scoped
-                        + " 条，重复 " + dup + " 条）");
+                StringBuilder msg = new StringBuilder("导入成功 " + okCount + " 条");
+                if (skipped > 0) {
+                    msg.append("，跳过 ").append(skipped)
+                            .append(" 条（非法 ").append(invalid)
+                            .append(" 条，带作用范围 ").append(scoped)
+                            .append(" 条，重复 ").append(dup).append(" 条）");
+                }
+                if (failed > 0) {
+                    msg.append("，写入失败 ").append(failed).append(" 条");
+                }
+                if (skipped == 0 && failed == 0) {
+                    Widgets.toast(this, msg.toString());
+                } else {
+                    Widgets.toastLong(this, msg.toString());
+                }
             }
             reload();
         });

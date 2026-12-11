@@ -5,7 +5,8 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.26`（versionCode 80），主线分支 `main`
+- 当前版本：`2.3.27`（versionCode 81），主线分支 `main`
+- v2.3.27：外部优化清单剩余项小改一轮（tao 批准）。①ReaderView 脱离窗口时清空 GlPageCache 两槽缓存（不 recycle，borrowed 纹理纪律不变），约 20MB 页图不再等 GC；②JsEngine 可选链改写的操作数校验改静态 Pattern，避免每次 eval 编译正则；③净化规则批量导入区分数据库写入失败：insertAll 返回成功/失败计数（整批回滚全计失败），导入提示与成功/跳过分项并列显示「写入失败 N 条」。明文流量白名单、图片回调销毁判断、DetailToc href 模式缓存、Activity Result 迁移经核查不做（白名单会杀用户自加 http 书源；回调已有 alive/序号/url 校验；href 触发个位数次；无 AndroidX 依赖不值得为 4 个调用点引入）。净化匹配逻辑、书源逻辑、玻璃标杆零改动。新增 JVM 自测 `ReplaceDaoInsertCountTest`，测试总数 92 类。上一版 CI 已真绿（run 48712274931，91 类真跑、assembleDebug 通过）。欠账：真机观感与 detach 路径手感待 tao 验收。
 - v2.3.26：净化规则页呈现优化（tao 真机反馈列表不美观、粗俗原文平铺）。参照 Legado 替换净化列表做法（列表只显示名称+分组+开关、pattern 不进列表、顶部搜索+分组筛选）：①列表副行不再显示 pattern→replacement 原文，改为「分组 · 删除/替换/脚本替换」；②标题打码：禁词过滤组、名称即 pattern、含正则元字符或超长原始片段的名称只显示首字+•••，全文只在点开编辑时可见；③恢复分组数据：规则包 1,132 条按 canonical 规则包 group 字段回填（禁词过滤 597/内容清理 145/广告净化 144/错字修正 111/和谐还原 57/标点修正 29/英语翻译 17/冗余清理 14/内容修正 8/排版优化 7/标题净化 3），DB 升 v5 加 group_name 列，存量规则首次启动按 name+pattern 匹配内置包自动回填分组，导入/导出/编辑同步支持 group；④页顶加搜索（匹配名称/分组/pattern/替换，原文只参与匹配不展示）与分组筛选 chips，「全部」视图按分组分段呈现。净化匹配逻辑与规则内容零改动。新增 JVM 自测 `RuleDisplayTest`，测试总数 91 类。欠账：真机观感待 tao 验收；CI workflow 已改跑 runJvmTests，前两跑均红灯且 0 个测试类执行（先是 task 内误用 Java 插件的 sourceSets.test、AGP 无此顶层 sourceSet；后是 doLast 闭包 delegate 为 task 本身、extensions 解析到 task 扩展而非 project），已改 classpath 为 AGP 可达写法（编译任务输出目录 + debugUnitTestRuntimeClasspath + android.jar，teststubs 前置影子，工作目录设仓库根）并把 project 级取值全部在配置期捕获、doLast 内只用捕获变量，本地按 CI 条件等价复跑 91 类全绿，CI 真绿待修复推送后验。
 - v2.3.25：v2.3.24 审查清单一轮收尾（tao 批准全做）。①CI 自测接线：89 个手写 `main()` 自测此前在 Gradle `testDebugUnitTest` 下发现 0 个用例、绿灯空转——新增 `runJvmTests` task 枚举 `src/test/java/**/*Test.java` 逐个调用 `main()`，任一非零退出即失败并输出实际执行类数，CI 工作流改跑该 task 的一行改动因 GitHub App 无 workflows 权限未能随本版推送、待 tao 在网页端改或授权后补推（本地以手动 harness 等价实证，含必然失败断言能被抓住）。②GL 卷页回落：激活段（可见/onResume/provider/同步）与渲染线程 Surface/绘制/尺寸回调异常统一接回落入口，失败即会话内禁用 GL、退回 Canvas 阅读，不黑屏不崩溃，成功设备路径零变化。③GL 页图 2 槽小缓存：键含章节/页/总页数/排版快照（字号/行距/边距/段距/主题/字体/护眼/纸色/顶距/章名）/宽高，同键同 owner 复用位图先清空再绘，排版或内容变化立即失效；缓存图以 borrowed 纹理交给 CurlPage、永不 recycle（淘汰交 GC），杜绝 use-after-recycle；分配失败回落空白底色页。④图片 TLS 严格优先：漫画图片、封面、书源体检三处原无条件放宽证书与主机名校验，改默认严格 TLS、握手失败（SSLException）后受控放宽重试一次并记录，与正文通道口径对齐；http 明文源兼容保留。⑤正则静态常量：JsEngine 归一化/PKCS7、ExploreKindsParser 模板占位、DetailToc 数字模式提为静态 Pattern（DetailToc href 模式依赖可变 prefix/suffix，保留方法内编译）。⑥README 计数与网络口径同步。新增 JVM 自测 `GlPageCacheTest`，测试总数 90 类。签名：历史 debug keystore。欠账：CI 工作流一行改动待补推后验 runJvmTests 真绿；GL 回落与页图缓存真机手感、图片 TLS 严格优先后各 CDN 真机表现待验；远端图标仍为 v2.3.9 重绘版（位图 PNG 二进制通道推不了，等 tao 决定本地提交）。
 - v2.3.24：字体对齐修复 + 书源稳定性专项（基线 v2.3.23，含 v2.3.23 未单独推送的发现页计数清理）。①发现页分类卡/榜单卡文字水平+垂直居中（根因：卡片远宽于 2–3 字分类名、文字左对齐显参差），玻璃标杆常量未动。②引擎六修：eval 内层脚本归一化 + 可选链改写失败降级（修 v2.3.22 暴露 loginUrl 后打死 MangaDex 的回归）；JavaBridge 桩补齐（startBrowserAwait/refreshExplore/searchBook/reGetBook）；`<js>…</js>/path` 混合 searchUrl 与 @js 返回 `url,{options}` 二次解析（米读搜索 404 根因）；Legado `text.关键词` 选择器实现（笔趣阁80/3 目录 5→1676 章）；目录分页上限 50→150、中途失败返回部分、尾页模式明确时 6 线程并发抓取（1676 章目录约 226s→70s）；搜索直达详情页时合成结果（速读谷）。③配套最终书源包 v15（27 条 = 文字 17 + 漫画 10，全 enabled，书源包文件不在本仓库）：五轮稳定性复测后保留 27 条（其中 24 条每轮全通；酷酷追漫 VM 风控 403、真机目录曾通保留；开心漫画正文走 WebView 待真机），剔除 11 条（和图书 CF+加密 JS、漫画台已并入看漫画、笔趣阁5/漫客栈与保留源同后端重复、磨铁中文/栗子漫画/漫画吧连接重置、飘天文学/包子漫画（备用）/好看漫画三轮 403 未真机确认、奇漫屋三轮全超时）；注意导入 v15 只按 URL 覆盖、不删除已装的这 11 条，清源重导最干净。新增 JVM 自测 `V2324SourceFinalTest`，测试总数 89 类全绿。签名：历史 debug keystore。欠账：对齐真容、开心 WebView 正文、酷酷在真机网络、知音/新人/漫蛙图片 CDN 真机下载待验；远端图标仍为 v2.3.9 重绘版（位图 PNG 二进制通道推不了，等 tao 决定本地提交）。
@@ -142,14 +143,14 @@ app/src/main/java/com/taotao/reading/
 ├── glass/                    # 液态玻璃模糊组件（vendor BlurView 改造）
 └── util/                     # HTTP、JSON、Prefs、正则防护、替换规则、截断工具、规则迁移等通用工具
 
-app/src/test/java/            # 91 个零框架 JVM 自测类，由 build.ps1 / Gradle runJvmTests 统一运行
+app/src/test/java/            # 92 个零框架 JVM 自测类，由 build.ps1 / Gradle runJvmTests 统一运行
 teststubs/                    # 自测专用的最小 Android 功能桩，不进入 APK
 ```
 
 ## 验证
 
 ```powershell
-.\build.ps1                  # 91 类 JVM 自测 + 手动 APK 构建与签名校验
+.\build.ps1                  # 92 类 JVM 自测 + 手动 APK 构建与签名校验
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:lintDebug
 ```

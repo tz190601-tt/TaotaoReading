@@ -12,6 +12,20 @@ import java.util.List;
 
 public class ReplaceDao {
 
+    public static final class InsertResult {
+        public final int ok;
+        public final int failed;
+
+        InsertResult(int ok, int failed) {
+            this.ok = ok;
+            this.failed = failed;
+        }
+    }
+
+    static int countFailed(int total, int ok) {
+        return Math.max(0, total - ok);
+    }
+
     public ReplaceDao(Context ctx) {
 
         new BookDao(ctx);
@@ -71,10 +85,21 @@ public class ReplaceDao {
     }
 
     public int insertAll(List<ReplaceRule> rules) {
+        return insertAllWithResult(rules).ok;
+    }
+
+    public InsertResult insertAllWithResult(List<ReplaceRule> rules) {
         if (rules == null || rules.isEmpty()) {
-            return 0;
+            return new InsertResult(0, 0);
+        }
+        int total = 0;
+        for (ReplaceRule rule : rules) {
+            if (rule != null) {
+                total++;
+            }
         }
         int ok = 0;
+        boolean committed = false;
         synchronized (BookDao.lock()) {
             SQLiteDatabase db = null;
             try {
@@ -95,6 +120,7 @@ public class ReplaceDao {
                     }
                 }
                 db.setTransactionSuccessful();
+                committed = true;
             } catch (Exception ignored) {
 
             } finally {
@@ -103,7 +129,10 @@ public class ReplaceDao {
                 }
             }
         }
-        return ok;
+        if (!committed) {
+            ok = 0;
+        }
+        return new InsertResult(ok, countFailed(total, ok));
     }
 
     public boolean update(ReplaceRule rule) {

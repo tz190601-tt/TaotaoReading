@@ -66,6 +66,9 @@ public final class JsEngine {
     private static final java.util.regex.Pattern PKCS7_PADDING_PATTERN =
             java.util.regex.Pattern.compile("(?i)pkcs7padding");
 
+    private static final java.util.regex.Pattern OPERAND_PATTERN =
+            java.util.regex.Pattern.compile("[A-Za-z_$\\(][\\w$\\.\\[\\]\\(\\)\\?: '\"\\-]*");
+
     static final int MAX_SCRIPT_CHARS = 2 * 1024 * 1024;
 
     static final int MAX_JS_STRING_CHARS = 16 * 1024 * 1024;
@@ -382,7 +385,7 @@ public final class JsEngine {
         if (start == end) return null;
         String operand = out.substring(start, end);
         if (operand.contains("(") && !operand.startsWith("(")) return null;
-        if (!operand.matches("[A-Za-z_$\\(][\\w$\\.\\[\\]\\(\\)\\?: '\"\\-]*")) return null;
+        if (!OPERAND_PATTERN.matcher(operand).matches()) return null;
 
         int j = pos + 2;
         StringBuilder chain = new StringBuilder();

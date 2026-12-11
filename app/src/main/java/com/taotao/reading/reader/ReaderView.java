@@ -434,6 +434,7 @@ public class ReaderView extends View {
 
         cancelAnim();
         recycleBitmaps();
+        glPageCache.invalidateAll();
         super.onDetachedFromWindow();
     }
 
