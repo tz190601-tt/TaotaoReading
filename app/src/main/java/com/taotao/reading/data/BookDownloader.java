@@ -199,7 +199,9 @@ public final class BookDownloader {
                         chapters.add(c);
                     }
                 }
-                if (!chapters.isEmpty()) bookDao.saveChapters(book.id, chapters);
+                if (!chapters.isEmpty()) {
+                    bookDao.saveChaptersIfSource(book.id, chapters, book.sourceUrl, book.bookUrl);
+                }
             }
             if (chapters == null || chapters.isEmpty()) {
                 result.error = "没有可下载的章节（目录为空）";

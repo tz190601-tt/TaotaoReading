@@ -8,6 +8,8 @@ import java.util.regex.Pattern;
 
 public final class ReplaceRules {
 
+    private static final int MAX_JS_REPLACE_CHARS = 8_000_000;
+
     private ReplaceRules() {
     }
 
@@ -180,7 +182,14 @@ public final class ReplaceRules {
             if (RegexGuard.expired(deadline)) {
                 throw new RegexGuard.RegexTimeoutException();
             }
+            if ((r != null && r.length() > MAX_JS_REPLACE_CHARS)
+                    || sb.length() > MAX_JS_REPLACE_CHARS) {
+                throw new IllegalStateException("JS 替换结果超过上限");
+            }
             m.appendReplacement(sb, Matcher.quoteReplacement(r == null ? matched : r));
+            if (sb.length() > MAX_JS_REPLACE_CHARS) {
+                throw new IllegalStateException("JS 替换结果超过上限");
+            }
         }
         if (!any) {
             return text;

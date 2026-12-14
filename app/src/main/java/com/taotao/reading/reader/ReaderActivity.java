@@ -580,6 +580,7 @@ public class ReaderActivity extends Activity {
     private void showError(String msg) {
         if (!alive()) return;
         setAutoRead(false);
+        if (pendingTts || ttsActive) stopReading();
         setLoading(false);
 
         errorTv.setText(msg);
@@ -613,7 +614,9 @@ public class ReaderActivity extends Activity {
                     } else {
                         if (list == null || list.isEmpty()) {
                             list = fetchOnlineToc();
-                            if (!list.isEmpty()) bookDao.saveChapters(bookId, list);
+                            if (!list.isEmpty()) {
+                                bookDao.saveChaptersIfSource(bookId, list, book.sourceUrl, book.bookUrl);
+                            }
                         }
                     }
                     final List<Chapter> fl = list == null ? new ArrayList<Chapter>() : list;
@@ -1078,14 +1081,18 @@ public class ReaderActivity extends Activity {
 
             pendingTts = false;
             ttsActive = false;
+            ttsSegments = null;
             if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+            switchToReadingTimer();
             return;
         }
         ttsSegments = TtsSegmenter.segment(currentChapterText);
         if (ttsSegments.isEmpty()) {
             pendingTts = false;
             ttsActive = false;
+            ttsSegments = null;
             if (ttsBar != null) ttsBar.setVisibility(View.GONE);
+            switchToReadingTimer();
             return;
         }
         int from = Math.max(0, Math.min(fromIndex, ttsSegments.size() - 1));

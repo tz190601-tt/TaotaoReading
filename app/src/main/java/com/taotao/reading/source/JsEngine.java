@@ -635,7 +635,9 @@ public final class JsEngine {
                 return null;
             }));
             source.put("getLoginHeader", source, jsFunction((thisObj, args) ->
-                    SourceCookies.headerFor(ctx.source.bookSourceUrl)));
+                    SourceCookies.headerFor(ctx.source.bookSourceUrl,
+                            ctx.baseUrl == null || ctx.baseUrl.isEmpty()
+                                    ? ctx.source.bookSourceUrl : ctx.baseUrl)));
             source.put("putLoginHeader", source, jsFunction((thisObj, args) -> {
                 String json = argString(args, 0);
                 try {
@@ -694,15 +696,21 @@ public final class JsEngine {
         }
 
         public String getCookie(String url) {
-            return SourceCookies.headerFor(sourceKey());
+            String target = url == null ? "" : SourceEngine.resolve(ctx.baseUrl, url);
+            if (!WebViewFetcher.isHttpUrl(target)) target = sourceKey();
+            return SourceCookies.headerFor(sourceKey(), target);
         }
 
         public void replaceCookie(String url, String value) {
-            SourceCookies.absorbCookieHeader(sourceKey(), value);
+            String target = url == null ? "" : SourceEngine.resolve(ctx.baseUrl, url);
+            if (!WebViewFetcher.isHttpUrl(target)) target = sourceKey();
+            SourceCookies.absorbCookieHeader(sourceKey(), value, target);
         }
 
         public void removeCookie(String url) {
-            SourceCookies.clear(sourceKey());
+            String target = url == null ? "" : SourceEngine.resolve(ctx.baseUrl, url);
+            if (!WebViewFetcher.isHttpUrl(target)) SourceCookies.clear(sourceKey());
+            else SourceCookies.clearForUrl(sourceKey(), target);
         }
     }
 

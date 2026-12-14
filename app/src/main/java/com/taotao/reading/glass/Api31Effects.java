@@ -1,9 +1,11 @@
 package com.taotao.reading.glass;
 
+import android.annotation.TargetApi;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.view.View;
 
+@TargetApi(31)
 final class Api31Effects {
 
     private Api31Effects() {}

@@ -76,6 +76,16 @@ public class SourcesPage extends PageView {
             Integer cur = latest.get(url);
             return cur != null && cur == seq;
         }
+
+        synchronized int persistIfLatest(String url, int seq,
+                                         java.util.function.BooleanSupplier write) {
+            if (!isLatest(url, seq)) return 0;
+            try {
+                return write.getAsBoolean() ? 1 : 2;
+            } catch (Exception e) {
+                return 2;
+            }
+        }
     }
 
     private int typeFilter = 0;
@@ -816,15 +826,14 @@ public class SourcesPage extends PageView {
                 r.enabled = checked;
                 final int seq = toggleSequencer.next(r.url);
                 App.io().execute(() -> {
-                    if (!toggleSequencer.isLatest(r.url, seq)) {
-                        return;
-                    }
-                    boolean ok = sourceDao.setEnabled(r.url, checked);
+                    final int persisted = toggleSequencer.persistIfLatest(r.url, seq,
+                            () -> sourceDao.setEnabled(r.url, checked));
+                    if (persisted == 0) return;
                     App.onMain(() -> {
                         if (!toggleSequencer.isLatest(r.url, seq)) {
                             return;
                         }
-                        if (ok) {
+                        if (persisted == 1) {
                             Widgets.toast(ctx, checked ? "已启用" : "已停用");
                         } else {
                             r.enabled = !checked;

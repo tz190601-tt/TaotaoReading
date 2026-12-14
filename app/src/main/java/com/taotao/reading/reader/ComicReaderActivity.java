@@ -427,7 +427,7 @@ public class ComicReaderActivity extends Activity {
                 if (list == null || list.isEmpty()) {
                     list = fetchOnlineToc();
                     if (!list.isEmpty()) {
-                        bookDao.saveChapters(bookId, list);
+                        bookDao.saveChaptersIfSource(bookId, list, book.sourceUrl, book.bookUrl);
                     }
                 }
                 final List<Chapter> fl = list == null ? new ArrayList<>() : list;
@@ -1119,10 +1119,8 @@ public class ComicReaderActivity extends Activity {
                 p.height = slot.height;
                 slot.box.setLayoutParams(p);
             }
-            if (slot.loaded) {
-                slot.loaded = false;
-                slot.loadRequested = false;
-            }
+            slot.loaded = false;
+            slot.loadRequested = false;
         }
         if (mode == MODE_PAGE) {
             showPagedImage(page);

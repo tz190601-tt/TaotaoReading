@@ -1,10 +1,12 @@
 package com.taotao.reading.glass;
 
+import android.annotation.TargetApi;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 
+@TargetApi(33)
 final class Api33Effects {
 
     private Api33Effects() {}

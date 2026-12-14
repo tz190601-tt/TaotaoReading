@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class BookDao {
 
@@ -312,6 +313,27 @@ public class BookDao {
 
                 return false;
             }
+        }
+    }
+
+    public boolean saveChaptersIfSource(long bookId, List<Chapter> chapters,
+                                        String expectedSourceUrl, String expectedBookUrl) {
+        synchronized (LOCK) {
+            Cursor c = null;
+            try {
+                c = db().query("books", new String[]{"source_url", "book_url"},
+                        "id=?", new String[]{String.valueOf(bookId)}, null, null, null);
+                if (!c.moveToFirst()
+                        || !Objects.equals(getString(c, "source_url"), expectedSourceUrl)
+                        || !Objects.equals(getString(c, "book_url"), expectedBookUrl)) {
+                    return false;
+                }
+            } catch (Exception e) {
+                return false;
+            } finally {
+                closeQuietly(c);
+            }
+            return saveChapters(bookId, chapters);
         }
     }
 

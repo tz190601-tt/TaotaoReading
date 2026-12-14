@@ -22,6 +22,7 @@ public final class SourceCookies {
     static final int MAX_HEADER_CHARS = 16 * 1024;
 
     static final class Entry {
+        String name = "";
         String value = "";
         long expiresAtMs;
         String domain = "";
@@ -95,8 +96,7 @@ public final class SourceCookies {
         boolean https = requestUrl != null
                 && requestUrl.trim().toLowerCase(Locale.ROOT).startsWith("https://");
         StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, Entry> e : m.entrySet()) {
-            Entry c = e.getValue();
+        for (Entry c : m.values()) {
             if (host != null) {
                 if (c.hostOnly || c.domain.isEmpty()) {
                     String scope = c.domain.isEmpty() ? sourceHost : c.domain;
@@ -110,7 +110,7 @@ public final class SourceCookies {
             if (requestUrl != null && c.secure && !https) {
                 continue;
             }
-            String pair = e.getKey() + "=" + c.value;
+            String pair = c.name + "=" + c.value;
             if (sb.length() > 0 && sb.length() + 2 + pair.length() > MAX_HEADER_CHARS) {
                 break;
             }
@@ -228,7 +228,7 @@ public final class SourceCookies {
 
         String setterHost = hostOf(requestUrl);
         if (!domain.isEmpty()) {
-            if (domain.indexOf('.') < 0) {
+            if (domain.indexOf('.') < 0 || publicSuffixLike(domain)) {
                 return false;
             }
             if (setterHost != null && !domainMatches(setterHost, domain)) {
@@ -242,8 +242,9 @@ public final class SourceCookies {
         }
         String key = normKey(sourceKey);
         Map<String, Entry> m = jar.get(key);
+        String slot = slotKey(name, domain);
         if (delete) {
-            if (m != null && m.remove(name) != null) {
+            if (m != null && m.remove(slot) != null) {
                 if (m.isEmpty()) {
                     jar.remove(key);
                 }
@@ -257,13 +258,14 @@ public final class SourceCookies {
             evictSources();
         }
         Entry e = new Entry();
+        e.name = name;
         e.value = value;
         e.expiresAtMs = expiresAtMs;
         e.domain = domain;
         e.path = path;
         e.secure = secure;
         e.hostOnly = hostOnly;
-        Entry old = m.put(name, e);
+        Entry old = m.put(slot, e);
         trimSource(m);
         return old == null || !value.equals(old.value)
                 || old.expiresAtMs != expiresAtMs || !domain.equals(old.domain);
@@ -287,6 +289,9 @@ public final class SourceCookies {
             evictSources();
         }
         boolean changed = false;
+        String originRaw = sourceUrl != null ? sourceUrl : sourceKey;
+        String origin = hostOf(originRaw);
+        String scope = origin == null ? "" : origin;
         for (String part : cookieHeader.split(";")) {
             String p = part.trim();
             int eq = p.indexOf('=');
@@ -299,26 +304,24 @@ public final class SourceCookies {
                     || value.length() > MAX_VALUE_CHARS || hasCtl(name) || hasCtl(value)) {
                 continue;
             }
-            Entry old = m.get(name);
+            String slot = slotKey(name, scope);
+            Entry old = m.get(slot);
             if (old == null || !value.equals(old.value)) {
                 Entry e = new Entry();
+                e.name = name;
                 e.value = value;
 
                 if (old != null) {
                     e.expiresAtMs = old.expiresAtMs;
-                    e.domain = old.domain;
                     e.path = old.path;
                     e.secure = old.secure;
-                    e.hostOnly = old.hostOnly;
                 } else {
-                    String origin = hostOf(sourceUrl != null ? sourceUrl : sourceKey);
-                    e.domain = origin == null ? "" : origin;
-                    e.hostOnly = true;
-                    e.secure = (sourceUrl != null ? sourceUrl : sourceKey) != null
-                            && (sourceUrl != null ? sourceUrl : sourceKey)
-                            .trim().toLowerCase(Locale.ROOT).startsWith("https://");
+                    e.secure = originRaw != null
+                            && originRaw.trim().toLowerCase(Locale.ROOT).startsWith("https://");
                 }
-                m.put(name, e);
+                e.domain = scope;
+                e.hostOnly = true;
+                m.put(slot, e);
                 changed = true;
             }
         }
@@ -335,6 +338,45 @@ public final class SourceCookies {
         ensureLoaded();
         if (jar.remove(normKey(sourceKey)) != null) {
             persist();
+        }
+    }
+
+    public static synchronized void clearForUrl(String sourceKey, String requestUrl) {
+        ensureLoaded();
+        String key = normKey(sourceKey);
+        Map<String, Entry> m = jar.get(key);
+        if (m == null) return;
+        String host = hostOf(requestUrl);
+        if (host == null) {
+            clear(sourceKey);
+            return;
+        }
+        boolean changed = m.values().removeIf(c -> c.hostOnly ? host.equalsIgnoreCase(c.domain)
+                : domainMatches(host, c.domain));
+        if (changed) {
+            if (m.isEmpty()) jar.remove(key);
+            persist();
+            if (m.isEmpty()) {
+                clear(sourceKey);
+            }
+        }
+    }
+
+    private static String slotKey(String name, String domain) {
+        return name + "\u0000" + (domain == null ? "" : domain.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean publicSuffixLike(String domain) {
+        switch (domain) {
+            case "co.uk": case "org.uk": case "ac.uk": case "gov.uk":
+            case "com.cn": case "net.cn": case "org.cn": case "gov.cn":
+            case "com.hk": case "com.tw": case "co.jp": case "ne.jp": case "or.jp":
+            case "com.au": case "net.au": case "org.au": case "co.kr":
+            case "com.br": case "github.io": case "appspot.com":
+            case "pages.dev": case "workers.dev": case "blogspot.com":
+                return true;
+            default:
+                return false;
         }
     }
 
@@ -392,14 +434,7 @@ public final class SourceCookies {
         String a = hostOf(sourceKey);
         String b = hostOf(requestUrl);
         if (a == null || b == null) return false;
-        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a)
-                || registrable(a).equals(registrable(b));
-    }
-
-    private static String registrable(String host) {
-        String[] parts = host.split("\\.");
-        if (parts.length <= 2) return host;
-        return parts[parts.length - 2] + "." + parts[parts.length - 1];
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
     }
 
     private static String pathOf(String url) {
@@ -455,7 +490,7 @@ public final class SourceCookies {
                     continue;
                 }
                 sb.append(enc(e.getKey())).append('\t')
-                        .append(enc(c.getKey())).append('\t')
+                        .append(enc(v.name)).append('\t')
                         .append(enc(v.value)).append('\t')
                         .append(v.expiresAtMs).append('\t')
                         .append(enc(v.domain)).append('\t')
@@ -489,6 +524,7 @@ public final class SourceCookies {
                 continue;
             }
             Entry e = new Entry();
+            e.name = name;
             e.value = value;
             if (parts.length >= 7) {
                 try {
@@ -511,7 +547,7 @@ public final class SourceCookies {
                 m = new LinkedHashMap<>();
                 jar.put(key, m);
             }
-            m.put(name, e);
+            m.put(slotKey(name, e.domain), e);
             trimSource(m);
         }
         evictSources();

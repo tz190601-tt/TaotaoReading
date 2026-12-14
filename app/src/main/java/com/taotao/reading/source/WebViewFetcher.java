@@ -135,8 +135,9 @@ public final class WebViewFetcher {
 
     public static Outcome fetchOutcome(String url, Map<String, String> headers,
                                        int timeoutMs, String sourceKey) {
+        if (url == null || url.trim().isEmpty()) return null;
         synchronized (COOKIE_SESSION_LOCK) {
-            clearWebViewCookies();
+            if (!clearWebViewCookies()) return new Outcome(null, "cookiefail");
             try {
                 return fetchOutcomeLocked(url, headers, timeoutMs, sourceKey);
             } finally {
@@ -411,19 +412,28 @@ public final class WebViewFetcher {
         }
     }
 
-    private static void clearWebViewCookies() {
+    private static boolean clearWebViewCookies() {
+        final CountDownLatch cleared = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean ok =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         try {
-            CookieManager cm = CookieManager.getInstance();
-            final CountDownLatch cleared = new CountDownLatch(1);
-            cm.removeAllCookies(ok -> cleared.countDown());
-            try {
-                cleared.await(2, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            cm.flush();
-        } catch (Throwable ignored) {
-
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    CookieManager cm = CookieManager.getInstance();
+                    cm.removeAllCookies(value -> {
+                        ok.set(Boolean.TRUE.equals(value));
+                        cm.flush();
+                        cleared.countDown();
+                    });
+                } catch (Throwable t) {
+                    cleared.countDown();
+                }
+            });
+            return cleared.await(3, TimeUnit.SECONDS) && ok.get();
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (Thread.interrupted()) Thread.currentThread().interrupt();
         }
     }
 
@@ -530,7 +540,7 @@ public final class WebViewFetcher {
                                          String captureRegex, final int mode,
                                          int timeoutMs, final String sourceKey) {
         synchronized (COOKIE_SESSION_LOCK) {
-            clearWebViewCookies();
+            if (!clearWebViewCookies()) return new JsOutcome(null, null, "cookiefail");
             try {
                 return runInWebViewLocked(html, url, headers, js, captureRegex, mode,
                         timeoutMs, sourceKey);

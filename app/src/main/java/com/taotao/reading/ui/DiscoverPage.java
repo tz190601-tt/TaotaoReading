@@ -495,20 +495,27 @@ public class DiscoverPage extends PageView {
     }
 
     private static long computeExploreFingerprint(List<SourceDao.SourceRow> rows) {
-        long fp = 0x2545F4914F6CDD1DL;
-        int enabled = 0;
-        long rawLenSum = 0;
+        long fp = 0xCBF29CE484222325L;
         for (SourceDao.SourceRow row : rows) {
-            if (row.enabled) enabled++;
-            if (row.rawJson != null) rawLenSum += row.rawJson.length();
+            fp = fnv64(fp, row.enabled ? 1 : 0);
+            fp = fnvString(fp, row.url);
+            fp = fnvString(fp, row.rawJson);
         }
-        fp = fp * 31 + rows.size();
-        fp = fp * 31 + enabled;
-        fp = fp * 31 + rawLenSum;
-        fp = fp * 31 + (rows.isEmpty() || rows.get(0).url == null ? 0 : rows.get(0).url.hashCode());
-        fp = fp * 31 + (rows.isEmpty() || rows.get(rows.size() - 1).url == null
-                ? 0 : rows.get(rows.size() - 1).url.hashCode());
         return fp == 0 ? 1 : fp;
+    }
+
+    private static long fnv64(long h, long v) {
+        h ^= v;
+        return (h * 0x100000001B3L) & 0xFFFFFFFFFFFFFFFFL;
+    }
+
+    private static long fnvString(long h, String s) {
+        if (s == null) return fnv64(h, 0x9E3779B97F4A7C15L);
+        h = fnv64(h, s.length());
+        for (int i = 0; i < s.length(); i++) {
+            h = fnv64(h, s.charAt(i));
+        }
+        return h;
     }
 
     private void refreshExplore() {
@@ -575,11 +582,17 @@ public class DiscoverPage extends PageView {
                             return null;
                         }));
                     }
+                    long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
                     for (Future<?> f : futs) {
+                        long remain = deadlineNanos - System.nanoTime();
+                        if (remain <= 0) {
+                            f.cancel(true);
+                            continue;
+                        }
                         try {
-                            f.get(20, TimeUnit.SECONDS);
+                            f.get(remain, TimeUnit.NANOSECONDS);
                         } catch (Exception ignored) {
-
+                            f.cancel(true);
                         }
                     }
                 } finally {

@@ -342,7 +342,9 @@ public final class Http {
             return doRequestOnce(url, method, headers, postBody, charset, timeoutMs,
                     cookieKey, strict, deadlineMs, false);
         } catch (javax.net.ssl.SSLException e) {
-            if (strict || url == null
+            String m = method == null ? "GET" : method.trim().toUpperCase(Locale.ROOT);
+            boolean idempotent = ("GET".equals(m) || "HEAD".equals(m)) && postBody == null;
+            if (strict || !idempotent || url == null
                     || !url.trim().toLowerCase(Locale.ROOT).startsWith("https://")) {
                 throw e;
             }
@@ -501,6 +503,7 @@ public final class Http {
                             }
                             continue;
                         }
+                        throw new IOException("跨站或降级重定向拒绝转发请求体");
                     }
                 }
 

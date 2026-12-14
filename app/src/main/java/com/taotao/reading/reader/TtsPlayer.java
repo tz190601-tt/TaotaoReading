@@ -356,6 +356,7 @@ public class TtsPlayer {
 
     public void next() {
         if (segments == null || segments.isEmpty()) return;
+        if (state != STATE_SPEAKING && state != STATE_PAUSED) return;
         int target = currentIndex + 1;
         if (target >= segments.size()) return;
         if (state == STATE_PAUSED) {
@@ -369,6 +370,7 @@ public class TtsPlayer {
 
     public void prev() {
         if (segments == null || segments.isEmpty()) return;
+        if (state != STATE_SPEAKING && state != STATE_PAUSED) return;
         int target = Math.max(0, currentIndex - 1);
         if (state == STATE_PAUSED) {
             currentIndex = target;

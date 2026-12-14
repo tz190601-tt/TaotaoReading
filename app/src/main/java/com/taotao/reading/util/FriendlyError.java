@@ -150,7 +150,8 @@ public final class FriendlyError {
         if (t.isEmpty() || t.length() > 90) {
             return false;
         }
-        return !hasJunk(t);
+        return !hasJunk(t) && !QUERY_PARAMS.matcher(t).find()
+                && !STACK_LINE.matcher(t).find();
     }
 
     static String businessText(String m) {
