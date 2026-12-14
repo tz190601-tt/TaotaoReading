@@ -5,6 +5,7 @@ import com.taotao.reading.util.Http;
 import com.taotao.reading.util.IntroCleaner;
 import com.taotao.reading.util.Json;
 import com.taotao.reading.util.ReplaceRules;
+import com.taotao.reading.util.SourceCookies;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -647,6 +648,9 @@ final class DetailToc {
             BookSource src, CharsetDecider.UrlOptions opt) {
         if (opt == null || opt.url == null || opt.url.isEmpty()) {
             return null;
+        }
+        if (src == null || !SourceCookies.isRelatedHost(src.bookSourceUrl, opt.url)) {
+            return new WebViewFetcher.Outcome(null, "blocked:origin");
         }
         try {
 

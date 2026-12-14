@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public class DownloadedStore {
@@ -64,6 +65,42 @@ public class DownloadedStore {
             } catch (Exception ignored) {
                 return false;
             }
+        }
+    }
+
+    public boolean putForSource(long bookId, int idx, String url, String content,
+                                String expectedSourceUrl, String expectedBookUrl) {
+        if (content == null) return false;
+        synchronized (BookDao.lock()) {
+            if (!sourceMatchesLocked(bookId, expectedSourceUrl, expectedBookUrl)) {
+                return false;
+            }
+            return put(bookId, idx, url, content);
+        }
+    }
+
+    public boolean isSourceCurrent(long bookId, String expectedSourceUrl,
+                                   String expectedBookUrl) {
+        synchronized (BookDao.lock()) {
+            return sourceMatchesLocked(bookId, expectedSourceUrl, expectedBookUrl);
+        }
+    }
+
+    private boolean sourceMatchesLocked(long bookId, String expectedSourceUrl,
+                                        String expectedBookUrl) {
+        Cursor c = null;
+        try {
+            c = BookDao.db().query("books", new String[]{"source_url", "book_url"},
+                    "id=?", new String[]{String.valueOf(bookId)}, null, null, null);
+            if (!c.moveToFirst()) {
+                return false;
+            }
+            return Objects.equals(BookDao.getString(c, "source_url"), expectedSourceUrl)
+                    && Objects.equals(BookDao.getString(c, "book_url"), expectedBookUrl);
+        } catch (Exception e) {
+            return false;
+        } finally {
+            BookDao.closeQuietly(c);
         }
     }
 
@@ -148,6 +185,16 @@ public class DownloadedStore {
                         SQLiteDatabase.CONFLICT_REPLACE);
             } catch (Exception ignored) {
 
+            }
+        }
+    }
+
+    public void saveMetaForSource(long bookId, int total, int done, int status,
+                                  List<Integer> failed, String expectedSourceUrl,
+                                  String expectedBookUrl) {
+        synchronized (BookDao.lock()) {
+            if (sourceMatchesLocked(bookId, expectedSourceUrl, expectedBookUrl)) {
+                saveMeta(bookId, total, done, status, failed);
             }
         }
     }

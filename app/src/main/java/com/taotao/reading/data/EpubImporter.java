@@ -17,8 +17,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -445,13 +443,7 @@ public final class EpubImporter {
 
     private static String resolvePath(String baseDir, String href) {
         String h = href == null ? "" : href.trim();
-        try {
-            h = URLDecoder.decode(h, StandardCharsets.UTF_8.name());
-        } catch (UnsupportedEncodingException ignored) {
-
-        } catch (Exception ignored) {
-
-        }
+        h = decodePercentUtf8(h);
         String combined = h.startsWith("/") ? h.substring(1)
                 : (baseDir == null ? "" : baseDir) + h;
         List<String> segs = new ArrayList<String>();
@@ -475,6 +467,31 @@ public final class EpubImporter {
             sb.append(segs.get(i));
         }
         return sb.toString();
+    }
+
+    private static String decodePercentUtf8(String s) {
+        if (s == null || s.indexOf('%') < 0) {
+            return s == null ? "" : s;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (int i = 0; i < s.length(); ) {
+            char c = s.charAt(i);
+            if (c == '%' && i + 2 < s.length()) {
+                int hi = Character.digit(s.charAt(i + 1), 16);
+                int lo = Character.digit(s.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+            }
+            int cp = s.codePointAt(i);
+            byte[] utf8 = new String(Character.toChars(cp))
+                    .getBytes(StandardCharsets.UTF_8);
+            out.write(utf8, 0, utf8.length);
+            i += Character.charCount(cp);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static String htmlToText(Element el) {

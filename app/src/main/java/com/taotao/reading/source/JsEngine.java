@@ -231,9 +231,24 @@ public final class JsEngine {
 
     public static void installIntoReplaceRules() {
         if (ReplaceRules.jsEvaluator == null) {
-            ReplaceRules.jsEvaluator = (js, matched) -> {
-                Object r = new RuleContext(null).js().eval(js, matched);
-                return r == null ? null : String.valueOf(r);
+            ReplaceRules.jsEvaluator = new ReplaceRules.JsEvaluator() {
+                @Override public String evalReplace(String js, String matched) {
+                    return evalReplace(js, matched,
+                            com.taotao.reading.util.RegexGuard.deadlineAfter(10_000L));
+                }
+
+                @Override public String evalReplace(String js, String matched, long deadlineNanos) {
+                    long remainMs = (deadlineNanos - System.nanoTime() + 999_999L) / 1_000_000L;
+                    if (remainMs <= 0) {
+                        return null;
+                    }
+                    long bounded = Math.max(1L, Math.min(10_000L, remainMs));
+                    RuleContext ctx = new RuleContext(null);
+                    ctx.jsTimeoutMs = bounded;
+                    ctx.jsBudgetEndMs = System.currentTimeMillis() + bounded;
+                    Object r = ctx.js().eval(js, matched);
+                    return r == null ? null : String.valueOf(r);
+                }
             };
         }
     }

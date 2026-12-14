@@ -14,6 +14,10 @@ public final class ReplaceRules {
     public interface JsEvaluator {
 
         String evalReplace(String js, String matched);
+
+        default String evalReplace(String js, String matched, long deadlineNanos) {
+            return evalReplace(js, matched);
+        }
     }
 
     public static volatile JsEvaluator jsEvaluator;
@@ -71,6 +75,10 @@ public final class ReplaceRules {
     static final long TOTAL_TIMEOUT_MS = 12_000L;
 
     public static String apply(String text, List<Rule> rules) {
+        return applyWithin(text, rules, TOTAL_TIMEOUT_MS);
+    }
+
+    static String applyWithin(String text, List<Rule> rules, long timeoutMs) {
         if (text == null) {
             return null;
         }
@@ -79,7 +87,7 @@ public final class ReplaceRules {
             if (rules == null) {
                 return out;
             }
-            long deadline = RegexGuard.deadlineAfter(TOTAL_TIMEOUT_MS);
+            long deadline = RegexGuard.deadlineAfter(timeoutMs);
             for (Rule r : rules) {
                 if (r == null || !r.enabled) {
                     continue;
@@ -152,19 +160,25 @@ public final class ReplaceRules {
         if (ev == null) {
             return text;
         }
-        Matcher m = deadlineNanos != 0L
-                ? RegexGuard.matcherUntil(p, text, deadlineNanos)
-                : RegexGuard.matcher(p, text);
+        final long deadline = deadlineNanos != 0L
+                ? deadlineNanos : RegexGuard.deadlineAfter(TOTAL_TIMEOUT_MS);
+        Matcher m = RegexGuard.matcherUntil(p, text, deadline);
         StringBuffer sb = new StringBuffer();
         boolean any = false;
         while (m.find()) {
             any = true;
             String matched = m.group();
+            if (RegexGuard.expired(deadline)) {
+                throw new RegexGuard.RegexTimeoutException();
+            }
             String r;
             try {
-                r = ev.evalReplace(js, matched);
+                r = ev.evalReplace(js, matched, deadline);
             } catch (Throwable e) {
                 r = null;
+            }
+            if (RegexGuard.expired(deadline)) {
+                throw new RegexGuard.RegexTimeoutException();
             }
             m.appendReplacement(sb, Matcher.quoteReplacement(r == null ? matched : r));
         }

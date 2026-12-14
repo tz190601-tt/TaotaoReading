@@ -213,7 +213,8 @@ public final class BookDownloader {
 
             int done = DownloadLogic.validDoneCount(total, have);
             List<Integer> failed = new ArrayList<Integer>();
-            store.saveMeta(book.id, total, done, DownloadedStore.STATUS_DOWNLOADING, failed);
+            store.saveMetaForSource(book.id, total, done, DownloadedStore.STATUS_DOWNLOADING,
+                    failed, book.sourceUrl, book.bookUrl);
             notifyProgress(book.id, done, total, 0);
 
             List<BackupChannel> backups = new ArrayList<BackupChannel>();
@@ -231,6 +232,10 @@ public final class BookDownloader {
             for (int idx : queue) {
                 if (cancelRequested) {
                     result.cancelled = true;
+                    break;
+                }
+                if (!store.isSourceCurrent(book.id, book.sourceUrl, book.bookUrl)) {
+                    result.error = "书籍来源已变更，已停止旧下载";
                     break;
                 }
                 Chapter ch = chapters.get(idx);
@@ -298,7 +303,8 @@ public final class BookDownloader {
                         }
                     }
                     if (winTxt != null && !winTxt.isEmpty()) {
-                        ok = store.put(book.id, idx, winUrl, winTxt);
+                        ok = store.putForSource(book.id, idx, winUrl, winTxt,
+                                book.sourceUrl, book.bookUrl);
                     }
                     if (ok && ChapterQuality.isHeavilyPolluted(winTxt)) {
                         residualPolluted++;
@@ -326,8 +332,9 @@ public final class BookDownloader {
                         || done + failed.size() >= total) {
                     lastNotify = now;
                     notifyProgress(book.id, done, total, failed.size());
-                    store.saveMeta(book.id, total, done,
-                            DownloadedStore.STATUS_DOWNLOADING, failed);
+                    store.saveMetaForSource(book.id, total, done,
+                            DownloadedStore.STATUS_DOWNLOADING, failed,
+                            book.sourceUrl, book.bookUrl);
                 }
             }
 
@@ -342,15 +349,19 @@ public final class BookDownloader {
                     : (failed.isEmpty() && DownloadLogic.isComplete(total, result.done)
                             ? DownloadedStore.STATUS_COMPLETE
                             : DownloadedStore.STATUS_PARTIAL);
-            store.saveMeta(book.id, total, result.done, status, failed);
-            notifyProgress(book.id, result.done, total, failed.size());
+            if (result.error == null) {
+                store.saveMetaForSource(book.id, total, result.done, status, failed,
+                        book.sourceUrl, book.bookUrl);
+                notifyProgress(book.id, result.done, total, failed.size());
+            }
         } catch (Exception e) {
             result.error = FriendlyError.of(e);
             try {
                 DownloadedStore.Meta m = store.meta(book.id);
                 if (m != null) {
-                    store.saveMeta(book.id, m.total, store.count(book.id),
-                            DownloadedStore.STATUS_PARTIAL, m.failed);
+                    store.saveMetaForSource(book.id, m.total, store.count(book.id),
+                            DownloadedStore.STATUS_PARTIAL, m.failed,
+                            book.sourceUrl, book.bookUrl);
                 }
             } catch (Exception ignored) {
 
@@ -407,7 +418,8 @@ public final class BookDownloader {
             }
             int got = 0;
             for (String u : urls) {
-                if (cancelRequested) {
+                if (cancelRequested
+                        || !store.isSourceCurrent(bookId, src.bookSourceUrl, bookUrl)) {
                     break;
                 }
                 if (ComicImageLoader.downloadToCache(ctx, u)) {
@@ -415,10 +427,12 @@ public final class BookDownloader {
                 }
                 gapSleep();
             }
-            if (got < urls.size()) {
+            if (got < urls.size()
+                    || !store.isSourceCurrent(bookId, src.bookSourceUrl, bookUrl)) {
                 return false;
             }
-            return store.put(bookId, idx, ch.url, listText);
+            return store.putForSource(bookId, idx, ch.url, listText,
+                    src.bookSourceUrl, bookUrl);
         } catch (Exception e) {
             return false;
         }

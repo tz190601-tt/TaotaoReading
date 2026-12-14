@@ -35,8 +35,8 @@
 ## 构建
 
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35；minSdk 26 / targetSdk 35
-- Windows 下运行 `.\build.ps1`：先跑 94 类 JVM 自测，再生成 `TaotaoReading.apk`；`-SkipTests` 只构建，`-SkipBuild` 只自测
-- Linux 下运行 `./build-manual.sh`：版本号从 AndroidManifest 读取，先跑 94 类 JVM 自测，再生成 `TaotaoReading-v<版本>.apk`
+- Windows 下运行 `.\build.ps1`：先跑 95 类 JVM 自测，再生成 `TaotaoReading.apk`；`-SkipTests` 只构建，`-SkipBuild` 只自测
+- Linux 下运行 `./build-manual.sh`：需 `ANDROID_HOME` 与 `TAOTAO_STORE_FILE/TAOTAO_STORE_PASSWORD/TAOTAO_KEY_ALIAS/TAOTAO_KEY_PASSWORD`，版本号从 AndroidManifest 读取，先跑 95 类 JVM 自测，再生成发布签名 `TaotaoReading-v<版本>.apk`
 - 依赖由构建脚本从 Maven Central 下载固定版本到 `.build/cache/` 并做 SHA-256 校验，不向仓库提交 jar
 - Android Studio 可直接使用仓库内 Gradle Wrapper（`.\gradlew.bat :app:assembleDebug`）
 

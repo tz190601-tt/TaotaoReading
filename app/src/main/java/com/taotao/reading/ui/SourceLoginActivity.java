@@ -179,7 +179,7 @@ public class SourceLoginActivity extends Activity {
         }
         String cookies = cm.getCookie(url);
         if (cookies != null && !cookies.isEmpty()) {
-            SourceCookies.absorbCookieHeader(sourceKey, cookies);
+            SourceCookies.absorbCookieHeader(sourceKey, cookies, url);
         }
     }
 

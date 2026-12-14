@@ -131,8 +131,22 @@ public final class WebViewFetcher {
         return u.startsWith("http://") || u.startsWith("https://");
     }
 
+    private static final Object COOKIE_SESSION_LOCK = new Object();
+
     public static Outcome fetchOutcome(String url, Map<String, String> headers,
                                        int timeoutMs, String sourceKey) {
+        synchronized (COOKIE_SESSION_LOCK) {
+            clearWebViewCookies();
+            try {
+                return fetchOutcomeLocked(url, headers, timeoutMs, sourceKey);
+            } finally {
+                clearWebViewCookies();
+            }
+        }
+    }
+
+    private static Outcome fetchOutcomeLocked(String url, Map<String, String> headers,
+                                              int timeoutMs, String sourceKey) {
         if (url == null || url.trim().isEmpty()) {
             return null;
         }
@@ -227,6 +241,11 @@ public final class WebViewFetcher {
         }
         final WebView wv = new WebView(ctx);
         viewRef.set(wv);
+        if (cancelled.get()) {
+            if (viewRef.compareAndSet(wv, null)) destroyQuietly(wv);
+            latch.countDown();
+            return;
+        }
 
         ViewGroup holder = new ViewGroup(ctx) {
             @Override
@@ -301,6 +320,7 @@ public final class WebViewFetcher {
 
             @Override
             public void onPageFinished(WebView view, String finishedUrl) {
+                if (cancelled.get()) return;
                 if (!polling.compareAndSet(false, true)) {
                     return;
                 }
@@ -318,6 +338,7 @@ public final class WebViewFetcher {
                             view.evaluateJavascript(
                                     "document.documentElement.outerHTML",
                                     value -> {
+                                        if (cancelled.get()) return;
                                         String html = decodeJsString(value);
                                         if (html != null && !html.isEmpty()) {
                                             lastHtml[0] = html;
@@ -342,6 +363,7 @@ public final class WebViewFetcher {
                                                 resultRef.compareAndSet(null,
                                                         new Result(lastHtml[0], lastUrl[0]));
                                             }
+                                            cancelled.set(true);
                                             latch.countDown();
                                         } else {
                                             schedulePoll(view);
@@ -389,6 +411,22 @@ public final class WebViewFetcher {
         }
     }
 
+    private static void clearWebViewCookies() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            final CountDownLatch cleared = new CountDownLatch(1);
+            cm.removeAllCookies(ok -> cleared.countDown());
+            try {
+                cleared.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            cm.flush();
+        } catch (Throwable ignored) {
+
+        }
+    }
+
     private static String headerIgnoreCase(Map<String, String> headers, String name) {
         for (Map.Entry<String, String> e : headers.entrySet()) {
             if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) {
@@ -403,7 +441,7 @@ public final class WebViewFetcher {
             return;
         }
         try {
-            String header = SourceCookies.headerFor(sourceKey);
+            String header = SourceCookies.headerFor(sourceKey, url);
             if (header == null || header.isEmpty()) {
                 return;
             }
@@ -432,7 +470,9 @@ public final class WebViewFetcher {
                 }
                 String c = cm.getCookie(u);
                 if (c != null && !c.isEmpty()) {
-                    SourceCookies.absorbCookieHeader(sourceKey, c);
+                    if (SourceCookies.isRelatedHost(sourceKey, u)) {
+                        SourceCookies.absorbCookieHeader(sourceKey, c, u);
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -486,6 +526,21 @@ public final class WebViewFetcher {
     }
 
     public static JsOutcome runInWebView(final String html, final String url,
+                                         Map<String, String> headers, final String js,
+                                         String captureRegex, final int mode,
+                                         int timeoutMs, final String sourceKey) {
+        synchronized (COOKIE_SESSION_LOCK) {
+            clearWebViewCookies();
+            try {
+                return runInWebViewLocked(html, url, headers, js, captureRegex, mode,
+                        timeoutMs, sourceKey);
+            } finally {
+                clearWebViewCookies();
+            }
+        }
+    }
+
+    private static JsOutcome runInWebViewLocked(final String html, final String url,
                                          Map<String, String> headers, final String js,
                                          String captureRegex, final int mode,
                                          int timeoutMs, final String sourceKey) {
@@ -576,6 +631,11 @@ public final class WebViewFetcher {
         }
         final WebView wv = new WebView(ctx);
         viewRef.set(wv);
+        if (cancelled.get()) {
+            if (viewRef.compareAndSet(wv, null)) destroyQuietly(wv);
+            latch.countDown();
+            return;
+        }
         ViewGroup holder = new ViewGroup(ctx) {
             @Override
             protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -658,6 +718,7 @@ public final class WebViewFetcher {
 
             @Override
             public void onPageFinished(WebView view, String finishedUrl) {
+                if (cancelled.get()) return;
                 if (!polling.compareAndSet(false, true)) {
                     return;
                 }
@@ -670,10 +731,12 @@ public final class WebViewFetcher {
                 new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                     @Override
                     public void run() {
+                        if (cancelled.get()) return;
                         try {
                             view.evaluateJavascript(
                                     "document.documentElement.outerHTML",
                                     value -> {
+                                        if (cancelled.get()) return;
                                         String h = decodeJsString(value);
                                         if (h != null && !h.isEmpty()) {
                                             lastHtml[0] = h;

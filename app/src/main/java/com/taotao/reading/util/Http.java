@@ -277,10 +277,27 @@ public final class Http {
         }
     }
 
-    private static boolean isCredentialHeader(String name) {
-        return "Authorization".equalsIgnoreCase(name)
-                || "Cookie".equalsIgnoreCase(name)
-                || "Proxy-Authorization".equalsIgnoreCase(name);
+    static boolean isCredentialHeader(String name) {
+        if (name == null) return false;
+        String n = name.trim().toLowerCase(Locale.ROOT);
+        return n.equals("cookie") || n.equals("authorization")
+                || n.equals("proxy-authorization") || n.equals("x-api-key")
+                || n.contains("token") || n.contains("secret")
+                || n.contains("password") || n.contains("api-key")
+                || n.contains("apikey");
+    }
+
+    static boolean sameOrigin(String a, String b) {
+        try {
+            URL ua = new URL(a);
+            URL ub = new URL(b);
+            int pa = ua.getPort() < 0 ? ua.getDefaultPort() : ua.getPort();
+            int pb = ub.getPort() < 0 ? ub.getDefaultPort() : ub.getPort();
+            return ua.getProtocol().equalsIgnoreCase(ub.getProtocol())
+                    && ua.getHost().equalsIgnoreCase(ub.getHost()) && pa == pb;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static String sanitizeHeaderName(String name) {
@@ -460,31 +477,30 @@ public final class Http {
                         if (strict && downgrade) {
                             throw new IOException("严格通道只允许 https：拒绝降级重定向");
                         }
-                        String prevHost = hostOf(curUrl);
-                        String nextHost = hostOf(nextUrl);
-                        boolean crossHost = prevHost == null || nextHost == null
-                                || !prevHost.equalsIgnoreCase(nextHost);
-                        if (crossHost || downgrade) {
-
-                            curHeaders.keySet().removeIf(Http::isCredentialHeader);
-                            explicitCookie = false;
-                        }
-                        if (code != 307 && code != 308
-                                && !"GET".equalsIgnoreCase(curMethod)
-                                && !"HEAD".equalsIgnoreCase(curMethod)) {
-                            curMethod = "GET";
-                            curBody = null;
-                        }
-                        curUrl = nextUrl;
-                        try {
-                            InputStream es = conn.getErrorStream();
-                            if (es != null) {
-                                es.close();
+                        boolean sameOrigin = sameOrigin(curUrl, nextUrl);
+                        boolean keepBody = code == 307 || code == 308;
+                        if (!(keepBody && curBody != null && (!sameOrigin || downgrade))) {
+                            if (!sameOrigin || downgrade) {
+                                curHeaders.keySet().removeIf(Http::isCredentialHeader);
+                                explicitCookie = false;
                             }
-                        } catch (Exception ignored) {
+                            if (!keepBody
+                                    && !"GET".equalsIgnoreCase(curMethod)
+                                    && !"HEAD".equalsIgnoreCase(curMethod)) {
+                                curMethod = "GET";
+                                curBody = null;
+                            }
+                            curUrl = nextUrl;
+                            try {
+                                InputStream es = conn.getErrorStream();
+                                if (es != null) {
+                                    es.close();
+                                }
+                            } catch (Exception ignored) {
 
+                            }
+                            continue;
                         }
-                        continue;
                     }
                 }
 

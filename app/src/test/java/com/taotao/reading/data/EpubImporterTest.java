@@ -131,6 +131,15 @@ public class EpubImporterTest {
             checkEq("封面扩展名", "jpg", book.coverExt);
         }
 
+        EpubImporter.ParsedBook plusBook = EpubImporter.parse(buildPlusEpub());
+        check("plus 文件名 EPUB 两章均导入", plusBook.chapters.size() == 2);
+        if (plusBook.chapters.size() == 2) {
+            check("字面 + 的章节正文可读",
+                    plusBook.chapters.get(0).text.contains("这是第一章的正文内容。"));
+            check("百分号 %2B 的章节正文可读",
+                    plusBook.chapters.get(1).text.contains("第二章正文开始。"));
+        }
+
         byte[] garbage = new byte[]{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
         String garbageMsg = catchMessage(garbage);
         check("随机字节抛异常", garbageMsg != null);
@@ -167,6 +176,26 @@ public class EpubImporterTest {
             zos.putNextEntry(new ZipEntry("OEBPS/images/cover.jpg"));
             zos.write(FAKE_JPG);
             zos.closeEntry();
+        } finally {
+            zos.close();
+        }
+        return baos.toByteArray();
+    }
+
+    private static byte[] buildPlusEpub() throws Exception {
+        String opf = OPF.replace("ch1.xhtml", "chapter+1.xhtml")
+                .replace("ch2.xhtml", "chapter%2B2.xhtml");
+        String ncx = NCX.replace("ch1.xhtml", "chapter+1.xhtml")
+                .replace("ch2.xhtml", "chapter%2B2.xhtml");
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ZipOutputStream zos = new ZipOutputStream(baos);
+        try {
+            putStored(zos, "mimetype", "application/epub+zip".getBytes(StandardCharsets.UTF_8));
+            put(zos, "META-INF/container.xml", CONTAINER_XML);
+            put(zos, "OEBPS/content.opf", opf);
+            put(zos, "OEBPS/toc.ncx", ncx);
+            put(zos, "OEBPS/chapter+1.xhtml", CH1);
+            put(zos, "OEBPS/chapter+2.xhtml", CH2);
         } finally {
             zos.close();
         }

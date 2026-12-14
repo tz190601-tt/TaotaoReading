@@ -26,7 +26,7 @@ taotao.keyPassword=<本地保存>
 .\build.ps1
 ```
 
-两个入口在检测到完整的 `taotao.*` 配置后都会使用发布身份。缺少配置时，Gradle 仍可生成未配置发布签名的构建；公共 CI 只运行 Debug 测试和构建。
+Gradle `assembleRelease` 与 `build.ps1` 只在完整的 `taotao.*` 发布配置下运行，缺项直接失败，不再退回 Debug keystore 或未签名包。POSIX `build-manual.sh` 只从 `TAOTAO_STORE_FILE/TAOTAO_STORE_PASSWORD/TAOTAO_KEY_ALIAS/TAOTAO_KEY_PASSWORD` 读取发布身份，缺项同样失败。公共 CI 只运行 Debug 测试和构建，不使用发布密钥。
 
 ## 约束
 

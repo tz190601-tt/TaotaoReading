@@ -63,6 +63,7 @@ public class BookDetailActivity extends Activity {
     private long shelfBookId = -1;
 
     private boolean pendingDownload = false;
+    private boolean adding = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -427,8 +428,14 @@ public class BookDetailActivity extends Activity {
             if (thenRead) openReader(shelfBookId);
             return;
         }
+        if (adding) {
+            return;
+        }
+        adding = true;
         addBtn.setEnabled(false);
         readBtn.setEnabled(false);
+        dlBtn.setEnabled(false);
+        changeBtn.setEnabled(false);
         App.io().execute(() -> {
             try {
 
@@ -440,10 +447,13 @@ public class BookDetailActivity extends Activity {
                         final long existId = exist.id;
                         App.onMain(() -> {
                             if (isFinishing() || isDestroyed()) return;
+                            adding = false;
                             shelfBookId = existId;
                             addBtn.setText("已在书架");
                             addBtn.setAlpha(0.55f);
                             readBtn.setEnabled(true);
+                            dlBtn.setEnabled(true);
+                            changeBtn.setEnabled(true);
                             refreshDownloadStatus();
                             if (thenRead) openReader(existId);
                         });
@@ -465,10 +475,13 @@ public class BookDetailActivity extends Activity {
                 final long id = bookDao.insert(b);
                 App.onMain(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    adding = false;
                     if (id <= 0) {
 
                         addBtn.setEnabled(true);
                         readBtn.setEnabled(true);
+                        dlBtn.setEnabled(true);
+                        changeBtn.setEnabled(true);
                         pendingDownload = false;
                         Widgets.toast(this, "加入书架失败，请重试");
                         return;
@@ -477,6 +490,8 @@ public class BookDetailActivity extends Activity {
                     addBtn.setText("已在书架");
                     addBtn.setAlpha(0.55f);
                     readBtn.setEnabled(true);
+                    dlBtn.setEnabled(true);
+                    changeBtn.setEnabled(true);
                     Widgets.toast(this, "已加入书架");
                     refreshDownloadStatus();
                     if (pendingDownload) {
@@ -498,9 +513,12 @@ public class BookDetailActivity extends Activity {
 
                 App.onMain(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    adding = false;
                     pendingDownload = false;
                     addBtn.setEnabled(true);
                     readBtn.setEnabled(true);
+                    dlBtn.setEnabled(true);
+                    changeBtn.setEnabled(true);
                     Widgets.toast(this, "加入书架失败，请重试");
                 });
             }
@@ -634,6 +652,10 @@ public class BookDetailActivity extends Activity {
     }
 
     private void onDownloadClicked() {
+        if (adding) {
+            pendingDownload = true;
+            return;
+        }
         if (shelfBookId <= 0) {
             pendingDownload = true;
             addToShelf(false);

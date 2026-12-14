@@ -336,7 +336,9 @@ public class ComicReaderActivity extends Activity {
         rlp.topMargin = dp(18);
         errorBox.addView(retry, rlp);
         errorBox.setVisibility(View.GONE);
-        errorBox.setOnClickListener(v -> loadChapter(chapterIndex));
+        errorBox.setOnClickListener(v -> {
+            if (chapters.isEmpty()) loadBook(); else loadChapter(chapterIndex);
+        });
         root.addView(errorBox, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         topBar.setVisibility(View.GONE);
@@ -483,6 +485,10 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void loadChapter(final int idx) {
+        loadChapter(idx, null);
+    }
+
+    private void loadChapter(final int idx, final ComicProgress.Pos startPos) {
         if (chapters.isEmpty() || idx < 0 || idx >= chapters.size()) {
             return;
         }
@@ -497,7 +503,7 @@ public class ComicReaderActivity extends Activity {
             chapterTv.setText(ch.title == null ? "" : ch.title);
         }
 
-        restorePos = ComicProgress.decode(
+        restorePos = startPos != null ? startPos : ComicProgress.decode(
                 Prefs.getString(this, posKey(idx), ""));
         restorePending = true;
         userScrolled = false;
@@ -1041,7 +1047,7 @@ public class ComicReaderActivity extends Activity {
         }
         saveProgress();
 
-        loadChapter(chapterIndex - 1);
+        loadChapter(chapterIndex - 1, new ComicProgress.Pos(0, 0f));
     }
 
     private void nextChapter() {
@@ -1050,7 +1056,7 @@ public class ComicReaderActivity extends Activity {
             return;
         }
         saveProgress();
-        loadChapter(chapterIndex + 1);
+        loadChapter(chapterIndex + 1, new ComicProgress.Pos(0, 0f));
     }
 
     private void showToc() {
@@ -1067,7 +1073,7 @@ public class ComicReaderActivity extends Activity {
                 .items(items, which -> {
                     if (which != chapterIndex) {
                         saveProgress();
-                        loadChapter(which);
+                        loadChapter(which, new ComicProgress.Pos(0, 0f));
                     }
                 })
                 .show();
@@ -1083,6 +1089,9 @@ public class ComicReaderActivity extends Activity {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (slots.isEmpty()) return;
+        loadSeq++;
+        ComicImageLoader.cancelOwner(imageOwner);
+        imageOwner = new Object();
         final int page = currentPage;
         float ratio = 0f;
         if (mode == MODE_SCROLL && page >= 0 && page < slots.size()) {

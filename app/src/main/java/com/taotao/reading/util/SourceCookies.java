@@ -27,6 +27,7 @@ public final class SourceCookies {
         String domain = "";
         String path = "";
         boolean secure;
+        boolean hostOnly;
     }
 
     private static volatile Store store;
@@ -90,13 +91,21 @@ public final class SourceCookies {
         }
         String host = hostOf(requestUrl);
         String path = pathOf(requestUrl);
+        String sourceHost = hostOf(key);
         boolean https = requestUrl != null
                 && requestUrl.trim().toLowerCase(Locale.ROOT).startsWith("https://");
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, Entry> e : m.entrySet()) {
             Entry c = e.getValue();
-            if (host != null && !c.domain.isEmpty() && !domainMatches(host, c.domain)) {
-                continue;
+            if (host != null) {
+                if (c.hostOnly || c.domain.isEmpty()) {
+                    String scope = c.domain.isEmpty() ? sourceHost : c.domain;
+                    if (scope == null || !host.equalsIgnoreCase(scope)) {
+                        continue;
+                    }
+                } else if (!domainMatches(host, c.domain)) {
+                    continue;
+                }
             }
             if (requestUrl != null && c.secure && !https) {
                 continue;
@@ -168,6 +177,7 @@ public final class SourceCookies {
         String domain = "";
         String path = "";
         boolean secure = false;
+        boolean hostOnly = false;
         long now = System.currentTimeMillis();
         for (int i = 1; i < parts.length; i++) {
             String attr = parts[i].trim();
@@ -217,8 +227,18 @@ public final class SourceCookies {
         }
 
         String setterHost = hostOf(requestUrl);
-        if (!domain.isEmpty() && setterHost != null && !domainMatches(setterHost, domain)) {
-            return false;
+        if (!domain.isEmpty()) {
+            if (domain.indexOf('.') < 0) {
+                return false;
+            }
+            if (setterHost != null && !domainMatches(setterHost, domain)) {
+                return false;
+            }
+        } else if (setterHost != null) {
+            domain = setterHost;
+            hostOnly = true;
+        } else {
+            hostOnly = true;
         }
         String key = normKey(sourceKey);
         Map<String, Entry> m = jar.get(key);
@@ -242,6 +262,7 @@ public final class SourceCookies {
         e.domain = domain;
         e.path = path;
         e.secure = secure;
+        e.hostOnly = hostOnly;
         Entry old = m.put(name, e);
         trimSource(m);
         return old == null || !value.equals(old.value)
@@ -249,6 +270,11 @@ public final class SourceCookies {
     }
 
     public static synchronized void absorbCookieHeader(String sourceKey, String cookieHeader) {
+        absorbCookieHeader(sourceKey, cookieHeader, null);
+    }
+
+    public static synchronized void absorbCookieHeader(String sourceKey, String cookieHeader,
+                                                        String sourceUrl) {
         if (cookieHeader == null || cookieHeader.trim().isEmpty()) {
             return;
         }
@@ -283,6 +309,14 @@ public final class SourceCookies {
                     e.domain = old.domain;
                     e.path = old.path;
                     e.secure = old.secure;
+                    e.hostOnly = old.hostOnly;
+                } else {
+                    String origin = hostOf(sourceUrl != null ? sourceUrl : sourceKey);
+                    e.domain = origin == null ? "" : origin;
+                    e.hostOnly = true;
+                    e.secure = (sourceUrl != null ? sourceUrl : sourceKey) != null
+                            && (sourceUrl != null ? sourceUrl : sourceKey)
+                            .trim().toLowerCase(Locale.ROOT).startsWith("https://");
                 }
                 m.put(name, e);
                 changed = true;
@@ -354,6 +388,20 @@ public final class SourceCookies {
         }
     }
 
+    public static boolean isRelatedHost(String sourceKey, String requestUrl) {
+        String a = hostOf(sourceKey);
+        String b = hostOf(requestUrl);
+        if (a == null || b == null) return false;
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a)
+                || registrable(a).equals(registrable(b));
+    }
+
+    private static String registrable(String host) {
+        String[] parts = host.split("\\.");
+        if (parts.length <= 2) return host;
+        return parts[parts.length - 2] + "." + parts[parts.length - 1];
+    }
+
     private static String pathOf(String url) {
         if (url == null) {
             return null;
@@ -411,8 +459,9 @@ public final class SourceCookies {
                         .append(enc(v.value)).append('\t')
                         .append(v.expiresAtMs).append('\t')
                         .append(enc(v.domain)).append('\t')
-                        .append(enc(v.path)).append('\t')
-                        .append(v.secure ? '1' : '0').append('\n');
+                .append(enc(v.path)).append('\t')
+                .append(v.secure ? '1' : '0').append('\t')
+                .append(v.hostOnly ? '1' : '0').append('\n');
             }
         }
         return sb.toString();
@@ -429,7 +478,7 @@ public final class SourceCookies {
                 continue;
             }
             String[] parts = line.split("\t", -1);
-            if (parts.length != 3 && parts.length != 7) {
+            if (parts.length != 3 && parts.length != 7 && parts.length != 8) {
                 continue;
             }
             String key = dec(parts[0]);
@@ -441,7 +490,7 @@ public final class SourceCookies {
             }
             Entry e = new Entry();
             e.value = value;
-            if (parts.length == 7) {
+            if (parts.length >= 7) {
                 try {
                     e.expiresAtMs = Long.parseLong(parts[3]);
                 } catch (NumberFormatException ignored) {
@@ -453,6 +502,9 @@ public final class SourceCookies {
                 e.domain = dec(parts[4]);
                 e.path = dec(parts[5]);
                 e.secure = "1".equals(parts[6]);
+                e.hostOnly = parts.length == 8 ? "1".equals(parts[7]) : e.domain.isEmpty();
+            } else {
+                e.hostOnly = true;
             }
             Map<String, Entry> m = jar.get(key);
             if (m == null) {

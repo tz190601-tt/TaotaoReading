@@ -455,12 +455,20 @@ public class ReaderActivity extends Activity {
 
         Button retry = new Button(this);
         retry.setText("重试");
-        retry.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { loadChapter(chapterIndex, 0); } });
+        retry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (chapters.isEmpty()) loadBook(); else loadChapter(chapterIndex, 0);
+            }
+        });
         LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(-2, -2);
         retryLp.topMargin = dp(14);
         errorBox.addView(retry, retryLp);
         errorBox.setVisibility(View.GONE);
-        errorBox.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { loadChapter(chapterIndex, 0); } });
+        errorBox.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (chapters.isEmpty()) loadBook(); else loadChapter(chapterIndex, 0);
+            }
+        });
         root.addView(errorBox, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         topBar.setVisibility(View.GONE);

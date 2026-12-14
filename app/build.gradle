@@ -45,70 +45,45 @@ android {
 }
 
 dependencies {
-    implementation 'org.jsoup:jsoup:1.18.3'
+    implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'cn.wanghaomiao:JsoupXpath:2.5.3'
-    implementation 'org.mozilla:rhino:1.7.15'
+    implementation 'org.mozilla:rhino:1.7.15.1'
+    implementation 'org.apache.commons:commons-lang3:3.18.0'
     runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
 }
 
-def jvmTestProject = project
-def jvmTestRootDir = rootProject.projectDir
-def jvmTestStubSourcesDir = rootProject.file('teststubs')
-def jvmTestDataDir = rootProject.file('testdata')
-def jvmTestRoot = file('src/test/java')
-def jvmTestStubDir = layout.buildDirectory.dir('jvmTestStubs')
-def jvmTestAndroidExtension = extensions.getByName('android')
-def jvmTestSdkDirectory = jvmTestAndroidExtension.sdkDirectory
-def jvmTestCompileSdk = jvmTestAndroidExtension.compileSdk
+def selfTestStubs = layout.buildDirectory.dir('jvmTestStubs')
+def compileSelfTestStubs = tasks.register('compileSelfTestStubs', JavaCompile) {
+    source = fileTree(rootProject.file('teststubs')) { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = selfTestStubs
+    options.encoding = 'UTF-8'
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+}
 
-tasks.register('runJvmTests') {
+tasks.register('runJvmTests', JavaExec) {
     group = 'verification'
-    description = 'Runs every *Test.java main() under src/test/java; fails if any exits non-zero.'
-    dependsOn 'compileDebugUnitTestJavaWithJavac', 'compileDebugJavaWithJavac'
-    doLast {
-        def stubDir = jvmTestStubDir.get().asFile
-        stubDir.mkdirs()
-        def stubSources = jvmTestProject.fileTree(jvmTestStubSourcesDir) { include '**/*.java' }.files
-        if (!stubSources.isEmpty()) {
-            jvmTestProject.exec {
-                commandLine(['javac', '-encoding', 'UTF-8', '-d', stubDir.absolutePath]
-                        + stubSources.collect { it.absolutePath })
+    description = 'Runs every zero-framework JVM self-test main class in an isolated JVM.'
+    dependsOn 'compileDebugUnitTestJavaWithJavac', compileSelfTestStubs
+    def testClasses = layout.buildDirectory.dir(
+            'intermediates/javac/debugUnitTest/compileDebugUnitTestJavaWithJavac/classes')
+    def mainClasses = layout.buildDirectory.dir(
+            'intermediates/javac/debug/compileDebugJavaWithJavac/classes')
+    classpath = files(selfTestStubs, testClasses, mainClasses, android.bootClasspath) + configurations.debugUnitTestRuntimeClasspath
+    mainClass = 'com.taotao.reading.SelfTestRunner'
+    systemProperty 'file.encoding', 'UTF-8'
+    systemProperty 'testdata.dir', rootProject.file('testdata').absolutePath
+    systemProperty 'selftest.workdir', rootProject.projectDir.absolutePath
+    systemProperty 'selftest.classes', testClasses.get().asFile.absolutePath
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'preReleaseBuild') {
+        task.doFirst {
+            if (!hasReleaseSigning) {
+                throw new GradleException('发布签名配置不完整，拒绝构建未签名 release')
             }
-        }
-        def testFiles = jvmTestProject.fileTree(jvmTestRoot) { include '**/*Test.java' }.files.sort { it.path }
-        if (testFiles.isEmpty()) {
-            throw new GradleException('runJvmTests: no *Test.java found under src/test/java')
-        }
-        def testClasses = jvmTestProject.tasks.named('compileDebugUnitTestJavaWithJavac').get().destinationDirectory.get().asFile
-        def mainClasses = jvmTestProject.tasks.named('compileDebugJavaWithJavac').get().destinationDirectory.get().asFile
-        def sdkDir = jvmTestSdkDirectory instanceof File ?
-                jvmTestSdkDirectory : jvmTestSdkDirectory.get().asFile
-        def androidJar = new File(sdkDir, "platforms/android-${jvmTestCompileSdk}/android.jar")
-        if (!androidJar.isFile()) {
-            throw new GradleException("runJvmTests: android.jar not found at ${androidJar}")
-        }
-        def cp = jvmTestProject.files(stubDir, testClasses, mainClasses, androidJar) +
-                jvmTestProject.configurations.named('debugUnitTestRuntimeClasspath').get()
-        def failures = []
-        testFiles.each { f ->
-            def cls = jvmTestRoot.toPath().relativize(f.toPath()).toString()
-                    .replace(File.separator, '.').replaceAll(/\.java$/, '')
-            println "RUN ${cls}"
-            def result = jvmTestProject.javaexec {
-                classpath = cp
-                mainClass = cls
-                workingDir = jvmTestRootDir
-                jvmArgs '-Dfile.encoding=UTF-8',
-                        "-Dtestdata.dir=${jvmTestDataDir.absolutePath}"
-                ignoreExitValue = true
-            }
-            if (result.exitValue != 0) {
-                failures.add("${cls} (exit ${result.exitValue})")
-            }
-        }
-        println "runJvmTests: executed ${testFiles.size()} test classes, ${failures.size()} failed"
-        if (!failures.isEmpty()) {
-            throw new GradleException("runJvmTests failures: ${failures.join(', ')}")
         }
     }
 }

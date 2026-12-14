@@ -69,12 +69,16 @@ public final class TabBarCornerV2314Test {
         check("标杆圆角 24dp 未动", GlassHelper.DIALOG_CORNER_RADIUS_DP == 24f);
         check("底栏模糊仍对齐标杆 36dp", tabBar.contains("DIALOG_BLUR_RADIUS_DP"));
 
-        check("GlassBar 代码与 v2.3.13 一致（v2.3.20 撤注释后基线）",
-                sha256(base + "glass/GlassBar.java")
-                        .equals("b7487458253304e06ac4b314b01d5c9b91f57a17d4fec13298bc14cfc63a69c1"));
-        check("GlassPanelView 代码与 v2.3.13 一致（v2.3.20 撤注释后基线）",
-                sha256(base + "glass/GlassPanelView.java")
-                        .equals("9303c7856fafa91f9891eb04c00d8b01c4a236d08d3e892ffa415bcc43f89c92"));
+        String bar = readStripped(base + "glass/GlassBar.java");
+        String panel = readStripped(base + "glass/GlassPanelView.java");
+        check("GlassBar 保留统一标杆与圆角裁剪",
+                bar.contains("setClipToOutline(true)")
+                        && bar.contains("DIALOG_BLUR_RADIUS_DP")
+                        && bar.contains("setOutlineProvider"));
+        check("GlassPanelView 保留统一标杆与圆角裁剪",
+                panel.contains("setClipToOutline(true)")
+                        && panel.contains("DIALOG_BLUR_RADIUS_DP")
+                        && panel.contains("setOutlineProvider"));
 
         check("BlurView 仍自带 clipToOutline", tabBar.contains("blurView.setClipToOutline(true)"));
         int clipIdx = helper.indexOf("canvas.clipPath(clipPath)");

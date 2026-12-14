@@ -153,9 +153,9 @@ $cacheDir = Join-Path $projectRoot ".build\cache"
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 $dependencies = @(
     @{
-        Name = "jsoup-1.18.3.jar"
-        Url = "https://repo1.maven.org/maven2/org/jsoup/jsoup/1.18.3/jsoup-1.18.3.jar"
-        Sha256 = "5BE1CCD3228AE5FD6EED1BD6D827BAC2BC65B91C20E9957D16EA65F739F15302"
+        Name = "jsoup-1.24.1.jar"
+        Url = "https://repo1.maven.org/maven2/org/jsoup/jsoup/1.24.1/jsoup-1.24.1.jar"
+        Sha256 = "FABBB4AAF7FB5340AED0613826ECD110427999D765D8E0367CEDDE2950D7097C"
     },
     @{
         Name = "JsoupXpath-2.5.3.jar"
@@ -163,9 +163,9 @@ $dependencies = @(
         Sha256 = "1BCD0643910663A6EB0E506803011B9145B5192B8905B1522AB07D0702CE394A"
     },
     @{
-        Name = "commons-lang3-3.12.0.jar"
-        Url = "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.12.0/commons-lang3-3.12.0.jar"
-        Sha256 = "D919D904486C037F8D193412DA0C92E22A9FA24230B9D67A57855C5C31C7E94E"
+        Name = "commons-lang3-3.18.0.jar"
+        Url = "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.18.0/commons-lang3-3.18.0.jar"
+        Sha256 = "4EEEAE8D20C078ABB64B015EC158ADD383AC581571CDDC45C68F0C9AE0230720"
     },
     @{
         Name = "antlr4-runtime-4.7.2.jar"
@@ -183,9 +183,9 @@ $dependencies = @(
         Sha256 = "C214958B07816CB4412B30C7BDBD4308FFDC6BA2A83767B8F3A9229CBD9274D6"
     },
     @{
-        Name = "rhino-1.7.15.jar"
-        Url = "https://repo1.maven.org/maven2/org/mozilla/rhino/1.7.15/rhino-1.7.15.jar"
-        Sha256 = "2427FDCBC149CA0A25CCFBB7C71B01F39AD42708773A47816CD2342861766B63"
+        Name = "rhino-1.7.15.1.jar"
+        Url = "https://repo1.maven.org/maven2/org/mozilla/rhino/1.7.15.1/rhino-1.7.15.1.jar"
+        Sha256 = "F3520A0E2E22D550F1216A456BE233EB5385BF08E3219407DECE7A16369EB38F"
     }
 )
 
@@ -362,34 +362,21 @@ if (-not $SkipBuild) {
     $hasReleaseSigning = $releaseStore -and $releaseStorePassword `
         -and $releaseKeyAlias -and $releaseKeyPassword
     $apk = Join-Path $projectRoot "TaotaoReading.apk"
-    if ($hasReleaseSigning) {
-        if (-not (Test-Path -LiteralPath $releaseStore)) {
-            Fail "发布密钥不存在：$releaseStore"
-        }
-        $env:TAOTAO_STORE_PASSWORD = $releaseStorePassword
-        $env:TAOTAO_KEY_PASSWORD = $releaseKeyPassword
-        try {
-            & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $releaseStore `
-                --ks-pass env:TAOTAO_STORE_PASSWORD --ks-key-alias $releaseKeyAlias `
-                --key-pass env:TAOTAO_KEY_PASSWORD --out $apk $alignedApk
-        } finally {
-            Remove-Item Env:TAOTAO_STORE_PASSWORD -ErrorAction SilentlyContinue
-            Remove-Item Env:TAOTAO_KEY_PASSWORD -ErrorAction SilentlyContinue
-        }
-    } else {
-        $signingDir = Join-Path $env:LOCALAPPDATA "TaotaoReading"
-        New-Item -ItemType Directory -Force -Path $signingDir | Out-Null
-        $keystore = Join-Path $signingDir "taotao-debug.keystore"
-        if (-not (Test-Path -LiteralPath $keystore)) {
-            & $keytool.Source -genkeypair -keystore $keystore -storepass android `
-                -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 `
-                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            if ($LASTEXITCODE -ne 0) {
-                Fail "创建调试签名失败"
-            }
-        }
-        & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $keystore `
-            --ks-pass pass:android --key-pass pass:android --out $apk $alignedApk
+    if (-not $hasReleaseSigning) {
+        Fail "缺少发布签名配置（local.properties 需完整 taotao.storeFile/storePassword/keyAlias/keyPassword）；禁止退回 Debug 身份"
+    }
+    if (-not (Test-Path -LiteralPath $releaseStore)) {
+        Fail "发布密钥不存在：$releaseStore"
+    }
+    $env:TAOTAO_STORE_PASSWORD = $releaseStorePassword
+    $env:TAOTAO_KEY_PASSWORD = $releaseKeyPassword
+    try {
+        & (Join-Path $buildTools.FullName "apksigner.bat") sign -ks $releaseStore `
+            --ks-pass env:TAOTAO_STORE_PASSWORD --ks-key-alias $releaseKeyAlias `
+            --key-pass env:TAOTAO_KEY_PASSWORD --out $apk $alignedApk
+    } finally {
+        Remove-Item Env:TAOTAO_STORE_PASSWORD -ErrorAction SilentlyContinue
+        Remove-Item Env:TAOTAO_KEY_PASSWORD -ErrorAction SilentlyContinue
     }
     if ($LASTEXITCODE -ne 0) {
         Fail "APK 签名失败"
