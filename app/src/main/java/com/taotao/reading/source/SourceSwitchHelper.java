@@ -174,6 +174,8 @@ public final class SourceSwitchHelper {
         dst.totalChapters = src.totalChapters;
         dst.lastChapterIndex = src.lastChapterIndex;
         dst.lastReadOffset = src.lastReadOffset;
+        dst.lastReadAnchor = src.lastReadAnchor;
+        dst.localKind = src.localKind;
         dst.type = src.type;
         dst.lastReadTime = src.lastReadTime;
         dst.addTime = src.addTime;

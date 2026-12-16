@@ -590,23 +590,48 @@ public final class ComicImageLoader {
 
     private static byte[] fetchBytesAttempt(String url, CharsetDecider.UrlOptions opt,
                                             boolean relaxSsl) throws Exception {
-        HttpURLConnection conn = null;
-        InputStream in = null;
-        try {
-            conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(url)).openConnection();
-            if (relaxSsl) Http.relaxSsl(conn);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
-            for (Map.Entry<String, String> e : opt.headers.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null) {
-                    conn.setRequestProperty(e.getKey(), e.getValue());
+        String curUrl = url;
+        java.util.Map<String, String> curHeaders =
+                new java.util.LinkedHashMap<String, String>(opt.headers);
+        for (int hop = 0; ; hop++) {
+            com.taotao.reading.util.SsrfGuard.checkUrl(curUrl);
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(curUrl))
+                        .openConnection();
+                if (relaxSsl) Http.relaxSsl(conn);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
+                for (Map.Entry<String, String> e : curHeaders.entrySet()) {
+                    if (e.getKey() != null && e.getValue() != null) {
+                        conn.setRequestProperty(e.getKey(), e.getValue());
+                    }
                 }
-            }
-            if (conn.getResponseCode() / 100 != 2) {
-                return null;
-            }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303
+                        || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty() || hop >= 5) {
+                        return null;
+                    }
+                    String nextUrl = new URL(new URL(curUrl), location.trim())
+                            .toExternalForm();
+                    if (!nextUrl.startsWith("http://")
+                            && !nextUrl.startsWith("https://")) {
+                        return null;
+                    }
+                    if (!Http.sameOrigin(curUrl, nextUrl)) {
+                        curHeaders.keySet().removeIf(Http::isCredentialHeader);
+                    }
+                    curUrl = nextUrl;
+                    continue;
+                }
+                if (code / 100 != 2) {
+                    return null;
+                }
             in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
@@ -624,15 +649,16 @@ public final class ComicImageLoader {
                 bos.write(buf, 0, n);
             }
             return bos.toByteArray();
-        } finally {
-            if (in != null) {
-                try {
-                    in.close();
-                } catch (Exception ignored) {
+            } finally {
+                if (in != null) {
+                    try {
+                        in.close();
+                    } catch (Exception ignored) {
+                    }
                 }
-            }
-            if (conn != null) {
-                conn.disconnect();
+                if (conn != null) {
+                    conn.disconnect();
+                }
             }
         }
     }

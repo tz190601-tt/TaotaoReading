@@ -101,6 +101,8 @@ public class ReaderActivity extends Activity {
     private int chapterIndex = 0;
     private LocalTextStore localText;
     private String currentChapterText = "";
+    private String pendingResumeAnchor;
+    private int pendingResumeChapter = -1;
     private boolean asyncPaginatePending;
 
     BlurTarget blurTarget;
@@ -423,16 +425,19 @@ public class ReaderActivity extends Activity {
         botIn.addView(progressSeek, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView prevB = btn("上一章"), tocB = btn("目录"), setB = btn("设置"), nextB = btn("下一章"), changeB = btn("换源"), dlB = btn("下载"), ttsB = btn("朗读");
+        TextView prevB = btn("上一章"), tocB = btn("目录"), overviewB = btn("速览"), setB = btn("设置"), nextB = btn("下一章"), changeB = btn("换源"), dlB = btn("下载"), ttsB = btn("朗读");
+        overviewB.setVisibility(book != null && book.isEpubLocal()
+                ? View.VISIBLE : View.GONE);
         prevB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { prevChapter(false); } });
         nextB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { nextChapter(); } });
         tocB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showToc(); } });
+        overviewB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openOverview(); } });
         setB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showSettings(); } });
         changeB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onChangeSourceClicked(); } });
         dlB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { onDownloadClicked(); } });
         ttsB.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startReading(); } });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(setB, lp); row.addView(nextB, lp); row.addView(changeB, lp); row.addView(dlB, lp); row.addView(ttsB, lp);
+        row.addView(prevB, lp); row.addView(tocB, lp); row.addView(overviewB, lp); row.addView(setB, lp); row.addView(nextB, lp); row.addView(changeB, lp); row.addView(dlB, lp); row.addView(ttsB, lp);
         botIn.addView(row);
         bottomBar.addView(botIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
@@ -591,6 +596,8 @@ public class ReaderActivity extends Activity {
         chapterIndex = Math.max(0, book.lastChapterIndex);
         final int resumeChapter = chapterIndex;
         final int resumeOffset = Math.max(0, book.lastReadOffset);
+        pendingResumeAnchor = book.lastReadAnchor;
+        pendingResumeChapter = resumeChapter;
         setLoading(true);
         App.io().execute(new Runnable() {
             @Override public void run() {
@@ -626,6 +633,10 @@ public class ReaderActivity extends Activity {
                             chapters = fl;
                             if (chapters.isEmpty()) { showError("没有可读章节"); return; }
                             chapterIndex = Math.min(resumeChapter, chapters.size() - 1);
+                            if (chapterIndex != pendingResumeChapter) {
+                                pendingResumeAnchor = null;
+                                pendingResumeChapter = -1;
+                            }
                             loadChapter(chapterIndex, resumeOffset);
                         }
                     });
@@ -819,6 +830,11 @@ public class ReaderActivity extends Activity {
     private void showChapter(String txt, Chapter ch, int startOffset) {
         errorBox.setVisibility(View.GONE);
         currentChapterText = txt;
+        if (pendingResumeAnchor != null && ch.index == pendingResumeChapter) {
+            startOffset = PositionAnchor.resolve(txt, startOffset, pendingResumeAnchor);
+            pendingResumeAnchor = null;
+            pendingResumeChapter = -1;
+        }
         readerView.setChapterTitle(ch.title == null ? "" : ch.title);
         readerView.setContent(txt, settings, Math.max(0, startOffset));
         asyncPaginatePending = readerView.isPaginating();
@@ -959,10 +975,14 @@ public class ReaderActivity extends Activity {
         if (readerView != null && readerView.isPaginating()) return;
         final int ci = chapterIndex;
         final int off = readerView.getCurrentPageStartOffset();
+        final String anchor = PositionAnchor.extract(currentChapterText, off);
+        book.lastChapterIndex = ci;
+        book.lastReadOffset = off;
+        book.lastReadAnchor = anchor;
 
         progressSaver.submit(new Runnable() {
             @Override public void run() {
-                try { bookDao.updateProgress(bookId, ci, off); } catch (Exception ignored) {}
+                try { bookDao.updateProgress(bookId, ci, off, anchor); } catch (Exception ignored) {}
             }
         });
     }
@@ -1232,6 +1252,34 @@ public class ReaderActivity extends Activity {
         return com.taotao.reading.util.FriendlyError.of(e);
     }
 
+    private static final int REQUEST_OVERVIEW = 4101;
+
+    private void openOverview() {
+        if (book == null || !book.isEpubLocal()) return;
+        saveProgress();
+        android.content.Intent intent = new android.content.Intent(
+                this, ChapterOverviewActivity.class);
+        intent.putExtra(ChapterOverviewActivity.EXTRA_BOOK_ID, bookId);
+        intent.putExtra(ChapterOverviewActivity.EXTRA_CURRENT_CHAPTER, chapterIndex);
+        startActivityForResult(intent, REQUEST_OVERVIEW);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode,
+                                    android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_OVERVIEW && resultCode == RESULT_OK && data != null) {
+            int target = data.getIntExtra(
+                    ChapterOverviewActivity.EXTRA_CHAPTER_INDEX, -1);
+            if (target >= 0 && target < chapters.size()) {
+                if (menuVisible) setMenuVisible(false);
+                pendingResumeAnchor = null;
+                pendingResumeChapter = -1;
+                loadChapter(target, 0);
+            }
+        }
+    }
+
     private void showToc() {
         if (chapters.isEmpty()) return;
         ListView lv = new ListView(this);
@@ -1373,6 +1421,8 @@ public class ReaderActivity extends Activity {
         final Book curBook = book;
         final List<Chapter> curChapters = chapters;
         final int curIndex = chapterIndex;
+        final String switchAnchor = PositionAnchor.extract(currentChapterText,
+                readerView == null ? 0 : readerView.getCurrentPageStartOffset());
         App.io().execute(new Runnable() {
             @Override public void run() {
                 try {
@@ -1385,6 +1435,8 @@ public class ReaderActivity extends Activity {
                             book = r.book;
                             chapters = r.chapters;
                             if (menuVisible) setMenuVisible(false);
+                            pendingResumeAnchor = switchAnchor;
+                            pendingResumeChapter = r.map.index;
                             loadChapter(r.map.index, 0);
                             String tip = "已换源到 " + r.sourceName;
                             if (r.map.exact) tip += "，已定位到相同章节";

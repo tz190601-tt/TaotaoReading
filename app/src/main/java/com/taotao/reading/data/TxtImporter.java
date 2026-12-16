@@ -103,6 +103,10 @@ public final class TxtImporter {
         Context app = ctx.getApplicationContext();
 
         byte[] bytes = IoFiles.readAllBytes(app, uri, MAX_BYTES);
+        if (bytes.length > Math.max(4L * 1024 * 1024,
+                Runtime.getRuntime().maxMemory() / 6)) {
+            throw new Exception("文件过大，超过本机内存预算");
+        }
 
         Decoded decoded = decode(bytes);
         String text = decoded.text.replace("\r\n", "\n").replace("\r", "\n");
@@ -111,78 +115,60 @@ public final class TxtImporter {
             throw new Exception("文件内容为空");
         }
 
+        List<ChapterSplitter.Part> parts = ChapterSplitter.split(text);
+        List<Chapter> chapters = new ArrayList<Chapter>();
+        if (parts != null) {
+            for (int i = 0; i < parts.size(); i++) {
+                ChapterSplitter.Part p = parts.get(i);
+                Chapter ch = new Chapter();
+                ch.index = i;
+                ch.title = p.title;
+                ch.url = null;
+                ch.startOffset = p.start;
+                ch.endOffset = p.end;
+                chapters.add(ch);
+            }
+        }
+
         BookDao dao = new BookDao(app);
         Book book = new Book();
         book.name = stripExtension(displayName);
         book.type = 0;
+        book.localKind = Book.LOCAL_KIND_TXT;
         book.charset = decoded.charsetName;
         long now = System.currentTimeMillis();
         book.addTime = now;
         book.lastReadTime = now;
-        long id = dao.insert(book);
-        if (id <= 0) {
-            throw new Exception("插入书籍记录失败");
+        book.totalChapters = chapters.size();
+        if (!chapters.isEmpty()) {
+            book.lastChapterTitle = chapters.get(0).title;
         }
-        book.id = id;
 
-        File outFile = null;
+        File dir = new File(app.getFilesDir(), "books");
+        File outFile = new File(dir, "book_" + ImportFiles.newToken() + ".txt");
+        book.localPath = outFile.getAbsolutePath();
+
+        long id = -1;
         try {
-
-            File dir = new File(app.getFilesDir(), "books");
-            if (!dir.exists() && !dir.mkdirs()) {
-                throw new Exception("无法创建书籍目录: " + dir);
+            ImportFiles.writeTemp(outFile, text.getBytes(StandardCharsets.UTF_8));
+            id = dao.insertImported(book, chapters);
+            if (id <= 0) {
+                throw new Exception("插入书籍记录失败");
             }
-            outFile = new File(dir, "book_" + id + ".txt");
-            FileOutputStream fos = new FileOutputStream(outFile);
-            try {
-                fos.write(text.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-            } finally {
-                fos.close();
-            }
-
-            List<ChapterSplitter.Part> parts = ChapterSplitter.split(text);
-            List<Chapter> chapters = new ArrayList<Chapter>();
-            if (parts != null) {
-                for (int i = 0; i < parts.size(); i++) {
-                    ChapterSplitter.Part p = parts.get(i);
-                    Chapter ch = new Chapter();
-                    ch.bookId = id;
-                    ch.index = i;
-                    ch.title = p.title;
-                    ch.url = null;
-                    ch.startOffset = p.start;
-                    ch.endOffset = p.end;
-                    chapters.add(ch);
-                }
-            }
-            if (!dao.saveChapters(id, chapters)) {
-
-                throw new Exception("保存章节失败");
-            }
-
-            book.localPath = outFile.getAbsolutePath();
-            book.totalChapters = chapters.size();
-            if (!chapters.isEmpty()) {
-                book.lastChapterTitle = chapters.get(0).title;
-            }
-            book.addTime = now;
-            book.lastReadTime = System.currentTimeMillis();
-            if (!dao.update(book)) {
-                throw new Exception("回填书籍信息失败");
+            book.id = id;
+            if (!ImportFiles.commit(outFile)) {
+                throw new Exception("书籍文件落位失败");
             }
             return book;
         } catch (Throwable e) {
+            if (id > 0) {
+                try {
+                    dao.delete(id);
+                } catch (Throwable ignored) {
 
-            try {
-                dao.delete(id);
-            } catch (Throwable ignored) {
-
+                }
             }
-            if (outFile != null && outFile.exists()) {
-
-                outFile.delete();
-            }
+            ImportFiles.discard(outFile);
             if (e instanceof Error) throw (Error) e;
             throw (Exception) e;
         }

@@ -63,6 +63,7 @@ public class SourceLoginActivity extends Activity {
         initCookieStore(this);
         sourceKey = getIntent().getStringExtra(EXTRA_SOURCE_KEY);
         if (sourceKey == null) sourceKey = "";
+        com.taotao.reading.source.LoginGate.begin(sourceKey);
         String sourceName = getIntent().getStringExtra(EXTRA_SOURCE_NAME);
         loginUrl = getIntent().getStringExtra(EXTRA_LOGIN_URL);
         if (loginUrl == null) loginUrl = "";
@@ -185,6 +186,15 @@ public class SourceLoginActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        syncCookies();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.removeAllCookies(null);
+            cm.flush();
+        } catch (Exception ignored) {
+
+        }
+        com.taotao.reading.source.LoginGate.end();
         if (webView != null) {
             webView.destroy();
             webView = null;

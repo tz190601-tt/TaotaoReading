@@ -277,7 +277,7 @@ public final class Http {
         }
     }
 
-    static boolean isCredentialHeader(String name) {
+    public static boolean isCredentialHeader(String name) {
         if (name == null) return false;
         String n = name.trim().toLowerCase(Locale.ROOT);
         return n.equals("cookie") || n.equals("authorization")
@@ -287,7 +287,7 @@ public final class Http {
                 || n.contains("apikey");
     }
 
-    static boolean sameOrigin(String a, String b) {
+    public static boolean sameOrigin(String a, String b) {
         try {
             URL ua = new URL(a);
             URL ub = new URL(b);
@@ -331,6 +331,7 @@ public final class Http {
         return !m.contains("响应体超过上限") && !m.contains("响应读取总时长超时")
                 && !m.contains("请求总时长超时")
                 && !m.contains("不支持的 URL 协议") && !m.contains("URL 为空")
+                && !m.contains("拒绝访问内网地址") && !m.contains("域名解析失败")
                 && !m.contains("严格通道只允许 https");
     }
 
@@ -382,6 +383,7 @@ public final class Http {
                 }
                 hopTimeout = (int) Math.max(1L, Math.min((long) timeoutMs, remain));
             }
+            SsrfGuard.checkUrl(curUrl);
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();

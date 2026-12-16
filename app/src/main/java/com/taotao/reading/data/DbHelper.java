@@ -12,7 +12,7 @@ import java.io.File;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 6;
+    public static final int DB_VERSION = 7;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -30,6 +30,8 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "last_chapter_title TEXT,"
                     + "last_chapter_index INTEGER DEFAULT 0,"
                     + "last_read_offset INTEGER DEFAULT 0,"
+                    + "last_read_anchor TEXT DEFAULT '',"
+                    + "local_kind INTEGER DEFAULT 0,"
                     + "last_read_time INTEGER DEFAULT 0,"
                     + "add_time INTEGER DEFAULT 0,"
                     + "type INTEGER DEFAULT 0)";
@@ -207,6 +209,11 @@ public class DbHelper extends SQLiteOpenHelper {
         if (oldVersion < 6) {
 
             db.execSQL(SQL_READING_TIME);
+        }
+        if (oldVersion < 7) {
+
+            addColumnIfMissing(db, "books", "last_read_anchor", "TEXT DEFAULT ''");
+            addColumnIfMissing(db, "books", "local_kind", "INTEGER DEFAULT 0");
         }
     }
 

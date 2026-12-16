@@ -264,12 +264,58 @@ public class BookDao {
         }
     }
 
+    public long insertImported(Book book, List<Chapter> chapters) {
+        if (book == null) {
+            return -1;
+        }
+        synchronized (LOCK) {
+            SQLiteDatabase d = null;
+            try {
+                d = db();
+                d.beginTransaction();
+                long id = d.insert("books", null, toValues(book));
+                if (id <= 0) {
+                    return -1;
+                }
+                if (chapters != null) {
+                    for (Chapter ch : chapters) {
+                        ContentValues v = new ContentValues();
+                        v.put("book_id", id);
+                        v.put("idx", ch.index);
+                        v.put("title", ch.title);
+                        v.put("url", ch.url);
+                        v.put("start_offset", ch.startOffset);
+                        v.put("end_offset", ch.endOffset);
+                        if (d.insert("chapters", null, v) < 0) {
+                            return -1;
+                        }
+                    }
+                }
+                d.setTransactionSuccessful();
+                return id;
+            } catch (Exception e) {
+                return -1;
+            } finally {
+                if (d != null && d.inTransaction()) {
+                    d.endTransaction();
+                }
+            }
+        }
+    }
+
     public void updateProgress(long bookId, int chapterIndex, int offset) {
+        updateProgress(bookId, chapterIndex, offset, null);
+    }
+
+    public void updateProgress(long bookId, int chapterIndex, int offset, String anchor) {
         synchronized (LOCK) {
             try {
                 ContentValues v = new ContentValues();
                 v.put("last_chapter_index", chapterIndex);
                 v.put("last_read_offset", offset);
+                if (anchor != null) {
+                    v.put("last_read_anchor", anchor);
+                }
                 v.put("last_read_time", System.currentTimeMillis());
                 db().update("books", v, "id=?",
                         new String[]{String.valueOf(bookId)});
@@ -389,6 +435,8 @@ public class BookDao {
         v.put("last_chapter_title", b.lastChapterTitle);
         v.put("last_chapter_index", b.lastChapterIndex);
         v.put("last_read_offset", b.lastReadOffset);
+        v.put("last_read_anchor", b.lastReadAnchor == null ? "" : b.lastReadAnchor);
+        v.put("local_kind", b.localKind);
         v.put("last_read_time", b.lastReadTime);
         v.put("add_time", b.addTime);
         v.put("type", b.type);
@@ -411,6 +459,8 @@ public class BookDao {
         b.lastChapterTitle = getString(c, "last_chapter_title");
         b.lastChapterIndex = getInt(c, "last_chapter_index");
         b.lastReadOffset = getInt(c, "last_read_offset");
+        b.lastReadAnchor = getString(c, "last_read_anchor");
+        b.localKind = getInt(c, "local_kind");
         b.lastReadTime = getLong(c, "last_read_time");
         b.addTime = getLong(c, "add_time");
         b.type = getInt(c, "type");

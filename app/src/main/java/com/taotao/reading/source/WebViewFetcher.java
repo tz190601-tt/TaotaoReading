@@ -137,11 +137,13 @@ public final class WebViewFetcher {
                                        int timeoutMs, String sourceKey) {
         if (url == null || url.trim().isEmpty()) return null;
         synchronized (COOKIE_SESSION_LOCK) {
-            if (!clearWebViewCookies()) return new Outcome(null, "cookiefail");
+            if (LoginGate.shouldRefuse(url)) return new Outcome(null, "loginbusy");
+            boolean skipClear = LoginGate.shouldSkipGlobalClear();
+            if (!skipClear && !clearWebViewCookies()) return new Outcome(null, "cookiefail");
             try {
                 return fetchOutcomeLocked(url, headers, timeoutMs, sourceKey);
             } finally {
-                clearWebViewCookies();
+                if (!skipClear) clearWebViewCookies();
             }
         }
     }
@@ -153,6 +155,11 @@ public final class WebViewFetcher {
         }
         if (!isHttpUrl(url)) {
             return new Outcome(null, "scheme");
+        }
+        try {
+            com.taotao.reading.util.SsrfGuard.checkUrl(url.trim());
+        } catch (Exception e) {
+            return new Outcome(null, "ssrf");
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             throw new IllegalStateException(
@@ -540,12 +547,16 @@ public final class WebViewFetcher {
                                          String captureRegex, final int mode,
                                          int timeoutMs, final String sourceKey) {
         synchronized (COOKIE_SESSION_LOCK) {
-            if (!clearWebViewCookies()) return new JsOutcome(null, null, "cookiefail");
+            if (url != null && LoginGate.shouldRefuse(url)) {
+                return new JsOutcome(null, null, "loginbusy");
+            }
+            boolean skipClear = LoginGate.shouldSkipGlobalClear();
+            if (!skipClear && !clearWebViewCookies()) return new JsOutcome(null, null, "cookiefail");
             try {
                 return runInWebViewLocked(html, url, headers, js, captureRegex, mode,
                         timeoutMs, sourceKey);
             } finally {
-                clearWebViewCookies();
+                if (!skipClear) clearWebViewCookies();
             }
         }
     }
@@ -561,6 +572,13 @@ public final class WebViewFetcher {
         }
         if (hasUrl && !isHttpUrl(url)) {
             return new JsOutcome(null, null, "scheme");
+        }
+        if (hasUrl) {
+            try {
+                com.taotao.reading.util.SsrfGuard.checkUrl(url.trim());
+            } catch (Exception e) {
+                return new JsOutcome(null, null, "ssrf");
+            }
         }
         final Pattern pattern = compileCapture(captureRegex);
         if (captureRegex != null && !captureRegex.isEmpty() && pattern == null) {

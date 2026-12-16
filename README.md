@@ -5,7 +5,7 @@
 涛涛的专属 Android 阅读软件（Java + 原生 View 自绘，无 AndroidX）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.29`（versionCode 83），主线分支 `main`
+- 当前版本：`2.3.31`（versionCode 86），主线分支 `main`
 
 ## 下载
 
@@ -26,17 +26,17 @@
 
 ## 最近更新
 
+- v2.3.31：EPUB 章节速览卡片、阅读位置引文双锚定、登录会话隔离与内网地址防护
+- v2.3.30：DSH 全项目加固（Cookie 隔离、下载代次校验、目录真重试、漫画切话回章首）
 - v2.3.29：应用图标换用 Gemini 优化版「浪花+页角玻璃拟态」
-- v2.3.28：新增阅读时长记录（书架入口条 + 统计页 + 诚实计时）
-- v2.3.27：GL 页图缓存释放、净化规则导入写入失败计数
 
 全部版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 构建
 
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35；minSdk 26 / targetSdk 35
-- Windows 下运行 `.\build.ps1`：先跑 95 类 JVM 自测，再生成 `TaotaoReading.apk`；`-SkipTests` 只构建，`-SkipBuild` 只自测
-- Linux 下运行 `./build-manual.sh`：需 `ANDROID_HOME` 与 `TAOTAO_STORE_FILE/TAOTAO_STORE_PASSWORD/TAOTAO_KEY_ALIAS/TAOTAO_KEY_PASSWORD`，版本号从 AndroidManifest 读取，先跑 95 类 JVM 自测，再生成发布签名 `TaotaoReading-v<版本>.apk`
+- Windows 下运行 `.\build.ps1`：先跑 JVM 自测，再生成 `TaotaoReading.apk`；`-SkipTests` 只构建，`-SkipBuild` 只自测
+- Linux 下运行 `./build-manual.sh`：需 `ANDROID_HOME` 与 `TAOTAO_STORE_FILE/TAOTAO_STORE_PASSWORD/TAOTAO_KEY_ALIAS/TAOTAO_KEY_PASSWORD`，版本号从 AndroidManifest 读取，先跑 JVM 自测，再生成发布签名 `TaotaoReading-v<版本>.apk`
 - 依赖由构建脚本从 Maven Central 下载固定版本到 `.build/cache/` 并做 SHA-256 校验，不向仓库提交 jar
 - Android Studio 可直接使用仓库内 Gradle Wrapper（`.\gradlew.bat :app:assembleDebug`）
 

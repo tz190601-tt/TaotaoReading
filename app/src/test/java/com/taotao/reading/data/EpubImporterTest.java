@@ -150,6 +150,27 @@ public class EpubImporterTest {
         check("缺 container 异常原因明确",
                 noContainerMsg != null && noContainerMsg.contains("container.xml"));
 
+        check("unpackedBudget 小内存下限",
+                EpubImporter.unpackedBudget(12L * 1024 * 1024) == 4L * 1024 * 1024);
+        check("unpackedBudget 大内存封顶 100MB",
+                EpubImporter.unpackedBudget(4L * 1024 * 1024 * 1024) == 100L * 1024 * 1024);
+        check("domNodeBudget 下限 10000",
+                EpubImporter.domNodeBudget(16L * 1024 * 1024) == 10000);
+        check("domNodeBudget 封顶 400000",
+                EpubImporter.domNodeBudget(4L * 1024 * 1024 * 1024) == 400000);
+        check("textCharsBudget 封顶 64M",
+                EpubImporter.textCharsBudget(4L * 1024 * 1024 * 1024) == 64L * 1024 * 1024);
+
+        String nodeMsg = catchMessageBudget(buildNodeSpamEpub(), 16L * 1024 * 1024);
+        check("节点超预算抛异常", nodeMsg != null);
+        check("节点超预算原因明确",
+                nodeMsg != null && nodeMsg.contains("解析预算"));
+
+        String unpackedMsg = catchMessageBudget(buildFatEpub(), 12L * 1024 * 1024);
+        check("解包超预算抛异常", unpackedMsg != null);
+        check("解包超预算原因明确",
+                unpackedMsg != null && unpackedMsg.contains("内存预算"));
+
         epubFile.delete();
 
         tmpDir.delete();
@@ -227,6 +248,60 @@ public class EpubImporterTest {
         } catch (Exception e) {
             return e.getMessage() == null ? "" : e.getMessage();
         }
+    }
+
+    private static String catchMessageBudget(byte[] bytes, long maxMemory) {
+        try {
+            EpubImporter.parse(bytes, maxMemory);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() == null ? "" : e.getMessage();
+        }
+    }
+
+    private static byte[] buildNodeSpamEpub() throws Exception {
+        StringBuilder body = new StringBuilder();
+        body.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+                .append("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>spam</title></head><body>");
+        for (int i = 0; i < 12000; i++) {
+            body.append("<span>字</span>");
+        }
+        body.append("</body></html>");
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ZipOutputStream zos = new ZipOutputStream(baos);
+        try {
+            putStored(zos, "mimetype", "application/epub+zip".getBytes(StandardCharsets.UTF_8));
+            put(zos, "META-INF/container.xml", CONTAINER_XML);
+            put(zos, "OEBPS/content.opf", OPF);
+            put(zos, "OEBPS/toc.ncx", NCX);
+            put(zos, "OEBPS/ch1.xhtml", body.toString());
+            put(zos, "OEBPS/ch2.xhtml", CH2);
+        } finally {
+            zos.close();
+        }
+        return baos.toByteArray();
+    }
+
+    private static byte[] buildFatEpub() throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ZipOutputStream zos = new ZipOutputStream(baos);
+        try {
+            putStored(zos, "mimetype", "application/epub+zip".getBytes(StandardCharsets.UTF_8));
+            put(zos, "META-INF/container.xml", CONTAINER_XML);
+            put(zos, "OEBPS/content.opf", OPF);
+            put(zos, "OEBPS/toc.ncx", NCX);
+            put(zos, "OEBPS/ch1.xhtml", CH1);
+            put(zos, "OEBPS/ch2.xhtml", CH2);
+            zos.putNextEntry(new ZipEntry("OEBPS/images/cover.jpg"));
+            byte[] zeros = new byte[64 * 1024];
+            for (int i = 0; i < 80; i++) {
+                zos.write(zeros);
+            }
+            zos.closeEntry();
+        } finally {
+            zos.close();
+        }
+        return baos.toByteArray();
     }
 
     private static void check(String label, boolean ok) {

@@ -39,6 +39,25 @@ public final class EpubImporter {
 
     private static final int MAX_SPINE_ITEMS = 10000;
     private static final long MAX_CHAPTER_TEXT_CHARS = 64L * 1024 * 1024;
+    private static final int MAX_CHAPTER_XHTML_BYTES = 16 * 1024 * 1024;
+
+    static long unpackedBudget(long maxMemory) {
+        return Math.max(4L * 1024 * 1024,
+                Math.min(MAX_UNPACKED_TOTAL, maxMemory / 3));
+    }
+
+    static long textCharsBudget(long maxMemory) {
+        return Math.max(1024L * 1024,
+                Math.min(MAX_CHAPTER_TEXT_CHARS, maxMemory / 8));
+    }
+
+    static int domNodeBudget(long maxMemory) {
+        long v = maxMemory / 2048;
+        if (v < 10000) {
+            return 10000;
+        }
+        return v > 400000 ? 400000 : (int) v;
+    }
 
     private static final Set<String> BLOCK_TAGS = new HashSet<>(Arrays.asList(
             "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -82,11 +101,15 @@ public final class EpubImporter {
     }
 
     public static ParsedBook parse(byte[] epubBytes) throws Exception {
+        return parse(epubBytes, Runtime.getRuntime().maxMemory());
+    }
+
+    static ParsedBook parse(byte[] epubBytes, long maxMemory) throws Exception {
         if (epubBytes == null || epubBytes.length == 0) {
             throw new Exception("EPUB 文件损坏：文件为空");
         }
 
-        Map<String, byte[]> entries = readZipEntries(epubBytes);
+        Map<String, byte[]> entries = readZipEntries(epubBytes, unpackedBudget(maxMemory));
 
         if (entries.containsKey("META-INF/encryption.xml")) {
             throw new Exception("EPUB 已加密（DRM），无法导入");
@@ -164,14 +187,22 @@ public final class EpubImporter {
             if (mi == null || !isHtmlType(mi.mediaType)) {
                 continue;
             }
-            byte[] xhtml = entries.get(mi.path);
+            byte[] xhtml = entries.remove(mi.path);
             if (xhtml == null) {
                 continue;
+            }
+            if (xhtml.length > MAX_CHAPTER_XHTML_BYTES) {
+                throw new Exception("EPUB 单章内容过大，超过 16MB 上限");
             }
             chapterNo++;
             Document doc = Jsoup.parse(new ByteArrayInputStream(xhtml), null, "");
             Element body = doc.body() != null ? doc.body() : doc;
-            String text = htmlToText(body);
+            String text;
+            try {
+                text = htmlToText(body, domNodeBudget(maxMemory));
+            } catch (IllegalStateException e) {
+                throw new Exception("EPUB 章节结构过于复杂，超过解析预算");
+            }
             String title = tocTitles.get(mi.path);
             if (title == null || title.trim().isEmpty()) {
                 title = doc.title();
@@ -184,8 +215,8 @@ public final class EpubImporter {
                 title = "第" + chapterNo + "章";
             }
             totalTextChars += text == null ? 0 : text.length();
-            if (totalTextChars > MAX_CHAPTER_TEXT_CHARS) {
-                throw new Exception("EPUB 正文过大，超过上限");
+            if (totalTextChars > textCharsBudget(maxMemory)) {
+                throw new Exception("EPUB 正文过大，超过本机内存预算");
             }
             result.chapters.add(new ChapterText(title.trim(),
                     text == null ? "" : text));
@@ -196,7 +227,8 @@ public final class EpubImporter {
         return result;
     }
 
-    private static Map<String, byte[]> readZipEntries(byte[] bytes) throws Exception {
+    private static Map<String, byte[]> readZipEntries(byte[] bytes, long unpackedLimit)
+            throws Exception {
         Map<String, byte[]> entries = new LinkedHashMap<String, byte[]>();
         ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(bytes));
         try {
@@ -216,8 +248,8 @@ public final class EpubImporter {
                 int n;
                 while ((n = zin.read(buf)) != -1) {
                     unpackedTotal += n;
-                    if (unpackedTotal > MAX_UNPACKED_TOTAL) {
-                        throw new Exception("EPUB 解包后内容过大，超过 100MB 上限");
+                    if (unpackedTotal > unpackedLimit) {
+                        throw new Exception("EPUB 解包后内容过大，超过本机内存预算");
                     }
                     baos.write(buf, 0, n);
                 }
@@ -494,12 +526,12 @@ public final class EpubImporter {
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
-    private static String htmlToText(Element el) {
+    private static String htmlToText(Element el, int nodeBudget) {
         if (el == null) {
             return "";
         }
         StringBuilder raw = new StringBuilder();
-        walkNode(el, raw);
+        walkNode(el, raw, new int[]{0}, nodeBudget);
         String[] lines = raw.toString().split("\n", -1);
         StringBuilder out = new StringBuilder();
         boolean prevEmpty = true;
@@ -525,11 +557,16 @@ public final class EpubImporter {
 
     private static final int MAX_DOM_DEPTH = 256;
 
-    private static void walkNode(Node node, StringBuilder sb) {
-        walkNode(node, sb, 0);
+    private static void walkNode(Node node, StringBuilder sb, int[] nodeCount,
+                                 int nodeBudget) {
+        walkNode(node, sb, 0, nodeCount, nodeBudget);
     }
 
-    private static void walkNode(Node node, StringBuilder sb, int depth) {
+    private static void walkNode(Node node, StringBuilder sb, int depth,
+                                 int[] nodeCount, int nodeBudget) {
+        if (++nodeCount[0] > nodeBudget) {
+            throw new IllegalStateException("dom node budget exceeded");
+        }
         if (depth > MAX_DOM_DEPTH) {
             return;
         }
@@ -552,7 +589,7 @@ public final class EpubImporter {
                 sb.append('\n');
             }
             for (Node child : el.childNodes()) {
-                walkNode(child, sb, depth + 1);
+                walkNode(child, sb, depth + 1, nodeCount, nodeBudget);
             }
             if (block) {
                 sb.append('\n');
@@ -567,113 +604,87 @@ public final class EpubImporter {
 
         ParsedBook parsed = parse(bytes);
 
+        StringBuilder full = new StringBuilder();
+        List<Chapter> chapters = new ArrayList<Chapter>();
+        for (int i = 0; i < parsed.chapters.size(); i++) {
+            ChapterText ct = parsed.chapters.get(i);
+            String text = ct.text == null ? ""
+                    : ct.text.replace("\r\n", "\n").replace("\r", "\n");
+            Chapter ch = new Chapter();
+            ch.index = i;
+            ch.title = ct.title;
+            ch.url = null;
+            ch.startOffset = full.length();
+            full.append(text);
+            ch.endOffset = full.length();
+            chapters.add(ch);
+            if (i < parsed.chapters.size() - 1) {
+                full.append("\n\n");
+            }
+        }
+        String text = full.toString();
+
         BookDao dao = new BookDao(app);
         Book book = new Book();
         book.name = parsed.title != null && !parsed.title.trim().isEmpty()
                 ? parsed.title.trim() : stripExtension(displayName);
         book.author = parsed.author;
         book.type = 0;
+        book.localKind = Book.LOCAL_KIND_EPUB;
         book.charset = "UTF-8";
         long now = System.currentTimeMillis();
         book.addTime = now;
         book.lastReadTime = now;
-        long id = dao.insert(book);
-        if (id <= 0) {
-            throw new Exception("插入书籍记录失败");
+        book.totalChapters = chapters.size();
+        if (!chapters.isEmpty()) {
+            book.lastChapterTitle = chapters.get(0).title;
         }
-        book.id = id;
 
-        File outFile = null;
+        String token = ImportFiles.newToken();
+        File outFile = new File(new File(app.getFilesDir(), "books"),
+                "book_" + token + ".txt");
+        book.localPath = outFile.getAbsolutePath();
         File coverFile = null;
+        if (parsed.coverBytes != null && parsed.coverBytes.length > 0) {
+            String ext = parsed.coverExt == null || parsed.coverExt.isEmpty()
+                    ? "jpg" : parsed.coverExt;
+            coverFile = new File(new File(app.getFilesDir(), "covers"),
+                    "book_" + token + "." + ext);
+            book.coverUrl = "file://" + coverFile.getAbsolutePath();
+        }
+
+        long id = -1;
         try {
-
-            StringBuilder full = new StringBuilder();
-            List<Chapter> chapters = new ArrayList<Chapter>();
-            for (int i = 0; i < parsed.chapters.size(); i++) {
-                ChapterText ct = parsed.chapters.get(i);
-                String text = ct.text == null ? ""
-                        : ct.text.replace("\r\n", "\n").replace("\r", "\n");
-                Chapter ch = new Chapter();
-                ch.bookId = id;
-                ch.index = i;
-                ch.title = ct.title;
-                ch.url = null;
-                ch.startOffset = full.length();
-                full.append(text);
-                ch.endOffset = full.length();
-                chapters.add(ch);
-                if (i < parsed.chapters.size() - 1) {
-                    full.append("\n\n");
-                }
+            ImportFiles.writeTemp(outFile, text.getBytes(StandardCharsets.UTF_8));
+            if (coverFile != null) {
+                ImportFiles.writeTemp(coverFile, parsed.coverBytes);
             }
-            String text = full.toString();
-
-            File dir = new File(app.getFilesDir(), "books");
-            if (!dir.exists() && !dir.mkdirs()) {
-                throw new Exception("无法创建书籍目录: " + dir);
+            id = dao.insertImported(book, chapters);
+            if (id <= 0) {
+                throw new Exception("插入书籍记录失败");
             }
-            outFile = new File(dir, "book_" + id + ".txt");
-            FileOutputStream fos = new FileOutputStream(outFile);
-            try {
-                fos.write(text.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-            } finally {
-                fos.close();
+            book.id = id;
+            if (!ImportFiles.commit(outFile)) {
+                throw new Exception("书籍文件落位失败");
             }
-
-            if (parsed.coverBytes != null && parsed.coverBytes.length > 0) {
-                File coverDir = new File(app.getFilesDir(), "covers");
-                if (!coverDir.exists() && !coverDir.mkdirs()) {
-                    throw new Exception("无法创建封面目录: " + coverDir);
-                }
-                String ext = parsed.coverExt == null || parsed.coverExt.isEmpty()
-                        ? "jpg" : parsed.coverExt;
-                coverFile = new File(coverDir, "book_" + id + "." + ext);
-                FileOutputStream cfos = new FileOutputStream(coverFile);
-                try {
-                    cfos.write(parsed.coverBytes);
-                    cfos.flush();
-                } finally {
-                    cfos.close();
-                }
-                book.coverUrl = "file://" + coverFile.getAbsolutePath();
-            }
-
-            if (!dao.saveChapters(id, chapters)) {
-                throw new Exception("保存章节失败");
-            }
-            book.localPath = outFile.getAbsolutePath();
-            book.totalChapters = chapters.size();
-            if (!chapters.isEmpty()) {
-                book.lastChapterTitle = chapters.get(0).title;
-            }
-            book.addTime = now;
-            book.lastReadTime = System.currentTimeMillis();
-            if (!dao.update(book)) {
-                throw new Exception("回填书籍信息失败");
+            if (coverFile != null && !ImportFiles.commit(coverFile)) {
+                book.coverUrl = null;
+                dao.update(book);
             }
             return book;
         } catch (Throwable e) {
+            if (id > 0) {
+                try {
+                    dao.delete(id);
+                } catch (Throwable ignored) {
 
-            if (e instanceof Error) {
-                try { dao.delete(id); } catch (Throwable ignored) {}
-                if (outFile != null) outFile.delete();
-                if (coverFile != null) coverFile.delete();
-                throw (Error) e;
+                }
             }
-            try {
-                dao.delete(id);
-            } catch (Exception ignored) {
-
+            ImportFiles.discard(outFile);
+            if (coverFile != null) {
+                ImportFiles.discard(coverFile);
             }
-            if (outFile != null && outFile.exists()) {
-
-                outFile.delete();
-            }
-            if (coverFile != null && coverFile.exists()) {
-
-                coverFile.delete();
-            }
+            if (e instanceof Error) throw (Error) e;
             throw (Exception) e;
         }
     }

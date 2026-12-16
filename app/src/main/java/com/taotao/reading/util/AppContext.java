@@ -13,6 +13,8 @@ public final class AppContext extends Application {
         instance = this;
 
         com.taotao.reading.data.SourceStatsStore.installObserver();
+
+        com.taotao.reading.data.ImportFiles.reconcileAsync(this);
     }
 
     public static Context get() {
