@@ -17,25 +17,25 @@ public class ParseFallbackTest {
     }
 
     public static void main(String[] args) {
-        String html = "<script>var a='https:\\/\\/cdn.example.com\\/line1.m3u8?x=1';"
-                + "var b=\"https://cdn.example.com/line2.m3u8\";"
-                + "var c=\"https://cdn.example.com/line2.m3u8\";"
+        String html = "<script>var a='https:\\/\\/example.com\\/line1.m3u8?x=1';"
+                + "var b=\"https://example.com/line2.m3u8\";"
+                + "var c=\"https://example.com/line2.m3u8\";"
                 + "var d=\"/media/line3.m3u8\";"
-                + "var e=\"http://cdn.example.com/line4.mp4\";</script>";
+                + "var e=\"http://example.com/line4.mp4\";</script>";
         List<ParseFallback.Resolved> candidates =
                 ParseFallback.extractStaticCandidatesFromHtml(html,
-                        "https://parse.example.com/play/1");
+                        "https://example.com/play/1");
         check("static candidates count", candidates.size() == 4);
         check("static escaped candidate", candidates.get(0).mediaUrl
-                .equals("https://cdn.example.com/line1.m3u8?x=1"));
+                .equals("https://example.com/line1.m3u8?x=1"));
         check("static dedupe", candidates.get(1).mediaUrl
-                .equals("https://cdn.example.com/line2.m3u8"));
+                .equals("https://example.com/line2.m3u8"));
         check("static https upgrade", candidates.get(2).mediaUrl
-                .equals("https://cdn.example.com/line4.mp4"));
+                .equals("https://example.com/line4.mp4"));
         check("static relative candidate", candidates.get(3).mediaUrl
-                .equals("https://parse.example.com/media/line3.m3u8"));
+                .equals("https://example.com/media/line3.m3u8"));
         check("static referer", candidates.get(0).referer
-                .equals("https://parse.example.com/play/1"));
+                .equals("https://example.com/play/1"));
 
         System.out.println("ParseFallbackTest: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {

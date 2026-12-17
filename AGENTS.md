@@ -13,7 +13,7 @@
 
 - GitHub 仓库 `tz190601-tt/TaotaoReading` 的 `main` 分支是唯一真相源。本地树、聊天记录、各自的记忆都不是。
 - 动手前先查远端最新提交；远端比本地新，先逐文件 diff 看清对方改了什么，再动手。禁止在过期基线上开发后整包覆盖。
-- 当前基线（2026-12-17）：本地树 v2.3.36，versionCode 92（涛涛万象改名换包 `com.taotao.wanxiang`；vc92 为真机反馈修复重打：去横滑切 Tab + UI 细节打磨），JVM 自测 117 类；远端 main 仍为 `ca2dc585498`（v2.3.35），v2.3.36 推送待 tao 点头。GPT 外部复查经 tao 定延期（本版改动大，先由主会话验一遍），TextureView/SurfaceView 等争议项保持现有实现待后续裁决。
+- 当前基线（2026-12-17）：v2.3.36，versionCode 92（涛涛万象改名换包 `com.taotao.wanxiang`；vc92 为真机反馈修复重打：去横滑切 Tab + UI 细节打磨），JVM 自测 117 类；已推送 GitHub（文本 ab7ce23、图标 2fa0520、旧包删除合并 8c04d54、工作流 bash gradlew 修复 afa97b1），Release v2.3.36 待 CI 真绿后发布。GPT 外部复查经 tao 定延期（本版改动大，先由主会话验一遍），TextureView/SurfaceView 等争议项保持现有实现待后续裁决。
 
 ## 3. 认领与版本号
 
