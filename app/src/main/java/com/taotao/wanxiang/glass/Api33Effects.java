@@ -31,14 +31,17 @@ final class Api33Effects {
         return lens;
     }
 
-    static Shader highlightShader(float width, float height, float cornerRadiusPx) {
+    static Shader highlightShader(float width, float height, float cornerRadiusPx, boolean dark) {
         RuntimeShader shader = new RuntimeShader(GlassShaders.HIGHLIGHT_AGSL);
         shader.setFloatUniform("size", width, height);
         shader.setFloatUniform("cornerRadii",
                 cornerRadiusPx, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx);
-        shader.setColorUniform("color", Color.valueOf(1f, 1f, 1f, 1f));
+        shader.setColorUniform("color", dark
+                ? Color.valueOf(1f, 1f, 1f, 0.45f)
+                : Color.valueOf(1f, 1f, 1f, 1f));
         shader.setFloatUniform("angle", (float) (45.0 * Math.PI / 180.0));
-        shader.setFloatUniform("falloff", 1f);
+        shader.setFloatUniform("falloff", dark ? 2.2f : 1f);
+        shader.setFloatUniform("floorLevel", dark ? 0.06f : 0.5f);
         return shader;
     }
 }

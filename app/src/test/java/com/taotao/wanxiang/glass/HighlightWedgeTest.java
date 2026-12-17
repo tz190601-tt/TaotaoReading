@@ -97,7 +97,7 @@ public final class HighlightWedgeTest {
     public static void main(String[] args) {
 
         check("AGSL 含 wrap 强度项",
-                GlassShaders.HIGHLIGHT_AGSL.contains("0.5 + 0.5 * pow(abs(d), falloff)"));
+                GlassShaders.HIGHLIGHT_AGSL.contains("floorLevel + (1.0 - floorLevel) * pow(abs(d), falloff)"));
         check("AGSL 无原版裸强度项",
                 !GlassShaders.HIGHLIGHT_AGSL.contains("float intensity = pow(abs(d), falloff);"));
 

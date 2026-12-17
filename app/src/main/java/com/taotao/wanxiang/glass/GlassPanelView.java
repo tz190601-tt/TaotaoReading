@@ -32,6 +32,7 @@ public class GlassPanelView extends FrameLayout {
     private boolean snapshotRequested;
     private Bitmap snapshotBitmap;
     private Drawable borderOverlay;
+    private boolean darkMode;
 
     private static final float PANEL_BLUR_RADIUS_DP = GlassHelper.DIALOG_BLUR_RADIUS_DP;
 
@@ -113,6 +114,16 @@ public class GlassPanelView extends FrameLayout {
         tintView.measure(innerW, innerH);
     }
 
+    public void setDarkMode(boolean dark) {
+        if (darkMode == dark) return;
+        darkMode = dark;
+        if (highlightView != null) {
+            highlightView.setDarkMode(dark);
+        }
+        borderOverlay = GlassHelper.glassBorderOverlay(cornerRadiusPx, dark);
+        invalidate();
+    }
+
     public void setBackdropSource(View source) {
         if (captureView instanceof LiquidGlassView) {
             ((LiquidGlassView) captureView).setBackdropSource(source);
@@ -126,7 +137,7 @@ public class GlassPanelView extends FrameLayout {
         this.cornerRadiusPx = radiusPx;
         tintDrawable.setCornerRadius(radiusPx);
         backingDrawable.setCornerRadius(radiusPx);
-        borderOverlay = GlassHelper.glassBorderOverlay(radiusPx);
+        borderOverlay = GlassHelper.glassBorderOverlay(radiusPx, darkMode);
         if (captureView instanceof LiquidGlassView) {
             ((LiquidGlassView) captureView).setCornerRadiusPx(radiusPx);
         } else if (captureView instanceof BlurCaptureView) {

@@ -127,11 +127,14 @@ public final class GlassDialog {
             int radiusPx = Dimen.dp(ctx, Design.RADIUS_DIALOG);
 
             GlassPanelView panel = new GlassPanelView(ctx);
+            panel.setDarkMode(Design.dark);
             panel.setCornerRadiusPx(radiusPx);
             int s = surface();
 
             int tintAlpha = panel.hasGlassCapture()
-                    ? GlassHelper.DIALOG_MIN_BACKING_ALPHA
+                    ? (Design.dark
+                            ? GlassHelper.DIALOG_DARK_BACKING_ALPHA
+                            : GlassHelper.DIALOG_MIN_BACKING_ALPHA)
                     : (Design.dark ? 0xE8 : 0xF0);
             int strokeColor;
             float strokeWidth;

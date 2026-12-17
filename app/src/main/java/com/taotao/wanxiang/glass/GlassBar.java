@@ -65,6 +65,7 @@ public class GlassBar extends BlurView {
         this.darkMode = dark;
         this.materialBlur = blur;
         this.setupDone = true;
+        borderOverlay = GlassHelper.glassBorderOverlay(cornerRadiusPx, dark);
         facade = GlassHelper.setupBlur(this, target, dark, blur);
         if (dialogRecipe && blur && facade != null) {
             try {
@@ -97,6 +98,7 @@ public class GlassBar extends BlurView {
                         GlassHelper.DIALOG_BLUR_RADIUS_DP * getContext()
                                 .getResources().getDisplayMetrics().density);
             }
+            highlightView.setDarkMode(darkMode);
             highlightView.setCornerRadiusPx(cornerRadiusPx);
             liquidView.setVisibility(VISIBLE);
             highlightView.setVisibility(VISIBLE);
@@ -172,7 +174,7 @@ public class GlassBar extends BlurView {
             return;
         }
         cornerRadiusPx = r;
-        borderOverlay = GlassHelper.glassBorderOverlay(r);
+        borderOverlay = GlassHelper.glassBorderOverlay(r, darkMode);
         if (liquidView != null) {
             liquidView.setCornerRadiusPx(r);
             highlightView.setCornerRadiusPx(r);
@@ -194,6 +196,10 @@ public class GlassBar extends BlurView {
             return;
         }
         darkMode = dark;
+        if (highlightView != null) {
+            highlightView.setDarkMode(dark);
+        }
+        borderOverlay = GlassHelper.glassBorderOverlay(cornerRadiusPx, dark);
         if (facade != null) {
             try {
                 facade.setOverlayColor(GlassHelper.overlayColor(dark));

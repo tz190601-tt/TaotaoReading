@@ -81,6 +81,7 @@ public final class GlassShaders {
             "layout(color) uniform half4 color;\n" +
             "uniform float angle;\n" +
             "uniform float falloff;\n" +
+            "uniform float floorLevel;\n" +
             "\n" +
             ROUNDED_RECT_SDF + "\n" +
             "\n" +
@@ -93,7 +94,7 @@ public final class GlassShaders {
             "    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);\n" +
             "    float2 normal = float2(cos(angle), sin(angle));\n" +
             "    float d = dot(grad, normal);\n" +
-            "    float intensity = 0.5 + 0.5 * pow(abs(d), falloff);\n" +
+            "    float intensity = floorLevel + (1.0 - floorLevel) * pow(abs(d), falloff);\n" +
             "    return color * intensity;\n" +
             "}";
 }

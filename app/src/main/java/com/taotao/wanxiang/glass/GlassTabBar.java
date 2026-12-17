@@ -203,6 +203,7 @@ public class GlassTabBar extends FrameLayout {
                     * getContext().getResources().getDisplayMetrics().density);
             float radius = getHeight() > 0 ? getHeight() / 2f : dp(HEIGHT_DP) / 2f;
             liquidView.setCornerRadiusPx(radius);
+            highlightView.setDarkMode(darkMode);
             highlightView.setCornerRadiusPx(radius);
             liquidView.setVisibility(VISIBLE);
             highlightView.setVisibility(VISIBLE);
@@ -352,6 +353,9 @@ public class GlassTabBar extends FrameLayout {
             return;
         }
         this.darkMode = dark;
+        if (highlightView != null) {
+            highlightView.setDarkMode(dark);
+        }
         if (facade != null) {
             try {
                 facade.setOverlayColor(GlassHelper.overlayColor(dark));
@@ -382,7 +386,7 @@ public class GlassTabBar extends FrameLayout {
                 blurView.setBackground(GlassHelper.glassBackground(darkMode, radius));
             }
         }
-        borderView.setBackground(GlassHelper.glassBorderOverlay(radius));
+        borderView.setBackground(GlassHelper.glassBorderOverlay(radius, darkMode));
         if (facade != null) {
             try {
                 facade.setBlurEnabled(materialBlur && !liquidActive);

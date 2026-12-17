@@ -14,12 +14,22 @@ public class LiquidHighlightView extends View {
     private final Path roundRectPath = new Path();
     private float cornerRadiusPx;
     private Shader highlightShader;
+    private boolean darkMode;
 
     public LiquidHighlightView(Context context) {
         super(context);
         highlightPaint.setStyle(Paint.Style.FILL);
         highlightPaint.setAlpha(128);
         setClickable(false);
+    }
+
+    public void setDarkMode(boolean dark) {
+        if (darkMode == dark) {
+            return;
+        }
+        darkMode = dark;
+        rebuildHighlightShader();
+        invalidate();
     }
 
     public void setCornerRadiusPx(float radiusPx) {
@@ -53,7 +63,7 @@ public class LiquidHighlightView extends View {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && getWidth() > 0 && getHeight() > 0) {
             highlightShader = Api33Effects.highlightShader(
-                    getWidth(), getHeight(), cornerRadiusPx);
+                    getWidth(), getHeight(), cornerRadiusPx, darkMode);
         }
         highlightPaint.setShader(highlightShader);
     }

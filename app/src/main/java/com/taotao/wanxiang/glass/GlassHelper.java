@@ -36,14 +36,23 @@ public final class GlassHelper {
 
     public static final int DIALOG_MIN_BACKING_ALPHA = 0x08;
 
+    public static final int DIALOG_DARK_BACKING_ALPHA = 0x33;
+
+    public static final int DIALOG_DARK_BACKING_BASE = 0x172030;
+
     public static final float DIALOG_BLUR_RADIUS_DP = 36f;
 
     public static final float DIALOG_CORNER_RADIUS_DP = 24f;
 
     public static int dialogBackingColor(boolean darkMode) {
-        int base = darkMode ? TINT_DARK : TINT_LIGHT;
+        if (darkMode) {
+            return Color.argb(DIALOG_DARK_BACKING_ALPHA,
+                    Color.red(DIALOG_DARK_BACKING_BASE),
+                    Color.green(DIALOG_DARK_BACKING_BASE),
+                    Color.blue(DIALOG_DARK_BACKING_BASE));
+        }
         return Color.argb(DIALOG_MIN_BACKING_ALPHA,
-                Color.red(base), Color.green(base), Color.blue(base));
+                Color.red(TINT_LIGHT), Color.green(TINT_LIGHT), Color.blue(TINT_LIGHT));
     }
 
     public static void applyGlassTextShadow(android.widget.TextView t, boolean darkMode) {
@@ -141,7 +150,11 @@ public final class GlassHelper {
     }
 
     public static Drawable glassBorderOverlay(float radiusPx) {
-        return new GlassDrawable(false, radiusPx, true);
+        return glassBorderOverlay(radiusPx, false);
+    }
+
+    public static Drawable glassBorderOverlay(float radiusPx, boolean darkMode) {
+        return new GlassDrawable(darkMode, radiusPx, true);
     }
 
     static float systemDp(float dp) {
@@ -161,7 +174,12 @@ public final class GlassHelper {
         private static final int BORDER_MID = 0x2EFFFFFF;
         private static final int BORDER_BOTTOM = 0x14FFFFFF;
 
+        private static final int BORDER_TOP_DARK = 0x59FFFFFF;
+        private static final int BORDER_MID_DARK = 0x1FFFFFFF;
+        private static final int BORDER_BOTTOM_DARK = 0x0DFFFFFF;
+
         private static final int HIGHLIGHT_TOP = 0x38FFFFFF;
+        private static final int HIGHLIGHT_TOP_DARK = 0x14FFFFFF;
         private static final int HIGHLIGHT_BOTTOM = 0x00FFFFFF;
 
         private final boolean darkMode;
@@ -227,10 +245,13 @@ public final class GlassHelper {
             shaderHeight = height;
             highlightPaint.setShader(new LinearGradient(
                     0f, top, 0f, top + height * 0.45f,
-                    HIGHLIGHT_TOP, HIGHLIGHT_BOTTOM, Shader.TileMode.CLAMP));
+                    darkMode ? HIGHLIGHT_TOP_DARK : HIGHLIGHT_TOP,
+                    HIGHLIGHT_BOTTOM, Shader.TileMode.CLAMP));
             borderPaint.setShader(new LinearGradient(
                     0f, top, 0f, top + height,
-                    new int[]{BORDER_TOP, BORDER_MID, BORDER_BOTTOM},
+                    darkMode
+                            ? new int[]{BORDER_TOP_DARK, BORDER_MID_DARK, BORDER_BOTTOM_DARK}
+                            : new int[]{BORDER_TOP, BORDER_MID, BORDER_BOTTOM},
                     new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         }
 
