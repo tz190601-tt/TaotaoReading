@@ -37,8 +37,8 @@ public final class Design {
     public static int danger;
     public static int coverFallback;
 
-    public static final float TEXT_TITLE = 22f;
-    public static final float TEXT_HEADING = 17f;
+    public static final float TEXT_TITLE = 26f;
+    public static final float TEXT_HEADING = 18f;
     public static final float TEXT_BODY = 15f;
     public static final float TEXT_SUB = 13f;
     public static final float TEXT_META = 12.5f;
@@ -47,25 +47,25 @@ public final class Design {
     public static final int SPACE_XS = 4;
     public static final int SPACE_SM = 8;
     public static final int SPACE_ITEM = 12;
-    public static final int SPACE_PAGE = 16;
+    public static final int SPACE_PAGE = 18;
     public static final int SPACE_SECTION = 24;
     public static final int HEADER_TOP = 10;
     public static final int HEADER_BOTTOM = 6;
-    public static final int ROW_PAD_V = 13;
+    public static final int ROW_PAD_V = 14;
     public static final int BTN_PAD_H = 18;
     public static final int BTN_PAD_V = 11;
     public static final int DIALOG_PAD_H = 20;
 
-    public static final int RADIUS_CARD = 16;
-    public static final int RADIUS_BUTTON = 12;
+    public static final int RADIUS_CARD = 20;
+    public static final int RADIUS_BUTTON = 14;
     public static final int RADIUS_SMALL = 10;
-    public static final int RADIUS_COVER = 10;
+    public static final int RADIUS_COVER = 12;
     public static final int RADIUS_PILL = 100;
     public static final int RADIUS_DIALOG = 24;
     public static final int DIALOG_PAD_V = 20;
 
     public static int cardShadowColor() {
-        return dark ? 0x59000000 : 0x14000000;
+        return dark ? 0x59000000 : 0x12000000;
     }
 
     private Design() {}

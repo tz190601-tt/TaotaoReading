@@ -32,7 +32,7 @@ public class GlassTabBar extends FrameLayout {
 
     private static final int INDICATOR_HEIGHT_DP = 42;
     private static final int ICON_SIZE_DP = 24;
-    private static final float LABEL_SIZE_SP = 11.5f;
+    private static final float LABEL_SIZE_SP = 12f;
 
     private static final int INDICATOR_INSET_DP = 6;
 
@@ -71,6 +71,8 @@ public class GlassTabBar extends FrameLayout {
     private BlurViewFacade facade;
 
     private String[] labels = new String[0];
+    private Drawable[] tabIconDrawables = new Drawable[0];
+    private Drawable[] tabSelectedIconDrawables = new Drawable[0];
     private LinearLayout[] tabItems = new LinearLayout[0];
     private ImageView[] tabIcons = new ImageView[0];
     private TextView[] tabLabels = new TextView[0];
@@ -223,8 +225,22 @@ public class GlassTabBar extends FrameLayout {
     }
 
     public void setTabs(String[] labels, Drawable[] icons) {
+        setTabs(labels, icons, null);
+    }
+
+    public void setTabs(String[] labels, Drawable[] icons, Drawable[] selectedIcons) {
         this.labels = labels != null ? labels : new String[0];
         int count = this.labels.length;
+        tabIconDrawables = new Drawable[count];
+        tabSelectedIconDrawables = new Drawable[count];
+        for (int i = 0; i < count; i++) {
+            if (icons != null && i < icons.length && icons[i] != null) {
+                tabIconDrawables[i] = copyDrawable(icons[i]);
+            }
+            if (selectedIcons != null && i < selectedIcons.length && selectedIcons[i] != null) {
+                tabSelectedIconDrawables[i] = copyDrawable(selectedIcons[i]);
+            }
+        }
         tabsRow.removeAllViews();
         tabItems = new LinearLayout[count];
         tabIcons = new ImageView[count];
@@ -265,8 +281,7 @@ public class GlassTabBar extends FrameLayout {
             int iconSize = dp(ICON_SIZE_DP);
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             item.addView(icon, iconLp);
-            if (icons != null && i < icons.length && icons[i] != null) {
-                icon.setImageDrawable(copyDrawable(icons[i]));
+            if (tabIconDrawables[i] != null || tabSelectedIconDrawables[i] != null) {
                 icon.setVisibility(VISIBLE);
             } else {
                 icon.setVisibility(GONE);
@@ -400,8 +415,15 @@ public class GlassTabBar extends FrameLayout {
                         ? android.graphics.Typeface.DEFAULT_BOLD
                         : android.graphics.Typeface.DEFAULT);
             }
-            if (tabIcons[i] != null && tabIcons[i].getDrawable() != null) {
-                tabIcons[i].setColorFilter(color, PorterDuff.Mode.SRC_IN);
+            if (tabIcons[i] != null) {
+                Drawable d = i == selectedIndex && tabSelectedIconDrawables[i] != null
+                        ? tabSelectedIconDrawables[i] : tabIconDrawables[i];
+                if (d != null && tabIcons[i].getDrawable() != d) {
+                    tabIcons[i].setImageDrawable(d);
+                }
+                if (tabIcons[i].getDrawable() != null) {
+                    tabIcons[i].setColorFilter(color, PorterDuff.Mode.SRC_IN);
+                }
             }
         }
     }

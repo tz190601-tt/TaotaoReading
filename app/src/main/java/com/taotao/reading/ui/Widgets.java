@@ -44,6 +44,7 @@ public final class Widgets {
 
     public static TextView pageTitle(Context ctx, String s) {
         TextView t = text(ctx, s, Design.TEXT_TITLE, Design.textPrimary, true);
+        t.setLetterSpacing(0.02f);
         t.setPadding(0, Dimen.dp(ctx, Design.SPACE_XS), 0, Dimen.dp(ctx, Design.SPACE_XS));
         return t;
     }
@@ -76,8 +77,149 @@ public final class Widgets {
         android.graphics.drawable.LayerDrawable ld =
                 new android.graphics.drawable.LayerDrawable(
                         new android.graphics.drawable.Drawable[]{shadow, top});
-        ld.setLayerInset(1, 0, 0, 0, Dimen.dp(ctx, 2));
+        ld.setLayerInset(1, Dimen.dp(ctx, 1), 0, Dimen.dp(ctx, 1), Dimen.dp(ctx, 3));
         return ld;
+    }
+
+    public static GradientDrawable chipBg(Context ctx, boolean emphasized) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(emphasized ? Design.accentSoft
+                : (Design.dark ? 0x14FFFFFF : 0x0D000000));
+        d.setCornerRadius(Dimen.dp(ctx, Design.RADIUS_PILL));
+        int stroke = emphasized
+                ? android.graphics.Color.argb(0x59, android.graphics.Color.red(Design.accent),
+                        android.graphics.Color.green(Design.accent),
+                        android.graphics.Color.blue(Design.accent))
+                : Design.cardStroke;
+        if (stroke != 0) {
+            d.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), stroke);
+        }
+        return d;
+    }
+
+    public static TextView chip(Context ctx, String s, boolean emphasized) {
+        TextView t = text(ctx, s, Design.TEXT_META,
+                emphasized ? Design.accent : Design.textSecondary, emphasized);
+        t.setSingleLine(true);
+        t.setBackground(chipBg(ctx, emphasized));
+        t.setPadding(Dimen.dp(ctx, 10), Dimen.dp(ctx, 4),
+                Dimen.dp(ctx, 10), Dimen.dp(ctx, 4));
+        return t;
+    }
+
+    public static void styleFilterChip(TextView t, boolean selected) {
+        Context ctx = t.getContext();
+        t.setBackground(chipBg(ctx, selected));
+        t.setTextColor(selected ? Design.accent : Design.textSecondary);
+        t.setTypeface(selected ? android.graphics.Typeface.DEFAULT_BOLD
+                : android.graphics.Typeface.DEFAULT);
+    }
+
+    public static RippleDrawable glassPillBg(Context ctx) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Design.dark ? 0x1AFFFFFF : 0x0F000000);
+        bg.setCornerRadius(Dimen.dp(ctx, Design.RADIUS_PILL));
+        if (Design.cardStroke != 0) {
+            bg.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
+        }
+        int ripple = Design.dark ? 0x33FFFFFF : 0x1A000000;
+        return new RippleDrawable(ColorStateList.valueOf(ripple), bg, bg);
+    }
+
+    public static TextView circleArrow(Context ctx) {
+        TextView t = text(ctx, "→", 16, Design.textPrimary, false);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Design.dark ? 0x1AFFFFFF : 0x0F000000);
+        if (Design.cardStroke != 0) {
+            bg.setStroke(Math.max(1, Dimen.dp(ctx, 1f)), Design.cardStroke);
+        }
+        t.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Design.dark ? 0x33FFFFFF : 0x1A000000), bg, bg));
+        t.setClickable(true);
+        return t;
+    }
+
+    public static android.graphics.drawable.Drawable fogBackground(Context ctx, String seed) {
+        return new FogDrawable(seed);
+    }
+
+    private static final class FogDrawable extends android.graphics.drawable.Drawable {
+        private final int c1;
+        private final int c2;
+        private final int c3;
+        private final android.graphics.Paint paint =
+                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private int lastW = -1;
+        private int lastH = -1;
+        private android.graphics.Shader s1;
+        private android.graphics.Shader s2;
+        private android.graphics.Shader s3;
+
+        FogDrawable(String seed) {
+            int[] g = Design.coverGradient(seed);
+            c1 = g[0];
+            c2 = g[1];
+            int h = seed == null ? 0 : seed.hashCode();
+            float hue = (((h % 360) + 360) % 360 + 150) % 360;
+            c3 = android.graphics.Color.HSVToColor(
+                    new float[]{hue, 0.35f, Design.dark ? 0.4f : 0.8f});
+        }
+
+        private int withAlpha(int color, int alpha) {
+            return android.graphics.Color.argb(alpha,
+                    android.graphics.Color.red(color),
+                    android.graphics.Color.green(color),
+                    android.graphics.Color.blue(color));
+        }
+
+        private void ensureShaders(int w, int h) {
+            if (w == lastW && h == lastH) return;
+            lastW = w;
+            lastH = h;
+            int a1 = Design.dark ? 0x22 : 0x30;
+            int a2 = Design.dark ? 0x1C : 0x26;
+            int a3 = Design.dark ? 0x1A : 0x24;
+            s1 = new android.graphics.RadialGradient(w * 0.85f, h * 0.06f, w * 0.8f,
+                    withAlpha(c1, a1), withAlpha(c1, 0), android.graphics.Shader.TileMode.CLAMP);
+            s2 = new android.graphics.RadialGradient(w * 0.08f, h * 0.42f, w * 0.85f,
+                    withAlpha(c2, a2), withAlpha(c2, 0), android.graphics.Shader.TileMode.CLAMP);
+            s3 = new android.graphics.RadialGradient(w * 0.72f, h * 1.02f, w * 0.95f,
+                    withAlpha(c3, a3), withAlpha(c3, 0), android.graphics.Shader.TileMode.CLAMP);
+        }
+
+        @Override public void draw(android.graphics.Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) return;
+            ensureShaders(b.width(), b.height());
+            paint.setShader(null);
+            paint.setColor(Design.bg);
+            canvas.drawRect(b, paint);
+            int save = canvas.save();
+            canvas.translate(b.left, b.top);
+            paint.setShader(s1);
+            canvas.drawRect(0, 0, b.width(), b.height(), paint);
+            paint.setShader(s2);
+            canvas.drawRect(0, 0, b.width(), b.height(), paint);
+            paint.setShader(s3);
+            canvas.drawRect(0, 0, b.width(), b.height(), paint);
+            canvas.restoreToCount(save);
+        }
+
+        @Override public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+            invalidateSelf();
+        }
+
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {
+            paint.setColorFilter(cf);
+            invalidateSelf();
+        }
+
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.OPAQUE;
+        }
     }
 
     public static LinearLayout groupCard(Context ctx) {
@@ -128,7 +270,7 @@ public final class Widgets {
     public static TextView ghostButton(Context ctx, String label) {
         TextView b = text(ctx, label, Design.TEXT_BODY, Design.textPrimary, false);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
+        b.setBackground(glassPillBg(ctx));
         b.setPadding(Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V),
                 Dimen.dp(ctx, Design.BTN_PAD_H), Dimen.dp(ctx, Design.BTN_PAD_V));
         b.setClickable(true);

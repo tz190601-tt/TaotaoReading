@@ -262,7 +262,7 @@ public class ReaderActivity extends Activity {
 
         t.setSingleLine(true);
         t.setMaxLines(1);
-        t.setPadding(dp(Design.SPACE_XS), dp(Design.SPACE_SM), dp(Design.SPACE_XS), dp(Design.SPACE_SM));
+        t.setPadding(dp(Design.SPACE_XS), dp(10), dp(Design.SPACE_XS), dp(10));
         t.setTextColor(settings.isDark() ? 0xFFEDEDED : 0xFF222222);
 
         GlassHelper.applyGlassTextShadow(t, settings.isDark());
@@ -378,7 +378,8 @@ public class ReaderActivity extends Activity {
         topIn.addView(back);
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titleTv = label(book.name == null ? "" : book.name, 16);
+        titleTv = label(book.name == null ? "" : book.name, 17);
+        titleTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         chapterTv = label("", 12);
@@ -1311,7 +1312,7 @@ public class ReaderActivity extends Activity {
             }
         });
         dlg[0] = trackDialog(new GlassDialog.Builder(this)
-                .title("目录（共 " + chapters.size() + " 章）")
+                .title("目录")
                 .content(lv)
                 .colors(settings.bgColor(), primaryColor(), secondaryColor(), Design.accent)
                 .build());

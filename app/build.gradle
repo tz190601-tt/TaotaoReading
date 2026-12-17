@@ -21,8 +21,8 @@ android {
         applicationId = "com.taotao.reading"
         minSdk = 26
         targetSdk = 35
-        versionCode = 86
-        versionName = "2.3.31"
+        versionCode = 90
+        versionName = "2.3.35"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {
@@ -50,6 +50,8 @@ dependencies {
     implementation 'org.mozilla:rhino:1.7.15.1'
     implementation 'org.apache.commons:commons-lang3:3.18.0'
     runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
+    implementation 'androidx.media3:media3-exoplayer:1.9.4'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.9.4'
 }
 
 def selfTestStubs = layout.buildDirectory.dir('jvmTestStubs')

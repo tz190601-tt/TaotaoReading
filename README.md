@@ -2,10 +2,10 @@
 
 [![Android build](https://github.com/tz190601-tt/TaotaoReading/actions/workflows/android.yml/badge.svg)](https://github.com/tz190601-tt/TaotaoReading/actions/workflows/android.yml)
 
-涛涛的专属 Android 阅读软件（Java + 原生 View 自绘，无 AndroidX）。
+涛涛的专属 Android 阅读软件（Java + 原生 View 自绘；影视播放引入 Media3）。
 
 - 包名：`com.taotao.reading`
-- 当前版本：`2.3.31`（versionCode 86），主线分支 `main`
+- 当前版本：`2.3.35`（versionCode 90），主线分支 `main`
 
 ## 下载
 
@@ -13,7 +13,7 @@
 
 ## 功能
 
-- 书架、发现、书源、我的四个 Tab，左右滑动切页
+- 书架、发现、影视、书源、我的五个 Tab，左右滑动切页
 - Canvas 排版分页阅读器：仿真卷页（OpenGL）、滑动翻页，两端对齐排版
 - TXT / EPUB 本地导入与智能分章
 - Legado 书源兼容：Default / CSS / XPath / JSONPath / Regex / JS 规则引擎，多源并发搜索、换源、整本下载
@@ -23,12 +23,13 @@
 - 阅读时长记录：今日进度、每日目标、连续天数、近 15 周热力图
 - 听书：系统 TTS 朗读，多引擎探测中文
 - 液态玻璃界面：全 App 一套配方，弹窗、菜单栏、底栏统一
+- 影视：TVBox 配置导入（CMS 型站点），分类/搜索/选集/线路切换，Media3 播放；影视流量全走内网防护，http 站点 https 探活失败即丢弃
 
 ## 最近更新
 
-- v2.3.31：EPUB 章节速览卡片、阅读位置引文双锚定、登录会话隔离与内网地址防护
-- v2.3.30：DSH 全项目加固（Cookie 隔离、下载代次校验、目录真重试、漫画切话回章首）
-- v2.3.29：应用图标换用 Gemini 优化版「浪花+页角玻璃拟态」
+- v2.3.35：审查修复——播放器换线与续播竞态修复，影视首页防串页与「全部」分页，凭证头作用域收紧，书封面通道统一守卫，探活判据与复探完善
+- v2.3.34：影视原型链——新增影视 Tab，TVBox CMS 配置导入（文件/链接/粘贴，内置样本），站点→分类→列表→详情选集→Media3 播放全链；影视流量全走 SsrfGuard，http 站点 https 探活失败丢弃；观看历史与续播落库（DB v8 只加表）
+- v2.3.33：UI 打磨——章节速览按效果图重排并新增底部导航栏（书架/速览/目录），主页面跟进封面色雾背景，底栏选中改实心图标，全 App 删除计数小字
 
 全部版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -51,7 +52,7 @@
 
 ## 合规
 
-不内置任何书源、不提供书源合集；书源由用户自行导入。应用定位为纯阅读工具。
+不内置任何书源、不提供书源合集；书源由用户自行导入。影视内置一份公开 CMS 样本配置仅供验证，站点由用户自行导入管理。应用定位为纯阅读工具。
 
 ## 第三方致谢与许可证
 

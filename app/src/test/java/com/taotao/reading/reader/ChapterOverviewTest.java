@@ -33,6 +33,13 @@ public class ChapterOverviewTest {
         checkEq("minutes 2000 chars", 5, ChapterOverview.estimateMinutes(2000));
         checkEq("minutes 4000 chars", 10, ChapterOverview.estimateMinutes(4000));
 
+        check("meta current and total",
+                "当前第 3 章 · 共 10 章".equals(ChapterOverview.metaLine(2, 10)));
+        check("meta total only", "共 10 章".equals(ChapterOverview.metaLine(-1, 10)));
+        check("meta current only",
+                "当前第 1 章".equals(ChapterOverview.metaLine(0, 0)));
+        check("meta empty", "".equals(ChapterOverview.metaLine(-1, 0)));
+
         String chapter = "第一章 江边夜话\n\n"
                 + "夜色渐深，江面上浮着一层薄雾。船夫把篙一撑，小船缓缓离岸。"
                 + "他站在船头，望着远处灯火，心里想着明天要走的路。\n\n"

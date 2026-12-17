@@ -12,7 +12,7 @@ import java.io.File;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 7;
+    public static final int DB_VERSION = 8;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -101,6 +101,71 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "seconds INTEGER DEFAULT 0,"
                     + "PRIMARY KEY(book_key, type, day))";
 
+    private static final String SQL_VIDEO_CONFIGS =
+            "CREATE TABLE IF NOT EXISTS video_configs("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "name TEXT,"
+                    + "source TEXT,"
+                    + "raw_json TEXT,"
+                    + "parses_json TEXT,"
+                    + "add_time INTEGER DEFAULT 0)";
+
+    private static final String SQL_VIDEO_SITES =
+            "CREATE TABLE IF NOT EXISTS video_sites("
+                    + "config_id INTEGER,"
+                    + "key TEXT,"
+                    + "name TEXT,"
+                    + "type INTEGER DEFAULT 1,"
+                    + "api TEXT,"
+                    + "searchable INTEGER DEFAULT 1,"
+                    + "filterable INTEGER DEFAULT 1,"
+                    + "timeout_ms INTEGER DEFAULT 12000,"
+                    + "header_json TEXT,"
+                    + "categories_json TEXT,"
+                    + "ext TEXT,"
+                    + "enabled INTEGER DEFAULT 1,"
+                    + "health_status INTEGER DEFAULT 0,"
+                    + "health_ms INTEGER DEFAULT -1,"
+                    + "health_time INTEGER DEFAULT 0,"
+                    + "https_state INTEGER DEFAULT 0,"
+                    + "effective_api TEXT,"
+                    + "search_supported INTEGER DEFAULT -1,"
+                    + "PRIMARY KEY(config_id, key))";
+
+    private static final String SQL_VIDEO_FAVORITES =
+            "CREATE TABLE IF NOT EXISTS video_favorites("
+                    + "site_key TEXT,"
+                    + "vod_id TEXT,"
+                    + "name TEXT,"
+                    + "pic TEXT,"
+                    + "add_time INTEGER DEFAULT 0,"
+                    + "PRIMARY KEY(site_key, vod_id))";
+
+    private static final String SQL_WATCH_HISTORY =
+            "CREATE TABLE IF NOT EXISTS watch_history("
+                    + "site_key TEXT,"
+                    + "vod_id TEXT,"
+                    + "name TEXT,"
+                    + "pic TEXT,"
+                    + "line_name TEXT,"
+                    + "episode_name TEXT,"
+                    + "position_ms INTEGER DEFAULT 0,"
+                    + "duration_ms INTEGER DEFAULT 0,"
+                    + "update_time INTEGER DEFAULT 0,"
+                    + "PRIMARY KEY(site_key, vod_id))";
+
+    private static final String SQL_EPISODE_PROGRESS =
+            "CREATE TABLE IF NOT EXISTS episode_progress("
+                    + "site_key TEXT,"
+                    + "vod_id TEXT,"
+                    + "line_name TEXT,"
+                    + "episode_name TEXT,"
+                    + "position_ms INTEGER DEFAULT 0,"
+                    + "duration_ms INTEGER DEFAULT 0,"
+                    + "watched INTEGER DEFAULT 0,"
+                    + "update_time INTEGER DEFAULT 0,"
+                    + "PRIMARY KEY(site_key, vod_id, line_name, episode_name))";
+
     public static final String PREF_KEY_CORRUPT_NOTICE = "db_corrupt_notice_pending";
 
     public static final String PREF_KEY_CORRUPT_BACKUP = "db_corrupt_backup_path";
@@ -183,6 +248,11 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_DOWNLOADS);
         db.execSQL(SQL_DOWNLOADED_CHAPTERS);
         db.execSQL(SQL_READING_TIME);
+        db.execSQL(SQL_VIDEO_CONFIGS);
+        db.execSQL(SQL_VIDEO_SITES);
+        db.execSQL(SQL_VIDEO_FAVORITES);
+        db.execSQL(SQL_WATCH_HISTORY);
+        db.execSQL(SQL_EPISODE_PROGRESS);
     }
 
     @Override
@@ -214,6 +284,14 @@ public class DbHelper extends SQLiteOpenHelper {
 
             addColumnIfMissing(db, "books", "last_read_anchor", "TEXT DEFAULT ''");
             addColumnIfMissing(db, "books", "local_kind", "INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 8) {
+
+            db.execSQL(SQL_VIDEO_CONFIGS);
+            db.execSQL(SQL_VIDEO_SITES);
+            db.execSQL(SQL_VIDEO_FAVORITES);
+            db.execSQL(SQL_WATCH_HISTORY);
+            db.execSQL(SQL_EPISODE_PROGRESS);
         }
     }
 

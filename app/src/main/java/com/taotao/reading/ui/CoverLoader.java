@@ -63,6 +63,71 @@ public final class CoverLoader {
         });
     }
 
+    public static void loadHttpsGuarded(String url, Callback cb) {
+        if (url == null || url.isEmpty()) return;
+        Bitmap hit = CACHE.get(url);
+        if (hit != null) {
+            cb.onLoaded(url, hit);
+            return;
+        }
+        Long failedAt = FAILED_AT.get(url);
+        if (failedAt != null && System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_MS) {
+            return;
+        }
+        if (!IN_FLIGHT.add(url)) {
+            return;
+        }
+        App.io().execute(() -> {
+            try {
+                Bitmap bmp = downloadBitmapGuarded(url);
+                if (bmp != null) {
+                    CACHE.put(url, bmp);
+                    FAILED_AT.remove(url);
+                    App.onMain(() -> cb.onLoaded(url, bmp));
+                } else {
+                    FAILED_AT.put(url, System.currentTimeMillis());
+                }
+            } catch (OutOfMemoryError oom) {
+                FAILED_AT.put(url, System.currentTimeMillis());
+            } finally {
+                IN_FLIGHT.remove(url);
+            }
+        });
+    }
+
+    private static Bitmap downloadBitmapGuarded(String rawUrl) {
+        String url = rawUrl == null ? "" : rawUrl.trim();
+        String upgraded = com.taotao.reading.util.Http.upgradeToHttps(url);
+        if (upgraded == null) {
+            return null;
+        }
+        try {
+            byte[] data = fetchBytesGuarded(upgraded, null, true, false);
+            return data == null ? null : decodeBytesBounded(data);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static byte[] fetchBytesGuarded(String url,
+            java.util.Map<String, String> optionHeaders,
+            boolean httpsOnly, boolean relaxSsl) throws Exception {
+        return com.taotao.reading.util.GuardedFetch.fetch(
+                url, optionHeaders, httpsOnly, relaxSsl, 8 * 1024 * 1024);
+    }
+
+    private static Bitmap decodeBytesBounded(byte[] data) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth <= 0) {
+            return null;
+        }
+        BitmapFactory.Options decOpt = new BitmapFactory.Options();
+        decOpt.inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight);
+        return BitmapFactory.decodeByteArray(data, 0, data.length, decOpt);
+    }
+
     private static final int TARGET_W = 240;
 
     private static int sampleFor(int rawWidth) {
@@ -90,24 +155,32 @@ public final class CoverLoader {
     }
 
     private static Bitmap downloadBitmap(String rawUrl) {
-
         com.taotao.reading.source.CharsetDecider.UrlOptions opt =
                 com.taotao.reading.source.CharsetDecider.parseUrlOptions(
                         rawUrl == null ? "" : rawUrl);
         String url = opt.url;
-
-        if (url != null && url.startsWith("file://")) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (url.startsWith("file://")) {
             try {
-                return decodeFileBounded(url.substring("file://".length()));
+                String path = allowedLocalPath(url.substring("file://".length()));
+                return path == null ? null : decodeFileBounded(path);
             } catch (Exception e) {
                 return null;
             }
         }
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return null;
+        }
         try {
-            return downloadBitmapAttempt(url, opt, false);
+            byte[] data = fetchBytesGuarded(url, opt.headers, false, false);
+            return data == null ? null : decodeBytesBounded(data);
         } catch (javax.net.ssl.SSLException e) {
             try {
-                return downloadBitmapAttempt(url, opt, true);
+                byte[] data = fetchBytesGuarded(url, opt.headers, false, true);
+                return data == null ? null : decodeBytesBounded(data);
             } catch (Exception e2) {
                 return null;
             }
@@ -116,54 +189,25 @@ public final class CoverLoader {
         }
     }
 
-    private static Bitmap downloadBitmapAttempt(String url,
-            com.taotao.reading.source.CharsetDecider.UrlOptions opt,
-            boolean relaxSsl) throws Exception {
-        java.io.InputStream in = null;
-        java.net.HttpURLConnection conn = null;
-        try {
-            conn = (java.net.HttpURLConnection) new java.net.URL(
-                    com.taotao.reading.util.Http.encodeUrlForRequest(url)).openConnection();
-
-            if (relaxSsl) com.taotao.reading.util.Http.relaxSsl(conn);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setRequestProperty("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
-            for (java.util.Map.Entry<String, String> e : opt.headers.entrySet()) {
-                if (e.getKey() != null && e.getValue() != null) {
-                    conn.setRequestProperty(e.getKey(), e.getValue());
-                }
+    private static String allowedLocalPath(String path) throws Exception {
+        android.content.Context ctx = com.taotao.reading.util.AppContext.get();
+        if (ctx == null || path == null) {
+            return null;
+        }
+        String decoded = java.net.URLDecoder.decode(path, "UTF-8");
+        java.io.File target = new java.io.File(decoded).getCanonicalFile();
+        java.io.File[] roots = new java.io.File[]{
+                ctx.getFilesDir(), ctx.getCacheDir(), ctx.getExternalFilesDir(null)};
+        for (java.io.File root : roots) {
+            if (root == null) {
+                continue;
             }
-            conn.setInstanceFollowRedirects(true);
-            if (conn.getResponseCode() / 100 != 2) return null;
-
-            in = conn.getInputStream();
-            byte[] data = readAll(in, 8 * 1024 * 1024);
-            if (data == null) return null;
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
-            if (bounds.outWidth <= 0) return null;
-            BitmapFactory.Options decOpt = new BitmapFactory.Options();
-            decOpt.inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight);
-            return BitmapFactory.decodeByteArray(data, 0, data.length, decOpt);
-        } finally {
-            if (in != null) try { in.close(); } catch (Exception ignored) {}
-
-            if (conn != null) conn.disconnect();
+            String rootPath = root.getCanonicalPath();
+            if (target.getPath().equals(rootPath)
+                    || target.getPath().startsWith(rootPath + java.io.File.separator)) {
+                return target.getPath();
+            }
         }
-    }
-
-    private static byte[] readAll(java.io.InputStream in, int maxBytes) throws Exception {
-        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int r, total = 0;
-        while ((r = in.read(buf)) > 0) {
-            total += r;
-            if (total > maxBytes) return null;
-            bos.write(buf, 0, r);
-        }
-        return bos.toByteArray();
+        return null;
     }
 }

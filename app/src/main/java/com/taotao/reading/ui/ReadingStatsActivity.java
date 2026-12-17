@@ -122,7 +122,7 @@ public class ReadingStatsActivity extends Activity {
         goalText = Widgets.text(this, "", Design.TEXT_META, Design.textSecondary, false);
         goalText.setGravity(Gravity.CENTER);
         goalText.setClickable(true);
-        goalText.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
+        goalText.setBackground(Widgets.glassPillBg(this));
         goalText.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 5),
                 Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 5));
         LinearLayout.LayoutParams goalLp = new LinearLayout.LayoutParams(

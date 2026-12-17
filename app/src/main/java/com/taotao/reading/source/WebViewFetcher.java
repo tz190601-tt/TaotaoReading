@@ -902,4 +902,310 @@ public final class WebViewFetcher {
         }
         return out.toString();
     }
+
+    public static final class SniffResult {
+        public final String mediaUrl;
+        public final String pageUrl;
+
+        public SniffResult(String mediaUrl, String pageUrl) {
+            this.mediaUrl = mediaUrl;
+            this.pageUrl = pageUrl;
+        }
+    }
+
+    public static SniffResult sniffVideoUrl(String pageUrl, Map<String, String> headers,
+                                            int timeoutMs) {
+        if (pageUrl == null || pageUrl.trim().isEmpty()) {
+            return null;
+        }
+        synchronized (COOKIE_SESSION_LOCK) {
+            if (LoginGate.active()) {
+                return null;
+            }
+            if (!clearWebViewCookies()) {
+                return null;
+            }
+            try {
+                return sniffVideoUrlLocked(pageUrl.trim(), headers, timeoutMs);
+            } finally {
+                if (!clearWebViewCookies()) {
+                    clearWebViewCookies();
+                }
+            }
+        }
+    }
+
+    private static SniffResult sniffVideoUrlLocked(String pageUrl,
+                                                   Map<String, String> headers,
+                                                   int timeoutMs) {
+        String target = pageUrl;
+        if (!target.toLowerCase(Locale.ROOT).startsWith("https://")) {
+            if (target.toLowerCase(Locale.ROOT).startsWith("http://")) {
+                target = "https://" + target.substring("http://".length());
+                target = target.replaceFirst("(?i)^(https://[^/:]+):80(/|$)", "$1$2");
+            } else {
+                return null;
+            }
+        }
+        try {
+            com.taotao.reading.util.SsrfGuard.checkUrl(target);
+        } catch (Exception e) {
+            return null;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IllegalStateException("sniffVideoUrl 禁止在主线程调用");
+        }
+        Context ctx = AppContext.get();
+        if (ctx == null) {
+            return null;
+        }
+        final int waitMs = timeoutMs > 0 ? timeoutMs : 15_000;
+        final Map<String, String> hdrs = headers == null
+                ? new LinkedHashMap<String, String>() : new LinkedHashMap<>(headers);
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<String> mediaRef = new AtomicReference<>();
+        final AtomicReference<String> mp4Ref = new AtomicReference<>();
+        final AtomicReference<String> finalPageRef = new AtomicReference<>(target);
+        final AtomicReference<WebView> viewRef = new AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final String loadUrl = target;
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startSniffLoad(ctx, loadUrl, hdrs, viewRef, mediaRef, mp4Ref,
+                            finalPageRef, latch, cancelled);
+                } catch (Throwable t) {
+                    latch.countDown();
+                }
+            }
+        });
+        boolean done = false;
+        try {
+            done = latch.await(waitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (!done) {
+            cancelled.set(true);
+        }
+        final WebView wv = viewRef.getAndSet(null);
+        if (wv != null) {
+            new Handler(Looper.getMainLooper()).post(new Runnable() {
+                @Override
+                public void run() {
+                    destroyQuietly(wv);
+                }
+            });
+        }
+        String media = mediaRef.get();
+        if (media == null) {
+            media = mp4Ref.get();
+        }
+        if (media == null || media.isEmpty()) {
+            return null;
+        }
+        return new SniffResult(media, finalPageRef.get());
+    }
+
+    private static void startSniffLoad(final Context ctx, final String url,
+                                       Map<String, String> headers,
+                                       final AtomicReference<WebView> viewRef,
+                                       final AtomicReference<String> mediaRef,
+                                       final AtomicReference<String> mp4Ref,
+                                       final AtomicReference<String> finalPageRef,
+                                       final CountDownLatch latch,
+                                       final java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        if (cancelled.get()) {
+            latch.countDown();
+            return;
+        }
+        final WebView wv = new WebView(ctx);
+        viewRef.set(wv);
+        ViewGroup holder = new ViewGroup(ctx) {
+            @Override
+            protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            }
+        };
+        holder.addView(wv, new ViewGroup.LayoutParams(1, 1));
+        WebSettings s = wv.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadsImagesAutomatically(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        String ua = headerIgnoreCase(headers, "User-Agent");
+        if (ua != null && !ua.trim().isEmpty()) {
+            s.setUserAgentString(ua.trim());
+        }
+        final Map<String, String> extra = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            String k = e.getKey();
+            if (k == null || e.getValue() == null) {
+                continue;
+            }
+            String lk = k.toLowerCase(Locale.ROOT);
+            if (lk.equals("user-agent") || lk.equals("cookie")
+                    || com.taotao.reading.util.Http.isCredentialHeader(k)) {
+                continue;
+            }
+            extra.put(k, e.getValue());
+        }
+        final Handler handler = new Handler(Looper.getMainLooper());
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view,
+                                                    WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) {
+                    return true;
+                }
+                String u = request.getUrl().toString();
+                if (!u.toLowerCase(Locale.ROOT).startsWith("https://")) {
+                    return true;
+                }
+                try {
+                    com.taotao.reading.util.SsrfGuard.checkUrl(u);
+                } catch (Exception e) {
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view,
+                                                              WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) {
+                    return emptyResponse();
+                }
+                String u = request.getUrl().toString();
+                if (!u.toLowerCase(Locale.ROOT).startsWith("https://")) {
+                    return emptyResponse();
+                }
+                try {
+                    com.taotao.reading.util.SsrfGuard.checkUrl(u);
+                } catch (Exception e) {
+                    return emptyResponse();
+                }
+                String lower = u.toLowerCase(Locale.ROOT);
+                if (lower.contains(".m3u8")) {
+                    if (mediaRef.compareAndSet(null, u)) {
+                        latch.countDown();
+                    }
+                } else if (lower.contains(".mp4")) {
+                    mp4Ref.compareAndSet(null, u);
+                }
+                return null;
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler,
+                                           SslError error) {
+                handler.cancel();
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String startedUrl,
+                                      android.graphics.Bitmap favicon) {
+                blockRealtimeChannels(view);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String finishedUrl) {
+                blockRealtimeChannels(view);
+                if (finishedUrl != null && !finishedUrl.isEmpty()) {
+                    finalPageRef.set(finishedUrl);
+                }
+                if (mediaRef.get() != null) {
+                    latch.countDown();
+                    return;
+                }
+                probeVideoJs(view, mediaRef, mp4Ref, latch);
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (cancelled.get() || latch.getCount() == 0) {
+                            return;
+                        }
+                        if (mediaRef.get() != null || mp4Ref.get() != null) {
+                            latch.countDown();
+                            return;
+                        }
+                        probeVideoJs(view, mediaRef, mp4Ref, latch);
+                    }
+                }, 2500);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    latch.countDown();
+                }
+            }
+        });
+        wv.loadUrl(url, extra);
+    }
+
+    private static void blockRealtimeChannels(WebView view) {
+        String js = "(function(){try{window.WebSocket=function(){"
+                + "throw new Error('blocked');};}catch(e){}"
+                + "try{window.RTCPeerConnection=function(){"
+                + "throw new Error('blocked');};}catch(e){}"
+                + "try{window.webkitRTCPeerConnection=window.RTCPeerConnection;}catch(e){}"
+                + "})()";
+        try {
+            view.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void probeVideoJs(WebView view,
+                                     final AtomicReference<String> mediaRef,
+                                     final AtomicReference<String> mp4Ref,
+                                     final CountDownLatch latch) {
+        String js = "(function(){var out=[];"
+                + "try{var vs=document.querySelectorAll('video');"
+                + "for(var i=0;i<vs.length;i++){var s=vs[i].currentSrc||vs[i].src||'';"
+                + "if(s)out.push(s);}}catch(e){}"
+                + "try{var rs=performance.getEntriesByType('resource');"
+                + "for(var j=0;j<rs.length;j++){var n=rs[j].name||'';"
+                + "if(n.indexOf('.m3u8')>=0||n.indexOf('.mp4')>=0)out.push(n);}}catch(e){}"
+                + "return out.join('\\n');})()";
+        view.evaluateJavascript(js, value -> {
+            String text = decodeJsString(value);
+            if (text == null) {
+                return;
+            }
+            for (String line : text.split("\n")) {
+                String u = line.trim();
+                if (!u.toLowerCase(Locale.ROOT).startsWith("https://")) {
+                    continue;
+                }
+                try {
+                    com.taotao.reading.util.SsrfGuard.checkUrl(u);
+                } catch (Exception e) {
+                    continue;
+                }
+                String lower = u.toLowerCase(Locale.ROOT);
+                if (lower.contains(".m3u8")) {
+                    if (mediaRef.compareAndSet(null, u)) {
+                        latch.countDown();
+                        return;
+                    }
+                } else if (lower.contains(".mp4")) {
+                    mp4Ref.compareAndSet(null, u);
+                }
+            }
+            if (mp4Ref.get() != null) {
+                latch.countDown();
+            }
+        });
+    }
+
+    private static WebResourceResponse emptyResponse() {
+        return new WebResourceResponse("text/plain", "utf-8",
+                new java.io.ByteArrayInputStream(new byte[0]));
+    }
 }

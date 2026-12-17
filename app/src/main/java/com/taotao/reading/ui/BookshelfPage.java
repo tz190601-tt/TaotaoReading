@@ -87,6 +87,7 @@ public class BookshelfPage extends PageView {
         titleRow.addView(Widgets.pageTitle(ctx, "书架"));
         titles.addView(titleRow);
         countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false);
+        countText.setVisibility(GONE);
         titles.addView(countText);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -267,7 +268,11 @@ public class BookshelfPage extends PageView {
                     books.clear();
                     books.addAll(list);
                     adapter.notifyDataSetChanged();
-                    countText.setText(list.isEmpty() ? "还没有书" : "共 " + list.size() + " 本");
+                    countText.setText("还没有书");
+                    countText.setVisibility(list.isEmpty() ? VISIBLE : GONE);
+                    if (!list.isEmpty() && getContext() instanceof MainActivity) {
+                        ((MainActivity) getContext()).setPageFog(0, list.get(0).name);
+                    }
                     emptyView.setVisibility(list.isEmpty() ? VISIBLE : GONE);
                     grid.setVisibility(list.isEmpty() ? GONE : VISIBLE);
                 }
@@ -452,7 +457,7 @@ public class BookshelfPage extends PageView {
                 cell.setOrientation(LinearLayout.VERTICAL);
 
                 cell.setBackground(Widgets.cardBg(ctx, Design.surface));
-                int cp = Dimen.dp(ctx, Design.SPACE_SM);
+                int cp = Dimen.dp(ctx, 10);
                 cell.setPadding(cp, cp, cp, cp);
 
                 android.widget.FrameLayout coverBox = new android.widget.FrameLayout(ctx);
@@ -474,7 +479,7 @@ public class BookshelfPage extends PageView {
                 coverBox.addView(badge, badgeLp);
                 cell.addView(coverBox, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-                name = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textPrimary, false);
+                name = Widgets.text(ctx, "", Design.TEXT_BODY - 1f, Design.textPrimary, false);
                 name.setMaxLines(1);
                 name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 name.setTag("name");

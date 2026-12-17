@@ -123,6 +123,7 @@ public class SourcesPage extends PageView {
         header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
         header.addView(Widgets.pageTitle(ctx, "书源"));
         countText = Widgets.text(ctx, "", Design.TEXT_META, Design.textSecondary, false);
+        countText.setVisibility(GONE);
         header.addView(countText);
         root.addView(header);
 
@@ -160,8 +161,8 @@ public class SourcesPage extends PageView {
         actionRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
         healthBtn = Widgets.text(ctx, "书源体检", Design.TEXT_SUB, Design.textPrimary, false);
         healthBtn.setGravity(Gravity.CENTER);
-        healthBtn.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 5), Dimen.dp(ctx, 14), Dimen.dp(ctx, 5));
-        healthBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
+        healthBtn.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 6), Dimen.dp(ctx, 14), Dimen.dp(ctx, 6));
+        healthBtn.setBackground(Widgets.glassPillBg(ctx));
         healthBtn.setClickable(true);
         healthBtn.setOnClickListener(v -> onHealthButton());
         actionRow.addView(healthBtn);
@@ -224,7 +225,7 @@ public class SourcesPage extends PageView {
         TextView t = Widgets.text(ctx, label, Design.TEXT_SUB, Design.textSecondary, false);
         t.setGravity(Gravity.CENTER);
         int ph = Dimen.dp(ctx, 14);
-        int pv = Dimen.dp(ctx, 5);
+        int pv = Dimen.dp(ctx, 6);
         t.setPadding(ph, pv, ph, pv);
         t.setClickable(true);
         t.setOnClickListener(v -> {
@@ -241,10 +242,7 @@ public class SourcesPage extends PageView {
         if (filterAllBtn == null) return;
         TextView[] chips = {filterAllBtn, filterTextBtn, filterComicBtn};
         for (int i = 0; i < chips.length; i++) {
-            boolean selected = typeFilter == i;
-            chips[i].setBackground(Widgets.roundedBg(
-                    selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL, getContext()));
-            chips[i].setTextColor(selected ? 0xFFFFFFFF : Design.textSecondary);
+            Widgets.styleFilterChip(chips[i], typeFilter == i);
         }
     }
 
@@ -299,7 +297,12 @@ public class SourcesPage extends PageView {
                 rebuildDisplay();
                 adapter.notifyDataSetChanged();
                 long enabled = all.stream().filter(r -> r.enabled).count();
-                countText.setText(ComicLabels.sourceCountLine(all.size(), comicTotal, enabled));
+                String countLine = ComicLabels.sourceCountLine(all.size(), comicTotal, enabled);
+                countText.setText(countLine);
+                countText.setVisibility(countLine.isEmpty() ? GONE : VISIBLE);
+                if (!all.isEmpty() && getContext() instanceof MainActivity) {
+                    ((MainActivity) getContext()).setPageFog(2, all.get(0).name);
+                }
                 if (!healthRunning.get()) {
                     setHealthStatus(healthSummaryText(all));
                 }
@@ -720,6 +723,7 @@ public class SourcesPage extends PageView {
                 holder.label.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 texts.addView(holder.label);
                 holder.meta = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+                holder.meta.setVisibility(GONE);
                 LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 mlp.topMargin = Dimen.dp(ctx, 2);
@@ -733,7 +737,6 @@ public class SourcesPage extends PageView {
             }
             boolean collapsed = collapsedGroups.contains(h.group);
             holder.label.setText(h.group);
-            holder.meta.setText(h.count + " 个 · 已启用 " + h.enabledCount);
             holder.arrow.setText(collapsed ? "▸" : "▾");
             row.setOnClickListener(v -> toggleGroup(h.group));
             return row;
@@ -763,7 +766,7 @@ public class SourcesPage extends PageView {
                 LinearLayout nameRow = new LinearLayout(ctx);
                 nameRow.setOrientation(LinearLayout.HORIZONTAL);
                 nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                holder.name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
+                holder.name = Widgets.text(ctx, "", Design.TEXT_BODY + 1f, Design.textPrimary, true);
                 holder.name.setMaxLines(1);
                 holder.name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 nameRow.addView(holder.name, new LinearLayout.LayoutParams(

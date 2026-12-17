@@ -23,9 +23,9 @@ public final class ComicLabels {
         if (comic) {
             if (lastChapterIndex > 0) {
                 int cur = Math.min(lastChapterIndex + 1, totalChapters);
-                return "读到第 " + cur + " 话 · 共 " + totalChapters + " 话";
+                return "读到第 " + cur + " 话";
             }
-            return "共 " + totalChapters + " 话";
+            return "";
         }
         if (lastChapterIndex > 0) {
             int pct = (int) Math.min(100, (lastChapterIndex + 1) * 100f / totalChapters);
@@ -45,13 +45,7 @@ public final class ComicLabels {
         if (total <= 0) {
             return "尚未导入书源";
         }
-        StringBuilder sb = new StringBuilder("共 ").append(total).append(" 个");
-        if (comicCount > 0) {
-            sb.append("（文字 ").append(total - comicCount)
-                    .append(" · 漫画 ").append(comicCount).append("）");
-        }
-        sb.append("，已启用 ").append(enabled).append(" 个");
-        return sb.toString();
+        return "";
     }
 
     public static String importResultLine(int total, int comicCount) {

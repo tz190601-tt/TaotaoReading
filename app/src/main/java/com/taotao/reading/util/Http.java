@@ -300,6 +300,73 @@ public final class Http {
         }
     }
 
+    public static String upgradeToHttps(String url) {
+        if (url == null) {
+            return null;
+        }
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("https://")) {
+            return url;
+        }
+        if (!lower.startsWith("http://")) {
+            return null;
+        }
+        try {
+            URL parsed = new URL(url);
+            int port = parsed.getPort() == 80 ? -1 : parsed.getPort();
+            return new URL("https", parsed.getHost(), port,
+                    parsed.getFile()).toExternalForm();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static boolean sameRegistrableDomain(String a, String b) {
+        String ha = hostOfUrl(a);
+        String hb = hostOfUrl(b);
+        if (ha == null || hb == null) {
+            return false;
+        }
+        if (ha.equals(hb) || ha.endsWith("." + hb) || hb.endsWith("." + ha)) {
+            return true;
+        }
+        String ra = registrableDomain(ha);
+        String rb = registrableDomain(hb);
+        return ra != null && ra.equals(rb);
+    }
+
+    private static String hostOfUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        try {
+            String host = new URL(url.trim()).getHost();
+            return host == null || host.isEmpty() ? null : host.toLowerCase(Locale.ROOT);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String registrableDomain(String host) {
+        String[] parts = host.split("\\.");
+        if (parts.length < 2) {
+            return null;
+        }
+        String tld = parts[parts.length - 1];
+        String sld = parts[parts.length - 2];
+        if (tld.length() == 2 && parts.length >= 3 && isSecondLevelLabel(sld)) {
+            return parts[parts.length - 3] + "." + sld + "." + tld;
+        }
+        return sld + "." + tld;
+    }
+
+    private static boolean isSecondLevelLabel(String label) {
+        return label.equals("com") || label.equals("net") || label.equals("org")
+                || label.equals("gov") || label.equals("edu") || label.equals("ac")
+                || label.equals("co") || label.equals("ne") || label.equals("or")
+                || label.equals("go") || label.equals("mil") || label.equals("info");
+    }
+
     public static String sanitizeHeaderName(String name) {
         if (name == null) return null;
         String n = name.trim();

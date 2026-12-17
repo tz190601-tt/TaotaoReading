@@ -167,11 +167,11 @@ public class BookDetailActivity extends Activity {
         coverBook.coverUrl = coverUrl;
         CoverView cover = new CoverView(this);
         cover.setBook(coverBook);
-        head.addView(cover, new LinearLayout.LayoutParams(Dimen.dp(this, 96), Dimen.dp(this, 128)));
+        head.addView(cover, new LinearLayout.LayoutParams(Dimen.dp(this, 104), Dimen.dp(this, 139)));
 
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, 2), 0, 0);
+        info.setPadding(Dimen.dp(this, 16), Dimen.dp(this, 2), 0, 0);
         TextView nameTv = Widgets.text(this, name, Design.TEXT_TITLE, Design.textPrimary, true);
         nameTv.setMaxLines(2);
         nameTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -205,8 +205,8 @@ public class BookDetailActivity extends Activity {
         itlp.topMargin = Dimen.dp(this, Design.SPACE_SECTION);
         content.addView(introTitle, itlp);
         introText = Widgets.text(this, intro.isEmpty() ? "正在加载详情…" : intro,
-                Design.TEXT_BODY, Design.textSecondary, false);
-        introText.setLineSpacing(Dimen.dp(this, 3), 1.25f);
+                Design.TEXT_BODY, Design.textPrimary, false);
+        introText.setLineSpacing(0, 1.45f);
         LinearLayout.LayoutParams inlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         inlp.topMargin = Dimen.dp(this, Design.SPACE_SM);
@@ -228,11 +228,11 @@ public class BookDetailActivity extends Activity {
 
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        b2.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
+        b2.leftMargin = Dimen.dp(this, 8);
         LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        b3.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
+        b3.leftMargin = Dimen.dp(this, 8);
         LinearLayout.LayoutParams b4 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
-        b4.leftMargin = Dimen.dp(this, Design.HEADER_TOP);
+        b4.leftMargin = Dimen.dp(this, 8);
         bottomIn.addView(addBtn, b1);
         bottomIn.addView(changeBtn, b2);
         bottomIn.addView(dlBtn, b3);
@@ -402,11 +402,7 @@ public class BookDetailActivity extends Activity {
                     }
                     if (comic) {
                         StringBuilder meta = new StringBuilder();
-                        if (fTocCount > 0) {
-                            meta.append("共 ").append(fTocCount).append(" 话");
-                        }
                         if (!fKind.isEmpty()) {
-                            if (meta.length() > 0) meta.append(" · ");
                             meta.append(fKind);
                         }
                         if (meta.length() > 0) {

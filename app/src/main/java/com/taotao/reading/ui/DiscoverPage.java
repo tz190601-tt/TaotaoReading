@@ -18,6 +18,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.SourceDao;
 import com.taotao.reading.data.SourceStatsStore;
 import com.taotao.reading.source.BookSource;
@@ -204,7 +205,7 @@ public class DiscoverPage extends PageView {
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
         searchBar.setBackground(Widgets.cardBg(ctx, Design.surface));
-        searchBar.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.SPACE_XS), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_XS));
+        searchBar.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 6), Dimen.dp(ctx, 6), Dimen.dp(ctx, 6));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sbLp.setMargins(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.SPACE_XS));
@@ -249,7 +250,7 @@ public class DiscoverPage extends PageView {
 
         backToBrowseBtn = Widgets.text(ctx, "← 分类", Design.TEXT_SUB, Design.accent, true);
         backToBrowseBtn.setGravity(Gravity.CENTER);
-        backToBrowseBtn.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
+        backToBrowseBtn.setBackground(Widgets.glassPillBg(ctx));
         backToBrowseBtn.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM), Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, Design.HEADER_BOTTOM));
         backToBrowseBtn.setClickable(true);
         backToBrowseBtn.setVisibility(GONE);
@@ -357,7 +358,7 @@ public class DiscoverPage extends PageView {
     private TextView groupFilterChip(Context ctx, final int filter) {
         TextView t = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textSecondary, false);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 5), Dimen.dp(ctx, 14), Dimen.dp(ctx, 5));
+        t.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 6), Dimen.dp(ctx, 14), Dimen.dp(ctx, 6));
         t.setClickable(true);
         t.setOnClickListener(v -> {
             if (groupFilter == filter) return;
@@ -382,15 +383,12 @@ public class DiscoverPage extends PageView {
                 && countByType(false) > 0 && countByType(true) > 0;
         groupFilterRow.setVisibility(show ? VISIBLE : GONE);
         if (!show) return;
-        groupAllChip.setText("全部 " + results.size());
-        groupTextChip.setText("书本 " + countByType(false));
-        groupComicChip.setText("漫画 " + countByType(true));
+        groupAllChip.setText("全部");
+        groupTextChip.setText("书本");
+        groupComicChip.setText("漫画");
         TextView[] chips = {groupAllChip, groupTextChip, groupComicChip};
         for (int i = 0; i < chips.length; i++) {
-            boolean selected = groupFilter == i;
-            chips[i].setBackground(Widgets.roundedBg(
-                    selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL, getContext()));
-            chips[i].setTextColor(selected ? 0xFFFFFFFF : Design.textSecondary);
+            Widgets.styleFilterChip(chips[i], groupFilter == i);
         }
     }
 
@@ -428,6 +426,9 @@ public class DiscoverPage extends PageView {
     private void notifyResultsChanged() {
         rebuildDisplayRows();
         if (adapter != null) adapter.notifyDataSetChanged();
+        if (!results.isEmpty() && getContext() instanceof MainActivity) {
+            ((MainActivity) getContext()).setPageFog(1, results.get(0).name);
+        }
     }
 
     private void applySearchGrouping() {
@@ -873,12 +874,12 @@ public class DiscoverPage extends PageView {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
         card.setBackground(Widgets.pressBg(ctx, genreCardTint(sec), Design.RADIUS_CARD));
-        card.setPadding(Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 10),
-                Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 10));
+        card.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 12),
+                Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 12));
         card.setClickable(true);
         card.setOnClickListener(v -> openAggregate(c));
         TextView name = Widgets.text(ctx, c.displayName(),
-                Design.TEXT_BODY, Design.textPrimary, true);
+                Design.TEXT_BODY + 1f, Design.textPrimary, true);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
@@ -976,6 +977,7 @@ public class DiscoverPage extends PageView {
         exploreMode = false;
 
         final int token = ++searchToken;
+        statusText.setVisibility(VISIBLE);
         statusText.setText("正在读取「" + source.bookSourceName + "」的分类…");
         App.io().execute(() -> {
             List<SourceEngine.ExploreKind> kinds;
@@ -1056,6 +1058,7 @@ public class DiscoverPage extends PageView {
         final BookSource src = exploreSource;
         final SourceEngine.ExploreKind kind = exploreKind;
         progress.setVisibility(VISIBLE);
+        statusText.setVisibility(VISIBLE);
         statusText.setText("正在加载「" + kind.title + "」第 " + page + " 页…");
         App.io().execute(() -> {
             List<SearchBook> found = null;
@@ -1109,6 +1112,7 @@ public class DiscoverPage extends PageView {
         notifyResultsChanged();
         if (resultList != null) resultList.setSelection(0);
         progress.setVisibility(VISIBLE);
+        statusText.setVisibility(VISIBLE);
         statusText.setText("正在聚合「" + category.displayName() + "」…");
         List<String> urls = new ArrayList<>();
         for (ExploreCategories.Entry e : category.entries) {
@@ -1262,6 +1266,7 @@ public class DiscoverPage extends PageView {
 
         final int token = ++searchToken;
         progress.setVisibility(VISIBLE);
+        statusText.setVisibility(VISIBLE);
         statusText.setText("正在准备书源…");
         App.io().execute(() -> {
             List<BookSource> parsed = new ArrayList<>();
@@ -1430,6 +1435,7 @@ public class DiscoverPage extends PageView {
             notifyResultsChanged();
         }
         if (results.isEmpty()) {
+            statusText.setVisibility(VISIBLE);
             if (failedCount >= total) {
                 statusText.setText("所有书源都搜索失败，检查网络或书源可用性");
             } else if (pendingCount > 0) {
@@ -1438,13 +1444,18 @@ public class DiscoverPage extends PageView {
                 statusText.setText("没有搜到相关书籍，换个关键词试试");
             }
         } else {
-            StringBuilder sb = new StringBuilder("共找到 ").append(results.size()).append(" 本");
+            StringBuilder sb = new StringBuilder();
             if (pendingCount > 0) {
-                sb.append("（").append(pendingCount).append(" 个书源超时未响应）");
-            } else if (failedCount > 0) {
-                sb.append("（").append(failedCount).append(" 个书源失败）");
+                sb.append(pendingCount).append(" 个书源超时未响应");
+            }
+            if (failedCount > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append(failedCount).append(" 个书源失败");
             }
             statusText.setText(sb.toString());
+            statusText.setVisibility(sb.length() == 0 ? GONE : VISIBLE);
         }
     }
 
@@ -1504,13 +1515,13 @@ public class DiscoverPage extends PageView {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setBackground(Widgets.cardBg(ctx, Design.surface));
-                int p = Dimen.dp(ctx, Design.SPACE_ITEM);
+                int p = Dimen.dp(ctx, 14);
                 row.setPadding(p, p, p, p);
                 AbsListViewMargin.wrap(row);
 
                 CoverView cover = new CoverView(ctx);
                 cover.setTag("cover");
-                row.addView(cover, new LinearLayout.LayoutParams(Dimen.dp(ctx, 45), Dimen.dp(ctx, 60)));
+                row.addView(cover, new LinearLayout.LayoutParams(Dimen.dp(ctx, 48), Dimen.dp(ctx, 64)));
 
                 LinearLayout texts = new LinearLayout(ctx);
                 texts.setOrientation(LinearLayout.VERTICAL);
@@ -1519,7 +1530,7 @@ public class DiscoverPage extends PageView {
                 LinearLayout nameRow = new LinearLayout(ctx);
                 nameRow.setOrientation(LinearLayout.HORIZONTAL);
                 nameRow.setGravity(Gravity.CENTER_VERTICAL);
-                name = Widgets.text(ctx, "", Design.TEXT_BODY, Design.textPrimary, true);
+                name = Widgets.text(ctx, "", Design.TEXT_BODY + 1f, Design.textPrimary, true);
                 name.setMaxLines(1);
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setTag("name");

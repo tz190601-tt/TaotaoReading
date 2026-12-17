@@ -1069,7 +1069,7 @@ public class ComicReaderActivity extends Activity {
             items[i] = (t == null || t.isEmpty()) ? ("第 " + (i + 1) + " 话") : t;
         }
         tocDialog = new GlassDialog.Builder(this)
-                .title("目录（共 " + chapters.size() + " 话）")
+                .title("目录")
                 .items(items, which -> {
                     if (which != chapterIndex) {
                         saveProgress();

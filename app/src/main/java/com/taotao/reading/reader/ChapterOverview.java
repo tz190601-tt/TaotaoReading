@@ -53,6 +53,16 @@ public final class ChapterOverview {
         return Math.max(1, (int) Math.round(charCount / (double) CHARS_PER_MINUTE));
     }
 
+    public static String metaLine(int currentChapter, int totalChapters) {
+        if (totalChapters <= 0) {
+            return currentChapter >= 0 ? "当前第 " + (currentChapter + 1) + " 章" : "";
+        }
+        if (currentChapter >= 0) {
+            return "当前第 " + (currentChapter + 1) + " 章 · 共 " + totalChapters + " 章";
+        }
+        return "共 " + totalChapters + " 章";
+    }
+
     public static String summarize(String chapterText, String chapterTitle) {
         if (chapterText == null) {
             return "";

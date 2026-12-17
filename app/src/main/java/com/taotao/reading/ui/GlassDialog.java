@@ -297,9 +297,9 @@ public final class GlassDialog {
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(Dimen.dp(ctx, 48));
+            row.setMinimumHeight(Dimen.dp(ctx, 50));
             int padH = Dimen.dp(ctx, Design.DIALOG_PAD_H);
-            row.setPadding(padH, Dimen.dp(ctx, 6), padH, Dimen.dp(ctx, 6));
+            row.setPadding(padH, Dimen.dp(ctx, 8), padH, Dimen.dp(ctx, 8));
             row.setBackground(Widgets.pressBg(ctx, Color.TRANSPARENT, 0));
             row.setClickable(true);
 
@@ -329,10 +329,10 @@ public final class GlassDialog {
                                 final ButtonListener listener) {
             TextView b = Widgets.text(ctx, text, Design.TEXT_BODY, color, bold);
             b.setGravity(Gravity.CENTER);
-            b.setMinimumHeight(Dimen.dp(ctx, 40));
-            int padH = Dimen.dp(ctx, 12);
+            b.setMinimumHeight(Dimen.dp(ctx, 42));
+            int padH = Dimen.dp(ctx, 16);
             b.setPadding(padH, 0, padH, 0);
-            b.setBackground(Widgets.pressBg(ctx, Color.TRANSPARENT, Design.RADIUS_BUTTON));
+            b.setBackground(Widgets.glassPillBg(ctx));
             b.setClickable(true);
             b.setLayoutParams(new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));

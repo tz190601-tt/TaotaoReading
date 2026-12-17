@@ -262,11 +262,10 @@ public class ReplaceRulesActivity extends Activity {
     private TextView chip(final String label) {
         boolean selected = label.equals(selectedGroup);
         TextView c = Widgets.text(this, label, Design.TEXT_SUB,
-                selected ? 0xFFFFFFFF : Design.textPrimary, selected);
+                selected ? Design.accent : Design.textPrimary, selected);
         c.setGravity(Gravity.CENTER);
         c.setSingleLine(true);
-        c.setBackground(Widgets.pressBg(this,
-                selected ? Design.accent : Design.surfaceAlt, Design.RADIUS_PILL));
+        c.setBackground(Widgets.chipBg(this, selected));
         int padH = Dimen.dp(this, Design.SPACE_SECTION);
         int padV = Dimen.dp(this, Design.SPACE_SM);
         c.setPadding(padH, padV, padH, padV);

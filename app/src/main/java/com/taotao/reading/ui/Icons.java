@@ -32,12 +32,27 @@ public final class Icons {
     public static final int IMPORT_FILE = 18;
     public static final int PASTE = 19;
     public static final int REFRESH = 20;
+    public static final int OVERVIEW = 21;
+    public static final int TAB_VIDEO = 22;
+    public static final int PLAY = 23;
+    public static final int PAUSE = 24;
+    public static final int PREV = 25;
+    public static final int NEXT = 26;
+    public static final int STAR = 27;
 
     private Icons() {}
 
     public static Drawable of(Context ctx, int type, int color, float sizeDp) {
+        return make(ctx, type, color, sizeDp, false);
+    }
+
+    public static Drawable ofFilled(Context ctx, int type, int color, float sizeDp) {
+        return make(ctx, type, color, sizeDp, true);
+    }
+
+    private static Drawable make(Context ctx, int type, int color, float sizeDp, boolean filled) {
         int px = Dimen.dp(ctx, sizeDp);
-        LineIcon d = new LineIcon(type, color, px);
+        LineIcon d = new LineIcon(type, color, px, filled);
         d.setBounds(0, 0, px, px);
         return d;
     }
@@ -45,14 +60,16 @@ public final class Icons {
     private static class LineIcon extends Drawable {
         private final int type;
         private int color;
+        private final boolean filled;
 
         private final int sizePx;
         private final Paint paint;
 
-        LineIcon(int type, int color, int sizePx) {
+        LineIcon(int type, int color, int sizePx, boolean filled) {
             this.type = type;
             this.color = color;
             this.sizePx = sizePx;
+            this.filled = filled;
             paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             paint.setColor(color);
             paint.setStyle(Paint.Style.STROKE);
@@ -79,10 +96,11 @@ public final class Icons {
             final int capturedType = type;
             final int capturedColor = color;
             final int capturedSize = sizePx;
+            final boolean capturedFilled = filled;
             return new ConstantState() {
                 @Override
                 public Drawable newDrawable() {
-                    return new LineIcon(capturedType, capturedColor, capturedSize);
+                    return new LineIcon(capturedType, capturedColor, capturedSize, capturedFilled);
                 }
 
                 @Override
@@ -119,8 +137,163 @@ public final class Icons {
             canvas.scale(s, s);
 
             paint.setStrokeWidth(1.7f);
+            if (filled && drawFilledGlyph(canvas, type, paint)) {
+                canvas.restore();
+                return;
+            }
             drawGlyph(canvas, type, paint);
             canvas.restore();
+        }
+
+        private static boolean drawFilledGlyph(Canvas c, int type, Paint p) {
+            Paint fill = new Paint(p);
+            fill.setStyle(Paint.Style.FILL);
+            Path path = new Path();
+            switch (type) {
+                case TAB_SHELF:
+                    c.drawRect(4.5f, 5f, 8.5f, 19f, fill);
+                    c.drawRect(10f, 5f, 14f, 19f, fill);
+                    path.moveTo(16.2f, 5.6f);
+                    path.lineTo(19.8f, 7.2f);
+                    path.lineTo(16.6f, 18.6f);
+                    path.lineTo(13f, 17f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    return true;
+                case TAB_DISCOVER: {
+                    int save = c.saveLayer(0f, 0f, 24f, 24f, null);
+                    c.drawCircle(12f, 12f, 8.5f, fill);
+                    Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    clear.setStyle(Paint.Style.FILL);
+                    clear.setXfermode(new android.graphics.PorterDuffXfermode(
+                            android.graphics.PorterDuff.Mode.CLEAR));
+                    path.moveTo(15.8f, 8.2f);
+                    path.lineTo(13.4f, 13.4f);
+                    path.lineTo(8.2f, 15.8f);
+                    path.lineTo(10.6f, 10.6f);
+                    path.close();
+                    c.drawPath(path, clear);
+                    c.restoreToCount(save);
+                    return true;
+                }
+                case TAB_SOURCE:
+                    path.moveTo(12f, 3.8f);
+                    path.lineTo(20f, 8.3f);
+                    path.lineTo(12f, 12.8f);
+                    path.lineTo(4f, 8.3f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    path.reset();
+                    path.moveTo(4.8f, 12.4f);
+                    path.lineTo(12f, 16.5f);
+                    path.lineTo(19.2f, 12.4f);
+                    path.lineTo(19.2f, 14.8f);
+                    path.lineTo(12f, 18.9f);
+                    path.lineTo(4.8f, 14.8f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    path.reset();
+                    path.moveTo(4.8f, 16.8f);
+                    path.lineTo(12f, 20.8f);
+                    path.lineTo(19.2f, 16.8f);
+                    path.lineTo(19.2f, 19.2f);
+                    path.lineTo(12f, 23.2f);
+                    path.lineTo(4.8f, 19.2f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    return true;
+                case TAB_MINE:
+                    c.drawCircle(12f, 8.2f, 3.6f, fill);
+                    path.moveTo(4.8f, 20.4f);
+                    path.quadTo(12f, 12.6f, 19.2f, 20.4f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    return true;
+                case LIST:
+                    c.drawRoundRect(8.4f, 5.9f, 20.4f, 8.1f, 1.1f, 1.1f, fill);
+                    c.drawRoundRect(8.4f, 10.9f, 20.4f, 13.1f, 1.1f, 1.1f, fill);
+                    c.drawRoundRect(8.4f, 15.9f, 20.4f, 18.1f, 1.1f, 1.1f, fill);
+                    c.drawCircle(4.8f, 7f, 1.7f, fill);
+                    c.drawCircle(4.8f, 12f, 1.7f, fill);
+                    c.drawCircle(4.8f, 17f, 1.7f, fill);
+                    return true;
+                case OVERVIEW: {
+                    int save = c.saveLayer(0f, 0f, 24f, 24f, null);
+                    path.moveTo(12f, 6.2f);
+                    path.cubicTo(9.2f, 4.6f, 6.2f, 4.6f, 4f, 5.4f);
+                    path.lineTo(4f, 18.6f);
+                    path.cubicTo(6.2f, 17.8f, 9.2f, 17.8f, 12f, 19.4f);
+                    path.cubicTo(14.8f, 17.8f, 17.8f, 17.8f, 20f, 18.6f);
+                    path.lineTo(20f, 5.4f);
+                    path.cubicTo(17.8f, 4.6f, 14.8f, 4.6f, 12f, 6.2f);
+                    path.close();
+                    c.drawPath(path, fill);
+                    Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    clear.setStyle(Paint.Style.FILL);
+                    clear.setXfermode(new android.graphics.PorterDuffXfermode(
+                            android.graphics.PorterDuff.Mode.CLEAR));
+                    c.drawRect(11.4f, 6f, 12.6f, 19.6f, clear);
+                    c.restoreToCount(save);
+                    c.drawPath(sparklePath(18.4f, 4.6f, 2.6f), fill);
+                    return true;
+                }
+                case TAB_VIDEO: {
+                    int save = c.saveLayer(0f, 0f, 24f, 24f, null);
+                    c.drawRoundRect(3.6f, 5f, 20.4f, 19f, 2.4f, 2.4f, fill);
+                    Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    clear.setStyle(Paint.Style.FILL);
+                    clear.setXfermode(new android.graphics.PorterDuffXfermode(
+                            android.graphics.PorterDuff.Mode.CLEAR));
+                    for (int i = 0; i < 3; i++) {
+                        float y = 7.4f + i * 3.6f;
+                        c.drawRoundRect(5.2f, y, 6.8f, y + 2f, 0.8f, 0.8f, clear);
+                        c.drawRoundRect(17.2f, y, 18.8f, y + 2f, 0.8f, 0.8f, clear);
+                    }
+                    path.moveTo(10.2f, 9.2f);
+                    path.lineTo(15.4f, 12f);
+                    path.lineTo(10.2f, 14.8f);
+                    path.close();
+                    c.drawPath(path, clear);
+                    c.restoreToCount(save);
+                    return true;
+                }
+                case STAR:
+                    c.drawPath(starPath(), fill);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static Path starPath() {
+            Path path = new Path();
+            path.moveTo(12f, 3.6f);
+            path.lineTo(14.6f, 9.2f);
+            path.lineTo(20.6f, 9.9f);
+            path.lineTo(16.1f, 13.9f);
+            path.lineTo(17.5f, 19.8f);
+            path.lineTo(12f, 16.6f);
+            path.lineTo(6.5f, 19.8f);
+            path.lineTo(7.9f, 13.9f);
+            path.lineTo(3.4f, 9.9f);
+            path.lineTo(9.4f, 9.2f);
+            path.close();
+            return path;
+        }
+
+        private static Path sparklePath(float cx, float cy, float r) {
+            Path path = new Path();
+            float w = r * 0.32f;
+            path.moveTo(cx, cy - r);
+            path.lineTo(cx + w, cy - w);
+            path.lineTo(cx + r, cy);
+            path.lineTo(cx + w, cy + w);
+            path.lineTo(cx, cy + r);
+            path.lineTo(cx - w, cy + w);
+            path.lineTo(cx - r, cy);
+            path.lineTo(cx - w, cy - w);
+            path.close();
+            return path;
         }
 
         private static void drawGlyph(Canvas c, int type, Paint p) {
@@ -306,6 +479,76 @@ public final class Icons {
                     c.drawPath(path, p);
                     break;
                 }
+                case OVERVIEW:
+                    path.moveTo(12f, 6.2f);
+                    path.cubicTo(9.2f, 4.6f, 6.2f, 4.6f, 4f, 5.4f);
+                    path.lineTo(4f, 18.6f);
+                    path.cubicTo(6.2f, 17.8f, 9.2f, 17.8f, 12f, 19.4f);
+                    path.cubicTo(14.8f, 17.8f, 17.8f, 17.8f, 20f, 18.6f);
+                    path.lineTo(20f, 5.4f);
+                    path.cubicTo(17.8f, 4.6f, 14.8f, 4.6f, 12f, 6.2f);
+                    c.drawPath(path, p);
+                    c.drawLine(12f, 6.2f, 12f, 19.4f, p);
+                    Paint spark = new Paint(p);
+                    spark.setStyle(Paint.Style.FILL);
+                    c.drawPath(sparklePath(18.4f, 4.6f, 2.6f), spark);
+                    break;
+                case TAB_VIDEO:
+                    c.drawRoundRect(3.6f, 5f, 20.4f, 19f, 2.4f, 2.4f, p);
+                    c.drawLine(7.6f, 5f, 7.6f, 19f, p);
+                    c.drawLine(16.4f, 5f, 16.4f, 19f, p);
+                    c.drawLine(3.6f, 9.6f, 7.6f, 9.6f, p);
+                    c.drawLine(3.6f, 14.4f, 7.6f, 14.4f, p);
+                    c.drawLine(16.4f, 9.6f, 20.4f, 9.6f, p);
+                    c.drawLine(16.4f, 14.4f, 20.4f, 14.4f, p);
+                    path.moveTo(10.4f, 9.4f);
+                    path.lineTo(14.8f, 12f);
+                    path.lineTo(10.4f, 14.6f);
+                    path.close();
+                    c.drawPath(path, p);
+                    break;
+                case PLAY: {
+                    Paint fillPlay = new Paint(p);
+                    fillPlay.setStyle(Paint.Style.FILL);
+                    path.moveTo(7f, 4.6f);
+                    path.lineTo(19.4f, 12f);
+                    path.lineTo(7f, 19.4f);
+                    path.close();
+                    c.drawPath(path, fillPlay);
+                    break;
+                }
+                case PAUSE: {
+                    Paint fillPause = new Paint(p);
+                    fillPause.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(6f, 4.8f, 9.6f, 19.2f, 1.2f, 1.2f, fillPause);
+                    c.drawRoundRect(14.4f, 4.8f, 18f, 19.2f, 1.2f, 1.2f, fillPause);
+                    break;
+                }
+                case PREV: {
+                    Paint fillPrev = new Paint(p);
+                    fillPrev.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(5f, 5f, 7.4f, 19f, 1f, 1f, fillPrev);
+                    path.moveTo(19f, 5f);
+                    path.lineTo(9.4f, 12f);
+                    path.lineTo(19f, 19f);
+                    path.close();
+                    c.drawPath(path, fillPrev);
+                    break;
+                }
+                case NEXT: {
+                    Paint fillNext = new Paint(p);
+                    fillNext.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(16.6f, 5f, 19f, 19f, 1f, 1f, fillNext);
+                    path.moveTo(5f, 5f);
+                    path.lineTo(14.6f, 12f);
+                    path.lineTo(5f, 19f);
+                    path.close();
+                    c.drawPath(path, fillNext);
+                    break;
+                }
+                case STAR:
+                    c.drawPath(starPath(), p);
+                    break;
                 default:
                     c.drawCircle(12f, 12f, 8f, p);
                     break;

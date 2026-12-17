@@ -27,6 +27,7 @@ import com.taotao.reading.ui.Icons;
 import com.taotao.reading.ui.MinePage;
 import com.taotao.reading.ui.PageView;
 import com.taotao.reading.ui.SourcesPage;
+import com.taotao.reading.video.VideoHomePage;
 import com.taotao.reading.data.ReplaceDao;
 import com.taotao.reading.data.ReplaceRule;
 import com.taotao.reading.util.App;
@@ -43,18 +44,22 @@ public class MainActivity extends Activity {
     private static final String TAG = "TaotaoReading";
     public static final int REQ_IMPORT_TXT = 1001;
     public static final int REQ_IMPORT_SOURCE = 1002;
+    public static final int REQ_IMPORT_VIDEO = 1003;
 
     private static final java.util.concurrent.atomic.AtomicBoolean RULES_SEEDING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private PageView[] pages;
     private FrameLayout[] pageSlots;
+    private android.view.View fogView;
+    private final String[] fogSeeds = new String[]{"书架", "发现", "影视", "书源", "我的"};
     private int currentPage = -1;
     private int lastTopInset;
     private int lastBottomSpace;
     private GlassTabBar tabBar;
     private BookshelfPage bookshelfPage;
     private SourcesPage sourcesPage;
+    private VideoHomePage videoHomePage;
 
     private String myThemeStamp = "";
 
@@ -211,10 +216,15 @@ public class MainActivity extends Activity {
         root.addView(contentTarget, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        pages = new PageView[4];
-        pageSlots = new FrameLayout[4];
+        fogView = new android.view.View(this);
+        pageContainer.addView(fogView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        pages = new PageView[5];
+        pageSlots = new FrameLayout[5];
         for (int i = 0; i < pageSlots.length; i++) {
             pageSlots[i] = new FrameLayout(this);
+            pageSlots[i].setVisibility(android.view.View.GONE);
             pageContainer.addView(pageSlots[i], new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
@@ -232,11 +242,20 @@ public class MainActivity extends Activity {
         Drawable[] icons = new Drawable[]{
                 Icons.of(this, Icons.TAB_SHELF, Design.textPrimary, 24),
                 Icons.of(this, Icons.TAB_DISCOVER, Design.textPrimary, 24),
+                Icons.of(this, Icons.TAB_VIDEO, Design.textPrimary, 24),
                 Icons.of(this, Icons.TAB_SOURCE, Design.textPrimary, 24),
                 Icons.of(this, Icons.TAB_MINE, Design.textPrimary, 24),
         };
-        tabBar.setTabs(new String[]{"书架", "发现", "书源", "我的"}, icons);
+        Drawable[] selectedIcons = new Drawable[]{
+                Icons.ofFilled(this, Icons.TAB_SHELF, Design.textPrimary, 24),
+                Icons.ofFilled(this, Icons.TAB_DISCOVER, Design.textPrimary, 24),
+                Icons.ofFilled(this, Icons.TAB_VIDEO, Design.textPrimary, 24),
+                Icons.ofFilled(this, Icons.TAB_SOURCE, Design.textPrimary, 24),
+                Icons.ofFilled(this, Icons.TAB_MINE, Design.textPrimary, 24),
+        };
+        tabBar.setTabs(new String[]{"书架", "发现", "影视", "书源", "我的"}, icons, selectedIcons);
         tabBar.setOnTabSelectedListener(this::showPage);
+        applyFog(0);
 
         setContentView(root);
 
@@ -268,7 +287,7 @@ public class MainActivity extends Activity {
 
         int restorePage = savedInstanceState == null ? 0
                 : savedInstanceState.getInt("currentPage", 0);
-        int initialPage = restorePage >= 0 && restorePage < 4 ? restorePage : 0;
+        int initialPage = restorePage >= 0 && restorePage < 5 ? restorePage : 0;
         showPage(initialPage);
         tabBar.setSelected(initialPage, false);
     }
@@ -300,19 +319,26 @@ public class MainActivity extends Activity {
         if (index < 0 || index >= pages.length) return;
         PageView next = ensurePage(index);
         if (index == currentPage) {
+            pageSlots[index].setVisibility(View.VISIBLE);
+            next.setVisibility(View.VISIBLE);
+            next.setAlpha(1f);
             next.onShown();
             return;
         }
         if (currentPage >= 0) {
             PageView old = pages[currentPage];
+            final FrameLayout oldSlot = pageSlots[currentPage];
             old.animate().alpha(0f).setDuration(120).withEndAction(() -> {
 
                 if (pages[currentPage] != old) {
                     old.setVisibility(View.GONE);
+                    oldSlot.setVisibility(View.GONE);
                 }
                 old.setAlpha(1f);
             }).start();
         }
+        pageSlots[index].setVisibility(View.VISIBLE);
+        applyFog(index);
         next.setVisibility(View.VISIBLE);
         next.setAlpha(0f);
         next.animate().alpha(1f).setDuration(180).start();
@@ -334,10 +360,14 @@ public class MainActivity extends Activity {
                 page = new DiscoverPage(this);
                 break;
             case 2:
+                videoHomePage = new VideoHomePage(this);
+                page = videoHomePage;
+                break;
+            case 3:
                 sourcesPage = new SourcesPage(this);
                 page = sourcesPage;
                 break;
-            case 3:
+            case 4:
                 page = new MinePage(this);
                 break;
             default:
@@ -353,6 +383,33 @@ public class MainActivity extends Activity {
 
     public void gotoDiscover() {
         showPage(1);
+    }
+
+    public void setPageFog(int index, String seed) {
+        if (index < 0 || index >= fogSeeds.length) return;
+        if (seed == null || seed.isEmpty()) return;
+        fogSeeds[index] = seed;
+        if (index == currentPage) {
+            applyFog(index);
+        }
+    }
+
+    private void applyFog(int index) {
+        if (fogView == null || index < 0 || index >= fogSeeds.length) return;
+        fogView.setBackground(
+                com.taotao.reading.ui.Widgets.fogBackground(this, fogSeeds[index]));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra("showPage")) {
+            int page = intent.getIntExtra("showPage", 0);
+            if (page >= 0 && page < pages.length) {
+                showPage(page);
+            }
+        }
     }
 
     private void showDbCorruptNoticeIfPending() {
@@ -388,7 +445,13 @@ public class MainActivity extends Activity {
             recreate();
             return;
         }
-        if (pages != null && currentPage >= 0) ensurePage(currentPage).onShown();
+        if (pages != null && currentPage >= 0) {
+            PageView current = ensurePage(currentPage);
+            pageSlots[currentPage].setVisibility(View.VISIBLE);
+            current.setVisibility(View.VISIBLE);
+            current.setAlpha(1f);
+            current.onShown();
+        }
     }
 
     @Override
@@ -406,8 +469,11 @@ public class MainActivity extends Activity {
             ensurePage(0);
             if (bookshelfPage != null) bookshelfPage.handleImportResult(data.getData());
         } else if (requestCode == REQ_IMPORT_SOURCE) {
-            ensurePage(2);
+            ensurePage(3);
             if (sourcesPage != null) sourcesPage.handleImportResult(data.getData());
+        } else if (requestCode == REQ_IMPORT_VIDEO) {
+            ensurePage(2);
+            if (videoHomePage != null) videoHomePage.handleImportResult(data.getData());
         }
     }
 

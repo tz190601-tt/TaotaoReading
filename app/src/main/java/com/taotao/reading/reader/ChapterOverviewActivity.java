@@ -11,17 +11,26 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import com.taotao.reading.MainActivity;
 import com.taotao.reading.data.Book;
 import com.taotao.reading.data.BookDao;
 import com.taotao.reading.data.Chapter;
 import com.taotao.reading.glass.GlassHelper;
+import com.taotao.reading.glass.GlassTabBar;
+import com.taotao.reading.glass.blur.BlurTarget;
+import com.taotao.reading.ui.CoverView;
 import com.taotao.reading.ui.Design;
+import com.taotao.reading.ui.GlassDialog;
+import com.taotao.reading.ui.Icons;
 import com.taotao.reading.ui.Widgets;
 import com.taotao.reading.util.App;
 import com.taotao.reading.util.Dimen;
@@ -48,6 +57,12 @@ public class ChapterOverviewActivity extends Activity {
     private CardAdapter adapter;
     private ProgressBar loadingBar;
     private TextView emptyText;
+    private TextView metaText;
+    private LinearLayout metaCol;
+    private ListView listView;
+    private GlassTabBar tabBar;
+    private volatile int totalChapters;
+    private volatile List<String> chapterTitles;
     private volatile boolean alive = true;
 
     private static final class Card {
@@ -77,9 +92,19 @@ public class ChapterOverviewActivity extends Activity {
             return;
         }
 
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Design.bg);
+        BlurTarget contentTarget = new BlurTarget(this);
+        frame.addView(contentTarget, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Design.bg);
+        root.setBackground(Widgets.fogBackground(this, book.name));
+        contentTarget.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
         int pad = Dimen.dp(this, Design.SPACE_PAGE);
 
         LinearLayout bar = new LinearLayout(this);
@@ -87,29 +112,67 @@ public class ChapterOverviewActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(pad, Dimen.dp(this, Design.HEADER_TOP), pad,
                 Dimen.dp(this, Design.HEADER_BOTTOM));
-        TextView back = Widgets.text(this, "返回", Design.TEXT_BODY,
-                Design.textPrimary, false);
+        ImageView back = new ImageView(this);
+        back.setImageDrawable(Icons.of(this, Icons.BACK, Design.textPrimary, 22));
+        back.setBackground(Widgets.pressBg(this, Design.surfaceAlt, Design.RADIUS_PILL));
+        int bp = Dimen.dp(this, 9);
+        back.setPadding(bp, bp, bp, bp);
         back.setClickable(true);
-        back.setPadding(0, Dimen.dp(this, 6), Dimen.dp(this, 12), Dimen.dp(this, 6));
         back.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 finish();
             }
         });
-        bar.addView(back);
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        TextView bookName = Widgets.text(this,
-                book.name == null ? "" : book.name, Design.TEXT_TITLE,
-                Design.textPrimary, true);
+        bar.addView(back, new LinearLayout.LayoutParams(
+                Dimen.dp(this, 40), Dimen.dp(this, 40)));
+        CoverView cover = new CoverView(this);
+        cover.setBook(book);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(
+                Dimen.dp(this, 36), Dimen.dp(this, 48));
+        coverLp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        bar.addView(cover, coverLp);
+        String displayName = book.name == null ? "" : book.name;
+        if (!displayName.startsWith("《")) {
+            displayName = "《" + displayName + "》";
+        }
+        TextView bookName = Widgets.text(this, displayName,
+                Design.TEXT_HEADING, Design.textPrimary, true);
         bookName.setSingleLine(true);
         bookName.setEllipsize(TextUtils.TruncateAt.END);
-        titles.addView(bookName);
-        titles.addView(Widgets.text(this, "章节速览", Design.TEXT_CAPTION,
-                Design.textTertiary, false));
-        bar.addView(titles, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameLp.leftMargin = Dimen.dp(this, Design.SPACE_SM);
+        bar.addView(bookName, nameLp);
         root.addView(bar);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.BOTTOM);
+        titleRow.setPadding(pad, Dimen.dp(this, Design.SPACE_SM), pad, 0);
+        TextView pageTitle = Widgets.text(this, "章节速览",
+                Design.TEXT_TITLE, Design.textPrimary, true);
+        pageTitle.setLetterSpacing(0.02f);
+        titleRow.addView(pageTitle);
+        metaCol = new LinearLayout(this);
+        metaCol.setOrientation(LinearLayout.VERTICAL);
+        metaText = Widgets.text(this,
+                ChapterOverview.metaLine(currentChapter, 0),
+                Design.TEXT_META, Design.textTertiary, false);
+        metaText.setGravity(Gravity.END);
+        metaCol.addView(metaText);
+        View hairline = new View(this);
+        hairline.setBackgroundColor(Design.divider);
+        LinearLayout.LayoutParams hairLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, Dimen.dp(this, 0.6f)));
+        hairLp.topMargin = Dimen.dp(this, 6);
+        metaCol.addView(hairline, hairLp);
+        metaCol.setVisibility(currentChapter >= 0 ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        metaLp.leftMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        metaLp.bottomMargin = Dimen.dp(this, 6);
+        titleRow.addView(metaCol, metaLp);
+        root.addView(titleRow);
 
         loadingBar = new ProgressBar(this);
         root.addView(loadingBar, new LinearLayout.LayoutParams(
@@ -127,15 +190,53 @@ public class ChapterOverviewActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         ListView list = new ListView(this);
+        listView = list;
         list.setDivider(null);
         list.setDividerHeight(0);
-        list.setPadding(pad, 0, pad, pad);
+        int listBottom = Dimen.dp(this, GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM
+                + Design.SPACE_PAGE + 16);
+        list.setPadding(pad, Dimen.dp(this, 14), pad, listBottom);
         list.setClipToPadding(false);
         adapter = new CardAdapter();
         list.setAdapter(adapter);
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+
+        tabBar = new GlassTabBar(this);
+        FrameLayout.LayoutParams tabLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Dimen.dp(this, GlassTabBar.HEIGHT_DP));
+        tabLp.leftMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        tabLp.rightMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        tabLp.bottomMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        tabLp.gravity = Gravity.BOTTOM;
+        frame.addView(tabBar, tabLp);
+        tabBar.setup(contentTarget, Design.dark, true);
+        android.graphics.drawable.Drawable[] tabIcons =
+                new android.graphics.drawable.Drawable[]{
+                        Icons.of(this, Icons.TAB_SHELF, Design.textPrimary, 24),
+                        Icons.of(this, Icons.OVERVIEW, Design.textPrimary, 24),
+                        Icons.of(this, Icons.LIST, Design.textPrimary, 24),
+                };
+        android.graphics.drawable.Drawable[] tabSelectedIcons =
+                new android.graphics.drawable.Drawable[]{
+                        Icons.ofFilled(this, Icons.TAB_SHELF, Design.textPrimary, 24),
+                        Icons.ofFilled(this, Icons.OVERVIEW, Design.textPrimary, 24),
+                        Icons.ofFilled(this, Icons.LIST, Design.textPrimary, 24),
+                };
+        tabBar.setTabs(new String[]{"书架", "速览", "目录"}, tabIcons, tabSelectedIcons);
+        tabBar.setSelected(1, false);
+        tabBar.setOnTabSelectedListener(new GlassTabBar.OnTabSelectedListener() {
+            @Override public void onTabSelected(int index) {
+                if (index == 0) {
+                    goShelf();
+                } else if (index == 2) {
+                    tabBar.setSelected(1, true);
+                    showToc();
+                }
+            }
+        });
+        setContentView(frame);
 
         loadCards();
     }
@@ -181,6 +282,18 @@ public class ChapterOverviewActivity extends Activity {
         if (chapters == null || chapters.isEmpty() || book.localPath == null) {
             return out;
         }
+        totalChapters = chapters.size();
+        List<String> titles = new ArrayList<String>();
+        for (Chapter ch : chapters) {
+            titles.add(ch.title == null ? "" : ch.title);
+        }
+        chapterTitles = titles;
+        App.onMain(new Runnable() {
+            @Override public void run() {
+                if (!alive) return;
+                updateMeta();
+            }
+        });
         File bookFile = new File(book.localPath);
         String fingerprint = fingerprint(bookFile, chapters.size());
         List<Card> cached = readCache(fingerprint, chapters.size());
@@ -328,10 +441,113 @@ public class ChapterOverviewActivity extends Activity {
         finish();
     }
 
+    private void updateMeta() {
+        if (metaText == null || metaCol == null) return;
+        String line = ChapterOverview.metaLine(currentChapter, totalChapters);
+        metaText.setText(line);
+        metaCol.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void goShelf() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra("showPage", 0);
+        startActivity(intent);
+        finish();
+    }
+
+    private void showToc() {
+        List<String> titles = chapterTitles;
+        if (titles == null || titles.isEmpty()) {
+            App.io().execute(new Runnable() {
+                @Override public void run() {
+                    List<Chapter> chapters = new BookDao(ChapterOverviewActivity.this)
+                            .chapters(bookId);
+                    final List<String> loaded = new ArrayList<String>();
+                    if (chapters != null) {
+                        for (Chapter ch : chapters) {
+                            loaded.add(ch.title == null ? "" : ch.title);
+                        }
+                    }
+                    chapterTitles = loaded;
+                    totalChapters = loaded.size();
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            if (!alive) return;
+                            updateMeta();
+                            showTocDialog(loaded);
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        showTocDialog(titles);
+    }
+
+    private void showTocDialog(final List<String> titles) {
+        if (titles == null || titles.isEmpty()) {
+            TextView empty = Widgets.text(this, "暂无目录",
+                    Design.TEXT_BODY, Design.textSecondary, false);
+            empty.setGravity(Gravity.CENTER);
+            int pv = Dimen.dp(this, Design.SPACE_ITEM);
+            empty.setPadding(0, pv, 0, pv);
+            new GlassDialog.Builder(this)
+                    .title("目录")
+                    .content(empty)
+                    .colors(Design.surface, Design.textPrimary, Design.textSecondary,
+                            Design.accent)
+                    .build().show();
+            return;
+        }
+        ListView lv = new ListView(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<String>(
+                this, android.R.layout.simple_list_item_1, titles) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                boolean cur = pos == currentChapter;
+                t.setTextSize(15);
+                t.setMinHeight(Dimen.dp(ChapterOverviewActivity.this, 48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                int ph = Dimen.dp(ChapterOverviewActivity.this, Design.SPACE_PAGE);
+                int pv = Dimen.dp(ChapterOverviewActivity.this, Design.SPACE_SM);
+                t.setPadding(ph, pv, ph, pv);
+                t.setSingleLine(true);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setTextColor(cur ? Design.accent : Design.textPrimary);
+                if (cur) t.setText("▶ " + titles.get(pos));
+                return t;
+            }
+        };
+        lv.setAdapter(ad);
+        if (currentChapter >= 0 && currentChapter < titles.size()) {
+            lv.setSelection(currentChapter);
+        }
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
+        lv.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(android.widget.AdapterView<?> p, View v,
+                                              int pos, long id) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                openChapter(pos);
+            }
+        });
+        dlg[0] = new GlassDialog.Builder(this)
+                .title("目录")
+                .content(lv)
+                .colors(Design.surface, Design.textPrimary, Design.textSecondary,
+                        Design.accent)
+                .build();
+        dlg[0].show();
+    }
+
     private LayerDrawable glassCardBg(boolean current) {
         GradientDrawable shadow = new GradientDrawable();
         shadow.setColor(Design.cardShadowColor());
         shadow.setCornerRadius(Dimen.dp(this, 24f));
+        GradientDrawable sheen = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x12FFFFFF, 0x00FFFFFF});
+        sheen.setCornerRadius(Dimen.dp(this, 24f));
         GradientDrawable backing = new GradientDrawable();
         backing.setColor(GlassHelper.dialogBackingColor(Design.dark));
         backing.setCornerRadius(Dimen.dp(this, 24f));
@@ -343,16 +559,10 @@ public class ChapterOverviewActivity extends Activity {
         RippleDrawable top = new RippleDrawable(
                 ColorStateList.valueOf(ripple), backing, backing);
         LayerDrawable ld = new LayerDrawable(
-                new android.graphics.drawable.Drawable[]{shadow, top});
-        ld.setLayerInset(1, 0, 0, 0, Dimen.dp(this, 2));
+                new android.graphics.drawable.Drawable[]{shadow, sheen, top});
+        ld.setLayerInset(1, Dimen.dp(this, 1), 0, Dimen.dp(this, 1), Dimen.dp(this, 3));
+        ld.setLayerInset(2, Dimen.dp(this, 1), 0, Dimen.dp(this, 1), Dimen.dp(this, 3));
         return ld;
-    }
-
-    private GradientDrawable chipBg() {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(Design.dark ? 0x26FFFFFF : 0x14000000);
-        d.setCornerRadius(Dimen.dp(this, Design.RADIUS_PILL));
-        return d;
     }
 
     private final class CardAdapter extends BaseAdapter {
@@ -384,53 +594,56 @@ public class ChapterOverviewActivity extends Activity {
                 LinearLayout topRow = new LinearLayout(ChapterOverviewActivity.this);
                 topRow.setOrientation(LinearLayout.HORIZONTAL);
                 topRow.setGravity(Gravity.CENTER_VERTICAL);
-                h.chapterLabel = Widgets.text(ChapterOverviewActivity.this, "",
-                        Design.TEXT_CAPTION, Design.accent, true);
-                h.chapterLabel.setBackground(chipBg());
-                h.chapterLabel.setPadding(Dimen.dp(ChapterOverviewActivity.this, 8),
-                        Dimen.dp(ChapterOverviewActivity.this, 3),
-                        Dimen.dp(ChapterOverviewActivity.this, 8),
-                        Dimen.dp(ChapterOverviewActivity.this, 3));
+                h.chapterLabel = Widgets.chip(ChapterOverviewActivity.this, "", true);
                 topRow.addView(h.chapterLabel);
+                h.title = Widgets.text(ChapterOverviewActivity.this, "",
+                        19f, Design.textPrimary, true);
+                h.title.setSingleLine(true);
+                h.title.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                titleLp.leftMargin = Dimen.dp(ChapterOverviewActivity.this, 10);
+                topRow.addView(h.title, titleLp);
                 h.minutes = Widgets.text(ChapterOverviewActivity.this, "",
-                        Design.TEXT_CAPTION, Design.textTertiary, false);
-                h.minutes.setGravity(Gravity.END);
-                topRow.addView(h.minutes, new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                        Design.TEXT_META, Design.textTertiary, false);
+                LinearLayout.LayoutParams minLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                minLp.leftMargin = Dimen.dp(ChapterOverviewActivity.this, 8);
+                topRow.addView(h.minutes, minLp);
                 root.addView(topRow);
 
-                h.title = Widgets.text(ChapterOverviewActivity.this, "",
-                        Design.TEXT_BODY + 1f, Design.textPrimary, true);
-                root.addView(h.title, topMargin(6));
-
                 h.summary = Widgets.text(ChapterOverviewActivity.this, "",
-                        Design.TEXT_BODY - 1f, Design.textSecondary, false);
+                        Design.TEXT_BODY, Design.textPrimary, false);
                 h.summary.setMaxLines(3);
                 h.summary.setEllipsize(TextUtils.TruncateAt.END);
-                h.summary.setLineSpacing(Dimen.dp(ChapterOverviewActivity.this, 3), 1.2f);
-                root.addView(h.summary, topMargin(4));
+                h.summary.setLineSpacing(0, 1.45f);
+                root.addView(h.summary, topMargin(10));
 
-                LinearLayout bottomRow = new LinearLayout(ChapterOverviewActivity.this);
-                bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-                bottomRow.setGravity(Gravity.CENTER_VERTICAL);
                 h.tagsRow = new LinearLayout(ChapterOverviewActivity.this);
                 h.tagsRow.setOrientation(LinearLayout.HORIZONTAL);
-                bottomRow.addView(h.tagsRow, new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                h.start = Widgets.text(ChapterOverviewActivity.this, "开始阅读",
-                        Design.TEXT_BODY - 1f, Design.accent, true);
-                h.start.setClickable(true);
-                h.start.setPadding(Dimen.dp(ChapterOverviewActivity.this, 10),
-                        Dimen.dp(ChapterOverviewActivity.this, 6),
-                        Dimen.dp(ChapterOverviewActivity.this, 10),
-                        Dimen.dp(ChapterOverviewActivity.this, 6));
-                bottomRow.addView(h.start);
-                root.addView(bottomRow, topMargin(8));
+                root.addView(h.tagsRow, topMargin(12));
 
-                root.setPadding(Dimen.dp(ChapterOverviewActivity.this, 16),
-                        Dimen.dp(ChapterOverviewActivity.this, 14),
-                        Dimen.dp(ChapterOverviewActivity.this, 16),
-                        Dimen.dp(ChapterOverviewActivity.this, 14));
+                LinearLayout startRow = new LinearLayout(ChapterOverviewActivity.this);
+                startRow.setOrientation(LinearLayout.HORIZONTAL);
+                startRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                h.startRow = startRow;
+                h.start = Widgets.text(ChapterOverviewActivity.this, "开始阅读",
+                        Design.TEXT_BODY, Design.accent, true);
+                startRow.addView(h.start);
+                TextView arrow = Widgets.circleArrow(ChapterOverviewActivity.this);
+                arrow.setClickable(false);
+                LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(
+                        Dimen.dp(ChapterOverviewActivity.this, 30),
+                        Dimen.dp(ChapterOverviewActivity.this, 30));
+                arrowLp.leftMargin = Dimen.dp(ChapterOverviewActivity.this, 8);
+                startRow.addView(arrow, arrowLp);
+                root.addView(startRow, topMargin(12));
+
+                root.setPadding(Dimen.dp(ChapterOverviewActivity.this, 20),
+                        Dimen.dp(ChapterOverviewActivity.this, 18),
+                        Dimen.dp(ChapterOverviewActivity.this, 20),
+                        Dimen.dp(ChapterOverviewActivity.this, 16));
                 root.setTag(h);
             }
 
@@ -444,19 +657,22 @@ public class ChapterOverviewActivity extends Activity {
             h.summary.setVisibility(card.summary == null || card.summary.isEmpty()
                     ? View.GONE : View.VISIBLE);
             h.tagsRow.removeAllViews();
-            for (String tag : card.tags) {
-                TextView chip = Widgets.text(ChapterOverviewActivity.this, tag,
-                        Design.TEXT_CAPTION, Design.textSecondary, false);
-                chip.setBackground(chipBg());
-                chip.setPadding(Dimen.dp(ChapterOverviewActivity.this, 8),
-                        Dimen.dp(ChapterOverviewActivity.this, 3),
-                        Dimen.dp(ChapterOverviewActivity.this, 8),
-                        Dimen.dp(ChapterOverviewActivity.this, 3));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            h.tagsRow.setVisibility(card.tags.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!card.tags.isEmpty()) {
+                TextView lead = Widgets.chip(ChapterOverviewActivity.this, "✦ 要点", true);
+                LinearLayout.LayoutParams leadLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-                lp.rightMargin = Dimen.dp(ChapterOverviewActivity.this, 6);
-                h.tagsRow.addView(chip, lp);
+                leadLp.rightMargin = Dimen.dp(ChapterOverviewActivity.this, 6);
+                h.tagsRow.addView(lead, leadLp);
+                for (String tag : card.tags) {
+                    TextView chip = Widgets.chip(ChapterOverviewActivity.this, tag, false);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.rightMargin = Dimen.dp(ChapterOverviewActivity.this, 6);
+                    h.tagsRow.addView(chip, lp);
+                }
             }
             final int target = card.index;
             View.OnClickListener open = new View.OnClickListener() {
@@ -465,12 +681,12 @@ public class ChapterOverviewActivity extends Activity {
                 }
             };
             root.setOnClickListener(open);
-            h.start.setOnClickListener(open);
+            h.startRow.setOnClickListener(open);
 
             LinearLayout.LayoutParams rootLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            rootLp.bottomMargin = Dimen.dp(ChapterOverviewActivity.this, 12);
+            rootLp.bottomMargin = Dimen.dp(ChapterOverviewActivity.this, 16);
             root.setLayoutParams(rootLp);
             return root;
         }
@@ -489,6 +705,7 @@ public class ChapterOverviewActivity extends Activity {
             TextView title;
             TextView summary;
             LinearLayout tagsRow;
+            LinearLayout startRow;
             TextView start;
         }
     }
