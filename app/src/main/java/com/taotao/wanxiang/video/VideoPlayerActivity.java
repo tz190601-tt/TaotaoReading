@@ -79,11 +79,12 @@ public class VideoPlayerActivity extends Activity {
     private boolean refetchedDetail;
     private boolean triedParseFallback;
     private final java.util.HashSet<Integer> triedLines = new java.util.HashSet<>();
-    private boolean readyForEpisode;
-    private int playGeneration;
-    private boolean wasPlaying;
+    private final PlaybackSession session = new PlaybackSession();
+    private ResumeResolver.Snapshot faultSnapshot;
+    private ResumeResolver.Decision resumeDecision;
+    private final java.util.concurrent.ExecutorService progressWriter =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private int speedIndex = 2;
-    private long resumePositionMs;
     private boolean barsVisible = true;
     private boolean destroyed;
     private int videoWidth;
@@ -445,20 +446,22 @@ public class VideoPlayerActivity extends Activity {
                 bufferingView.setVisibility(state == Player.STATE_BUFFERING
                         ? View.VISIBLE : View.GONE);
                 if (state == Player.STATE_READY) {
-                    readyForEpisode = true;
-                    errorOverlay.setVisibility(View.GONE);
-                    if (resumePositionMs > 0) {
-                        long duration = player.getDuration();
-                        if (duration <= 0 || resumePositionMs < duration - 3000) {
-                            player.seekTo(resumePositionMs);
+                    if (session.onReady()) {
+                        errorOverlay.setVisibility(View.GONE);
+                        long resume = session.consumeResume();
+                        if (resume > 0 && ResumeResolver.acceptsDuration(
+                                resumeDecision, player.getDuration())) {
+                            player.seekTo(resume);
                         }
-                        resumePositionMs = 0;
+                        scheduleHideBars();
                     }
-                    scheduleHideBars();
                 }
                 if (state == Player.STATE_ENDED) {
-                    saveProgress(true);
-                    playNextEpisode();
+                    if (session.onEnded()
+                            == PlaybackSession.EndedDecision.SAVE_AND_ADVANCE) {
+                        saveProgress(true);
+                        playNextEpisode();
+                    }
                 }
             }
 
@@ -480,7 +483,9 @@ public class VideoPlayerActivity extends Activity {
                     return;
                 }
                 bufferingView.setVisibility(View.GONE);
-                handlePlayError(error);
+                if (session.onError() == PlaybackSession.ErrorDecision.HANDLE) {
+                    handlePlayError(error);
+                }
             }
 
             @Override
@@ -569,10 +574,23 @@ public class VideoPlayerActivity extends Activity {
         if (lineIndex < 0 || lineIndex >= lines.size()) {
             lineIndex = 0;
             if (history != null) {
+                int byName = -1;
                 for (int i = 0; i < lines.size(); i++) {
                     if (lines.get(i).name.equals(history.lineName)) {
-                        lineIndex = i;
+                        byName = i;
                         break;
+                    }
+                }
+                if (byName >= 0) {
+                    lineIndex = byName;
+                } else {
+                    for (int i = 0; i < lines.size(); i++) {
+                        EpisodeParser.PlayLine candidate = lines.get(i);
+                        if (EpisodeMatcher.match(history.episodeName,
+                                candidate.episodes.size(), candidate.episodes) >= 0) {
+                            lineIndex = i;
+                            break;
+                        }
                     }
                 }
             }
@@ -580,8 +598,9 @@ public class VideoPlayerActivity extends Activity {
         EpisodeParser.PlayLine line = lines.get(lineIndex);
         if (episodeIndex < 0 || episodeIndex >= line.episodes.size()) {
             episodeIndex = 0;
-            if (history != null && line.name.equals(history.lineName)) {
-                int idx = line.indexOfEpisode(history.episodeName);
+            if (history != null) {
+                int idx = EpisodeMatcher.match(history.episodeName,
+                        line.episodes.size(), line.episodes);
                 if (idx >= 0) {
                     episodeIndex = idx;
                 }
@@ -610,12 +629,34 @@ public class VideoPlayerActivity extends Activity {
         if (!fromFailover) {
             resetFailover();
             probeExhausted = false;
-            if (!manualLineLock) {
-                startProbing(targetLine, targetEpisode);
-                return;
-            }
+        }
+        beginEpisodeRequest(targetLine, targetEpisode, fromFailover);
+        if (!fromFailover && !manualLineLock) {
+            startProbing(targetLine, targetEpisode);
+            return;
         }
         playEpisodeDirect(targetLine, targetEpisode, fromFailover, null, null);
+    }
+
+    private void beginEpisodeRequest(int targetLine, int targetEpisode,
+                                     boolean fromFailover) {
+        faultSnapshot = null;
+        if (session.canSaveProgress()) {
+            if (fromFailover) {
+                faultSnapshot = new ResumeResolver.Snapshot(
+                        Math.max(0, player.getCurrentPosition()),
+                        Math.max(0, player.getDuration()));
+            }
+            saveProgress(false);
+        }
+        session.requestSwitch();
+        player.stop();
+        lineIndex = targetLine;
+        episodeIndex = targetEpisode;
+        EpisodeParser.PlayLine line = lines.get(targetLine);
+        episodeView.setText(line.name + " · " + line.episodes.get(targetEpisode).name);
+        errorOverlay.setVisibility(View.GONE);
+        bufferingView.setVisibility(View.VISIBLE);
     }
 
     private static class ProbeHit {
@@ -664,49 +705,41 @@ public class VideoPlayerActivity extends Activity {
             playEpisodeDirect(targetLine, targetEpisode, false, null, null);
             return;
         }
-        playGeneration++;
-        readyForEpisode = false;
-        lineIndex = targetLine;
-        episodeIndex = targetEpisode;
-        episodeView.setText(lines.get(targetLine).name + " · " + episodeName);
-        errorOverlay.setVisibility(View.GONE);
-        bufferingView.setVisibility(View.VISIBLE);
-        ProbeSession session = new ProbeSession();
-        session.targetLine = targetLine;
-        session.targetEpisode = targetEpisode;
-        session.reqGeneration = playGeneration;
-        session.episodeName = episodeName;
-        session.candidates = candidates;
-        session.deadline = System.currentTimeMillis() + LineProber.TOTAL_TIMEOUT_MS;
-        session.pool = java.util.concurrent.Executors.newFixedThreadPool(
+        ProbeSession probe = new ProbeSession();
+        probe.targetLine = targetLine;
+        probe.targetEpisode = targetEpisode;
+        probe.reqGeneration = session.generation();
+        probe.episodeName = episodeName;
+        probe.candidates = candidates;
+        probe.deadline = System.currentTimeMillis() + LineProber.TOTAL_TIMEOUT_MS;
+        probe.pool = java.util.concurrent.Executors.newFixedThreadPool(
                 LineProber.MAX_PARALLEL);
+        int targetSize = lines.get(targetLine).episodes.size();
         for (int candidate : candidates) {
             int epIdx = candidate == targetLine ? targetEpisode
-                    : episodeName == null || episodeName.isEmpty()
-                            ? LineProber.episodeIndexIn(lines.get(candidate),
-                                    episodeName, targetEpisode)
-                            : lines.get(candidate).indexOfEpisode(episodeName);
+                    : EpisodeMatcher.match(episodeName, targetSize,
+                            lines.get(candidate).episodes);
             if (epIdx < 0) {
                 continue;
             }
-            session.episodeIndexByCandidate.put(candidate, epIdx);
+            probe.episodeIndexByCandidate.put(candidate, epIdx);
             EpisodeParser.Episode ep = lines.get(candidate).episodes.get(epIdx);
             if (ep.direct) {
-                session.directCandidates.add(candidate);
+                probe.directCandidates.add(candidate);
             } else {
-                session.parseCandidates.add(candidate);
-                if (session.siblingPageUrl.isEmpty()) {
-                    session.siblingPageUrl = ep.url;
+                probe.parseCandidates.add(candidate);
+                if (probe.siblingPageUrl.isEmpty()) {
+                    probe.siblingPageUrl = ep.url;
                 }
             }
         }
-        if (session.directCandidates.isEmpty() && session.parseCandidates.isEmpty()) {
-            session.pool.shutdownNow();
+        if (probe.directCandidates.isEmpty() && probe.parseCandidates.isEmpty()) {
+            probe.pool.shutdownNow();
             playEpisodeDirect(targetLine, targetEpisode, false, null, null);
             return;
         }
-        handler.postDelayed(() -> failProbing(session), LineProber.TOTAL_TIMEOUT_MS);
-        launchDirectPhase(session);
+        handler.postDelayed(() -> failProbing(probe), LineProber.TOTAL_TIMEOUT_MS);
+        launchDirectPhase(probe);
     }
 
     private void launchDirectPhase(ProbeSession session) {
@@ -801,17 +834,17 @@ public class VideoPlayerActivity extends Activity {
         });
     }
 
-    private boolean decideHit(ProbeSession session, int candidate, ProbeHit hit) {
-        if (System.currentTimeMillis() >= session.deadline) {
+    private boolean decideHit(ProbeSession probe, int candidate, ProbeHit hit) {
+        if (System.currentTimeMillis() >= probe.deadline) {
             return false;
         }
-        if (!session.decided.compareAndSet(false, true)) {
+        if (!probe.decided.compareAndSet(false, true)) {
             return false;
         }
-        final int epIdx = session.episodeIndexByCandidate.get(candidate);
+        final int epIdx = probe.episodeIndexByCandidate.get(candidate);
         App.onMain(() -> {
-            session.pool.shutdownNow();
-            if (destroyed || session.reqGeneration != playGeneration) {
+            probe.pool.shutdownNow();
+            if (destroyed || !session.isCurrent(probe.reqGeneration)) {
                 return;
             }
             playEpisodeDirect(candidate, epIdx, true, hit.url, hit.headers);
@@ -819,20 +852,20 @@ public class VideoPlayerActivity extends Activity {
         return true;
     }
 
-    private void failProbing(ProbeSession session) {
-        if (!session.decided.compareAndSet(false, true)) {
+    private void failProbing(ProbeSession probe) {
+        if (!probe.decided.compareAndSet(false, true)) {
             return;
         }
         App.onMain(() -> {
-            session.pool.shutdownNow();
-            if (destroyed || session.reqGeneration != playGeneration) {
+            probe.pool.shutdownNow();
+            if (destroyed || !session.isCurrent(probe.reqGeneration)) {
                 return;
             }
             probeExhausted = true;
-            for (int c : session.candidates) {
+            for (int c : probe.candidates) {
                 triedLines.add(c);
             }
-            playEpisodeDirect(session.targetLine, session.targetEpisode, true,
+            playEpisodeDirect(probe.targetLine, probe.targetEpisode, true,
                     null, null);
         });
     }
@@ -1031,45 +1064,39 @@ public class VideoPlayerActivity extends Activity {
         if (targetEpisode < 0 || targetEpisode >= line.episodes.size()) {
             return;
         }
-        if (readyForEpisode && (targetLine != lineIndex || targetEpisode != episodeIndex)) {
-            saveProgress(false);
-        }
-        playGeneration++;
-        readyForEpisode = false;
-        lineIndex = targetLine;
-        episodeIndex = targetEpisode;
-        EpisodeParser.Episode ep = line.episodes.get(episodeIndex);
+        EpisodeParser.Episode ep = line.episodes.get(targetEpisode);
         episodeView.setText(line.name + " · " + ep.name);
         errorOverlay.setVisibility(View.GONE);
         bufferingView.setVisibility(View.VISIBLE);
-        EpisodeProgress p = progress.get(EpisodeProgress.mapKey(line.name, ep.name));
-        resumePositionMs = p != null && !p.watched ? p.positionMs : 0;
+        ResumeResolver.Snapshot snapshot = faultSnapshot;
+        faultSnapshot = null;
+        resumeDecision = ResumeResolver.resolve(new ArrayList<>(progress.values()),
+                siteKey, vodId, ep.name, line.name, snapshot);
+        session.setResume(resumeDecision.positionMs);
         if (resolvedUrl != null) {
-            prepareMedia(resolvedUrl, resolvedHeaders);
+            prepareMedia(resolvedUrl, resolvedHeaders, targetLine, targetEpisode);
         } else if (ep.direct) {
             String url = GuardedHttpLogic.enforceHttps(ep.url);
             if (url == null) {
                 handleLineUnavailable("该线路地址不是 https");
                 return;
             }
-            prepareMedia(url, "");
+            prepareMedia(url, "", targetLine, targetEpisode);
         } else {
-            resolvePageEpisode(ep);
+            resolvePageEpisode(ep, targetLine, targetEpisode);
         }
     }
 
-    private void resolvePageEpisode(EpisodeParser.Episode ep) {
+    private void resolvePageEpisode(EpisodeParser.Episode ep, int targetLine,
+                                    int targetEpisode) {
         final String pageUrl = ep.url;
-        final int reqLine = lineIndex;
-        final int reqEpisode = episodeIndex;
-        final int reqGeneration = playGeneration;
+        final int reqGeneration = session.generation();
         App.io().execute(() -> {
             List<ParseService> parses = repository.parsesFor(site);
             ParseFallback.Resolved resolved = ParseFallback.resolve(pageUrl, parses,
                     CmsClient.headersOf(site));
             App.onMain(() -> {
-                if (destroyed || reqGeneration != playGeneration
-                        || reqLine != lineIndex || reqEpisode != episodeIndex) {
+                if (destroyed || !session.isCurrent(reqGeneration)) {
                     return;
                 }
                 if (resolved == null || resolved.mediaUrl == null) {
@@ -1081,7 +1108,7 @@ public class VideoPlayerActivity extends Activity {
                     handleLineUnavailable("解析地址不是 https");
                     return;
                 }
-                prepareMedia(url, resolved.referer);
+                prepareMedia(url, resolved.referer, targetLine, targetEpisode);
             });
         });
     }
@@ -1106,11 +1133,12 @@ public class VideoPlayerActivity extends Activity {
         return headers;
     }
 
-    private void prepareMedia(String url, String referer) {
-        prepareMedia(url, buildHeaders(url, referer));
+    private void prepareMedia(String url, String referer, int loadLine, int loadEpisode) {
+        prepareMedia(url, buildHeaders(url, referer), loadLine, loadEpisode);
     }
 
-    private void prepareMedia(String url, Map<String, String> resolvedHeaders) {
+    private void prepareMedia(String url, Map<String, String> resolvedHeaders,
+                              int loadLine, int loadEpisode) {
         Map<String, String> headers = resolvedHeaders == null
                 ? buildHeaders(url, "") : new LinkedHashMap<>(resolvedHeaders);
         DataSource.Factory factory = new GuardedHttpDataSource.Factory(headers);
@@ -1121,10 +1149,13 @@ public class VideoPlayerActivity extends Activity {
         } else {
             source = new ProgressiveMediaSource.Factory(factory).createMediaSource(mediaItem);
         }
+        EpisodeParser.PlayLine line = lines.get(loadLine);
+        session.beginLoad(loadLine, loadEpisode, line.name,
+                line.episodes.get(loadEpisode).name);
         player.setMediaSource(source);
         player.prepare();
         player.setPlaybackSpeed(SPEEDS[speedIndex]);
-        player.play();
+        player.setPlayWhenReady(session.shouldPlay());
     }
 
     private boolean hasHeader(Map<String, String> headers, String name) {
@@ -1145,7 +1176,7 @@ public class VideoPlayerActivity extends Activity {
             showError("所有线路均不可用，请稍后再试");
             return;
         }
-        showError(reason + "，可切换线路重试");
+        showError(manualLineLock ? reason : reason + "，可切换线路重试");
     }
 
     private void handlePlayError(PlaybackException error) {
@@ -1167,7 +1198,7 @@ public class VideoPlayerActivity extends Activity {
             EpisodeParser.PlayLine line = lines.get(lineIndex);
             EpisodeParser.Episode ep = line.episodes.get(episodeIndex);
             if (ep.direct) {
-                resolvePageEpisode(ep);
+                resolvePageEpisode(ep, lineIndex, episodeIndex);
                 return;
             }
         }
@@ -1184,12 +1215,12 @@ public class VideoPlayerActivity extends Activity {
         bufferingView.setVisibility(View.VISIBLE);
         final String currentEpisodeName = lines.get(lineIndex).episodes.get(episodeIndex).name;
         final String currentLineName = lines.get(lineIndex).name;
-        final int reqGeneration = playGeneration;
+        final int reqGeneration = session.generation();
         App.io().execute(() -> {
             try {
                 VodItem fresh = repository.client().detail(site, vodId);
                 App.onMain(() -> {
-                    if (destroyed || reqGeneration != playGeneration) {
+                    if (destroyed || !session.isCurrent(reqGeneration)) {
                         return;
                     }
                     item = fresh;
@@ -1199,22 +1230,17 @@ public class VideoPlayerActivity extends Activity {
                         showError("该片暂无播放线路");
                         return;
                     }
-                    int newLine = 0;
-                    int newEpisode = 0;
-                    for (int i = 0; i < lines.size(); i++) {
-                        if (lines.get(i).name.equals(currentLineName)) {
-                            newLine = i;
-                            int idx = lines.get(i).indexOfEpisode(currentEpisodeName);
-                            newEpisode = idx >= 0 ? idx : Math.min(episodeIndex,
-                                    lines.get(i).episodes.size() - 1);
-                            break;
-                        }
+                    int[] target = findRefetchedTarget(currentLineName,
+                            currentEpisodeName);
+                    if (target == null) {
+                        showError("该线路无此集");
+                        return;
                     }
-                    playEpisode(newLine, newEpisode, true);
+                    playEpisode(target[0], target[1], true);
                 });
             } catch (Exception e) {
                 App.onMain(() -> {
-                    if (destroyed || reqGeneration != playGeneration) {
+                    if (destroyed || !session.isCurrent(reqGeneration)) {
                         return;
                     }
                     if (!manualLineLock && tryNextDirectLine()) {
@@ -1226,9 +1252,36 @@ public class VideoPlayerActivity extends Activity {
         });
     }
 
+    private int[] findRefetchedTarget(String lineName, String episodeName) {
+        for (int i = 0; i < lines.size(); i++) {
+            EpisodeParser.PlayLine candidate = lines.get(i);
+            if (candidate.name.equals(lineName)) {
+                int idx = EpisodeMatcher.match(episodeName,
+                        candidate.episodes.size(), candidate.episodes);
+                if (idx >= 0) {
+                    return new int[]{i, idx};
+                }
+                break;
+            }
+        }
+        if (manualLineLock) {
+            return null;
+        }
+        for (int i = 0; i < lines.size(); i++) {
+            EpisodeParser.PlayLine candidate = lines.get(i);
+            int idx = EpisodeMatcher.match(episodeName,
+                    candidate.episodes.size(), candidate.episodes);
+            if (idx >= 0) {
+                return new int[]{i, idx};
+            }
+        }
+        return null;
+    }
+
     private boolean tryNextDirectLine() {
         EpisodeParser.PlayLine current = lines.get(lineIndex);
         String episodeName = current.episodes.get(episodeIndex).name;
+        int targetSize = current.episodes.size();
         triedLines.add(lineIndex);
         for (int i = 0; i < lines.size(); i++) {
             if (i == lineIndex || triedLines.contains(i)) {
@@ -1238,9 +1291,9 @@ public class VideoPlayerActivity extends Activity {
             if (!candidate.hasDirect()) {
                 continue;
             }
-            int idx = candidate.indexOfEpisode(episodeName);
+            int idx = EpisodeMatcher.match(episodeName, targetSize, candidate.episodes);
             if (idx < 0) {
-                idx = Math.min(episodeIndex, candidate.episodes.size() - 1);
+                continue;
             }
             if (candidate.episodes.get(idx).direct) {
                 triedLines.add(i);
@@ -1252,9 +1305,14 @@ public class VideoPlayerActivity extends Activity {
     }
 
     private void playNextEpisode() {
-        EpisodeParser.PlayLine line = lines.get(lineIndex);
-        if (episodeIndex + 1 < line.episodes.size()) {
-            playEpisode(lineIndex, episodeIndex + 1, false);
+        int line = session.loadedLine();
+        int episode = session.loadedEpisode();
+        if (line < 0 || line >= lines.size()) {
+            setBarsVisible(true);
+            return;
+        }
+        if (episode + 1 < lines.get(line).episodes.size()) {
+            playEpisode(line, episode + 1, false);
         } else {
             setBarsVisible(true);
         }
@@ -1264,11 +1322,16 @@ public class VideoPlayerActivity extends Activity {
         if (player == null) {
             return;
         }
-        if (player.isPlaying()) {
-            player.pause();
+        session.setUserIntent(!session.userIntent());
+        applyPlayIntent();
+        if (!session.userIntent()) {
             saveProgress(false);
-        } else {
-            player.play();
+        }
+    }
+
+    private void applyPlayIntent() {
+        if (player != null) {
+            player.setPlayWhenReady(session.shouldPlay());
         }
     }
 
@@ -1283,7 +1346,9 @@ public class VideoPlayerActivity extends Activity {
 
     private void showEpisodePanel() {
         EpisodeGridView gridView = new EpisodeGridView(this, 8);
-        gridView.setLines(lines, progress, lineIndex, episodeIndex);
+        int gridLine = session.hasLoadedMedia() ? session.loadedLine() : lineIndex;
+        int gridEpisode = session.hasLoadedMedia() ? session.loadedEpisode() : episodeIndex;
+        gridView.setLines(lines, progress, gridLine, gridEpisode);
         gridView.setListener(new EpisodeGridView.Listener() {
             @Override
             public void onEpisodeSelected(int l, int e) {
@@ -1346,42 +1411,36 @@ public class VideoPlayerActivity extends Activity {
     }
 
     private void saveProgress(boolean ended) {
-        if (player == null || item == null || lines.isEmpty()) {
+        if (player == null || item == null) {
             return;
         }
-        if (!ended && !readyForEpisode) {
+        if (!session.canSaveProgress()) {
             return;
         }
-        EpisodeParser.PlayLine line = lines.get(lineIndex);
-        EpisodeParser.Episode ep = line.episodes.get(episodeIndex);
-        long position = ended ? player.getDuration() : player.getCurrentPosition();
-        long duration = player.getDuration();
-        if (duration < 0) {
-            duration = 0;
-        }
-        if (position < 0) {
-            position = 0;
-        }
+        long duration = Math.max(0, player.getDuration());
+        long position = ended ? duration : Math.max(0, player.getCurrentPosition());
         boolean watched = ended || (duration > 0 && position * 100 / duration >= 85);
         EpisodeProgress p = new EpisodeProgress();
         p.siteKey = siteKey;
         p.vodId = vodId;
-        p.lineName = line.name;
-        p.episodeName = ep.name;
+        p.lineName = session.loadedLineName();
+        p.episodeName = session.loadedEpisodeName();
         p.positionMs = position;
         p.durationMs = duration;
         p.watched = watched;
+        p.updateTime = System.currentTimeMillis();
         progress.put(p.mapKey(), p);
         WatchEntry history = new WatchEntry();
         history.siteKey = siteKey;
         history.vodId = vodId;
         history.name = item.name;
         history.pic = item.pic;
-        history.lineName = line.name;
-        history.episodeName = ep.name;
+        history.lineName = session.loadedLineName();
+        history.episodeName = session.loadedEpisodeName();
         history.positionMs = position;
         history.durationMs = duration;
-        App.io().execute(() -> {
+        history.updateTime = p.updateTime;
+        progressWriter.execute(() -> {
             repository.dao().upsertEpisodeProgress(p);
             repository.dao().upsertHistory(history);
         });
@@ -1502,7 +1561,7 @@ public class VideoPlayerActivity extends Activity {
                             showGestureLabel("快进 10 秒");
                         } else {
                             togglePlayPause();
-                            showGestureLabel(player.isPlaying() ? "播放" : "暂停");
+                            showGestureLabel(session.userIntent() ? "播放" : "暂停");
                         }
                         return true;
                     }
@@ -1663,6 +1722,8 @@ public class VideoPlayerActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode);
         if (isInPictureInPictureMode) {
+            session.setPagePlayable(true);
+            applyPlayIntent();
             topBar.setVisibility(View.GONE);
             bottomBar.setVisibility(View.GONE);
         } else {
@@ -1675,10 +1736,9 @@ public class VideoPlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode()) {
+            session.setPagePlayable(false);
             saveProgress(false);
-            if (player != null) {
-                player.pause();
-            }
+            applyPlayIntent();
         }
     }
 
@@ -1701,11 +1761,9 @@ public class VideoPlayerActivity extends Activity {
         super.onPause();
         if (player != null) {
             boolean inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
-            wasPlaying = player.getPlayWhenReady();
+            session.setPagePlayable(inPip);
             saveProgress(false);
-            if (!inPip) {
-                player.pause();
-            }
+            applyPlayIntent();
         }
     }
 
@@ -1713,9 +1771,8 @@ public class VideoPlayerActivity extends Activity {
     protected void onResume() {
         super.onResume();
         setupFullscreen();
-        if (player != null && wasPlaying) {
-            player.play();
-        }
+        session.setPagePlayable(true);
+        applyPlayIntent();
     }
 
     @Override
@@ -1727,6 +1784,7 @@ public class VideoPlayerActivity extends Activity {
             player.release();
             player = null;
         }
+        progressWriter.shutdown();
         super.onDestroy();
     }
 }

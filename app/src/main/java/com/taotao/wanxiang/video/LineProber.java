@@ -222,28 +222,6 @@ public final class LineProber {
         return first == 0 || first >= 0x80;
     }
 
-    public static int episodeIndexIn(EpisodeParser.PlayLine line, String episodeName,
-                                     int fallbackIndex) {
-        if (line == null || line.episodes.isEmpty()) {
-            return -1;
-        }
-        int idx = episodeName == null ? -1 : line.indexOfEpisode(episodeName);
-        if (idx >= 0) {
-            return idx;
-        }
-        return Math.max(0, Math.min(fallbackIndex, line.episodes.size() - 1));
-    }
-
-    private static int exactEpisodeIndex(EpisodeParser.PlayLine line, String episodeName) {
-        if (line == null || line.episodes.isEmpty()) {
-            return -1;
-        }
-        if (episodeName == null || episodeName.isEmpty()) {
-            return episodeIndexIn(line, episodeName, 0);
-        }
-        return line.indexOfEpisode(episodeName);
-    }
-
     public static List<Integer> orderCandidates(List<EpisodeParser.PlayLine> lines,
                                                 int preferred, String episodeName,
                                                 Set<Integer> tried) {
@@ -251,6 +229,8 @@ public final class LineProber {
         if (lines == null || lines.isEmpty()) {
             return out;
         }
+        int targetSize = preferred >= 0 && preferred < lines.size()
+                ? lines.get(preferred).episodes.size() : -1;
         List<Integer> direct = new ArrayList<>();
         List<Integer> parse = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) {
@@ -258,7 +238,7 @@ public final class LineProber {
                 continue;
             }
             EpisodeParser.PlayLine line = lines.get(i);
-            int idx = exactEpisodeIndex(line, episodeName);
+            int idx = EpisodeMatcher.match(episodeName, targetSize, line.episodes);
             if (idx < 0) {
                 continue;
             }

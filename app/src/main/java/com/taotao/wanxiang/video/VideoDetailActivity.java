@@ -637,7 +637,9 @@ public class VideoDetailActivity extends Activity {
                         for (int i = 0; i < lines.size(); i++) {
                             if (lines.get(i).name.equals(history.lineName)) {
                                 lineIndex = i;
-                                int idx = lines.get(i).indexOfEpisode(history.episodeName);
+                                int idx = EpisodeMatcher.match(history.episodeName,
+                                        lines.get(i).episodes.size(),
+                                        lines.get(i).episodes);
                                 if (idx >= 0) {
                                     episodeIndex = idx;
                                 }
@@ -736,7 +738,9 @@ public class VideoDetailActivity extends Activity {
                         for (int i = 0; i < lines.size(); i++) {
                             if (lines.get(i).name.equals(history.lineName)) {
                                 selLine = i;
-                                int idx = lines.get(i).indexOfEpisode(history.episodeName);
+                                int idx = EpisodeMatcher.match(history.episodeName,
+                                        lines.get(i).episodes.size(),
+                                        lines.get(i).episodes);
                                 if (idx >= 0) {
                                     selEp = idx;
                                 }

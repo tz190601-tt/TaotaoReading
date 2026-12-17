@@ -21,8 +21,8 @@ android {
         applicationId = "com.taotao.wanxiang"
         minSdk = 26
         targetSdk = 35
-        versionCode = 92
-        versionName = "2.3.36"
+        versionCode = 93
+        versionName = "2.3.37"
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {

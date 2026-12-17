@@ -70,8 +70,11 @@ public class LineProberTest {
         tried.add(0);
         List<Integer> order2 = LineProber.orderCandidates(lines, 0, "第2集", tried);
         check("tried excluded", order2.size() == 1 && order2.get(0) == 1);
-        check("episode index match", LineProber.episodeIndexIn(lines.get(1), "第2集", 0) == 1);
-        check("episode index clamp", LineProber.episodeIndexIn(lines.get(2), "第2集", 5) == 0);
+        List<EpisodeParser.PlayLine> variantLines = new ArrayList<>();
+        variantLines.add(line("直链线", true, "01", "02"));
+        variantLines.add(line("缺集线", true, "第1集", "第3集"));
+        List<Integer> order3 = LineProber.orderCandidates(variantLines, 1, "第2集", null);
+        check("normalized name candidate", order3.size() == 1 && order3.get(0) == 0);
 
         String key = LineProber.cacheKey("site", "vod", "第1集", "直链线");
         long now = 1_000_000L;
