@@ -147,7 +147,7 @@ public class VideoSourcesActivity extends Activity {
 
     private void reload() {
         App.io().execute(() -> {
-            repository.ensureSeeded();
+            repository.removeBuiltinOnce();
             List<VideoConfig> configs = repository.dao().listConfigs();
             List<VideoSite> all = repository.sites();
             App.onMain(() -> {

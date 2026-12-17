@@ -60,7 +60,8 @@ public class VideoHomePage extends PageView {
     private boolean loading;
     private int loadGeneration;
     private boolean categoriesLoaded;
-    private boolean seeded;
+    private boolean sitesLoaded;
+    private String loadedSiteSignature = "";
     private int selectedRoot = -1;
     private String selectedLeafId = "";
 
@@ -284,17 +285,32 @@ public class VideoHomePage extends PageView {
     @Override
     public void onShown() {
         super.onShown();
-        refreshStrips();
-        if (!seeded) {
-            seeded = true;
+        if (!sitesLoaded) {
+            sitesLoaded = true;
             showLoading();
             App.io().execute(() -> {
-                repository.ensureSeeded();
-                App.onMain(this::reloadSites);
+                repository.removeBuiltinOnce();
+                List<VideoSite> fresh = repository.sites();
+                App.onMain(() -> {
+                    refreshStrips();
+                    reloadSites(fresh);
+                });
             });
-        } else if (currentSite != null && items.isEmpty() && !loading) {
-            loadHome();
+            return;
         }
+        refreshStrips();
+        App.io().execute(() -> {
+            repository.removeBuiltinOnce();
+            List<VideoSite> fresh = repository.sites();
+            App.onMain(() -> {
+                if (BuiltinRemovalLogic.shouldReloadSites(loadedSiteSignature, fresh,
+                        currentSite == null)) {
+                    reloadSites(fresh);
+                } else if (currentSite != null && items.isEmpty() && !loading) {
+                    loadHome();
+                }
+            });
+        });
     }
 
     @Override
@@ -307,14 +323,17 @@ public class VideoHomePage extends PageView {
         contentRoot.setPadding(0, topInset, 0, bottomSpace + imeBottomPx);
     }
 
-    private void reloadSites() {
+    private void reloadSites(List<VideoSite> fresh) {
         VideoItemCache.clear();
         sites.clear();
-        sites.addAll(repository.sites());
+        sites.addAll(fresh);
+        loadedSiteSignature = BuiltinRemovalLogic.siteSignature(sites);
         currentSite = pickCurrentSite();
         updateSiteChip();
         if (currentSite == null) {
-            showEmpty("暂无可用站点", "导入 TVBox 配置后开始");
+            items.clear();
+            adapter.notifyDataSetChanged();
+            showNoSites();
             return;
         }
         loadHome();
@@ -734,7 +753,7 @@ public class VideoHomePage extends PageView {
     private void showSitePicker() {
         Context ctx = getContext();
         if (sites.isEmpty()) {
-            Widgets.toast(ctx, "暂无站点，先导入配置");
+            openVideoSources();
             return;
         }
         String[] labels = new String[sites.size()];
@@ -810,6 +829,29 @@ public class VideoHomePage extends PageView {
                 new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
         stateView.setVisibility(VISIBLE);
+    }
+
+    private void showNoSites() {
+        stateView.removeAllViews();
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.addView(Widgets.emptyState(getContext(), Icons.TAB_VIDEO, "暂无可用站点", ""));
+        TextView importBtn = Widgets.primaryButton(getContext(), "导入影视源");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
+        importBtn.setLayoutParams(lp);
+        importBtn.setOnClickListener(v -> openVideoSources());
+        box.addView(importBtn);
+        stateView.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        stateView.setVisibility(VISIBLE);
+    }
+
+    private void openVideoSources() {
+        getContext().startActivity(new Intent(getContext(), VideoSourcesActivity.class));
     }
 
     private void showError(VideoException e) {

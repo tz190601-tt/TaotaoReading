@@ -78,6 +78,90 @@ public class VideoDao {
         }
     }
 
+    public int removeBuiltinConfigs() {
+        synchronized (BookDao.lock()) {
+            List<VideoConfig> configs = listConfigsLocked();
+            List<Long> builtinIds = new ArrayList<>();
+            for (VideoConfig config : configs) {
+                if (com.taotao.wanxiang.video.BuiltinRemovalLogic
+                        .isBuiltinSource(config.source)) {
+                    builtinIds.add(config.id);
+                }
+            }
+            if (builtinIds.isEmpty()) {
+                return 0;
+            }
+            List<VideoSite> builtinSites = new ArrayList<>();
+            List<VideoSite> userSites = new ArrayList<>();
+            for (VideoSite site : listAllSitesLocked()) {
+                if (builtinIds.contains(site.configId)) {
+                    builtinSites.add(site);
+                } else {
+                    userSites.add(site);
+                }
+            }
+            Map<String, String> remap = com.taotao.wanxiang.video.BuiltinRemovalLogic
+                    .remapTargets(builtinSites, userSites);
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
+            try {
+                String[] tables = {"video_favorites", "watch_history", "episode_progress"};
+                for (Map.Entry<String, String> e : remap.entrySet()) {
+                    for (String table : tables) {
+                        db.execSQL("UPDATE OR IGNORE " + table
+                                + " SET site_key=? WHERE site_key=?",
+                                new Object[]{e.getValue(), e.getKey()});
+                    }
+                }
+                for (long configId : builtinIds) {
+                    db.delete("video_sites", "config_id=?",
+                            new String[]{String.valueOf(configId)});
+                    db.delete("video_configs", "id=?",
+                            new String[]{String.valueOf(configId)});
+                    deleteOrphanVideoRows(db, configId, new ArrayList<>());
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            return builtinIds.size();
+        }
+    }
+
+    private List<VideoConfig> listConfigsLocked() {
+        List<VideoConfig> out = new ArrayList<>();
+        Cursor c = null;
+        try {
+            c = BookDao.db().query("video_configs", null, null, null, null, null,
+                    "add_time ASC");
+            while (c.moveToNext()) {
+                out.add(configFromCursor(c));
+            }
+        } catch (Exception e) {
+            return new ArrayList<>();
+        } finally {
+            BookDao.closeQuietly(c);
+        }
+        return out;
+    }
+
+    private List<VideoSite> listAllSitesLocked() {
+        List<VideoSite> out = new ArrayList<>();
+        Cursor c = null;
+        try {
+            c = BookDao.db().query("video_sites", null, null, null, null, null,
+                    "config_id ASC, rowid ASC");
+            while (c.moveToNext()) {
+                out.add(siteFromCursor(c));
+            }
+        } catch (Exception e) {
+            return new ArrayList<>();
+        } finally {
+            BookDao.closeQuietly(c);
+        }
+        return out;
+    }
+
     public VideoConfig getConfig(long configId) {
         synchronized (BookDao.lock()) {
             Cursor c = null;

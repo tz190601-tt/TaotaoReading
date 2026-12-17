@@ -6,10 +6,7 @@ import com.taotao.wanxiang.data.VideoDao;
 import com.taotao.wanxiang.util.Http;
 import com.taotao.wanxiang.util.Prefs;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,8 +22,7 @@ public class VideoRepository {
         public int httpSites;
     }
 
-    private static final String PREF_SEEDED = "video_sample_seeded";
-    private static final String SAMPLE_ASSET = "video_sample_config.json";
+    private static final String PREF_BUILTIN_REMOVED = "video_builtin_removed";
 
     private final Context ctx;
     private final VideoDao dao;
@@ -51,25 +47,15 @@ public class VideoRepository {
         return client;
     }
 
-    public void ensureSeeded() {
-        if (Prefs.getBool(ctx, PREF_SEEDED, false)) {
-            return;
-        }
-        List<VideoConfig> existing = dao.listConfigs();
-        if (!existing.isEmpty()) {
-            Prefs.putBool(ctx, PREF_SEEDED, true);
-            return;
-        }
-        String json = readAsset(SAMPLE_ASSET);
-        if (json == null) {
-            Prefs.putBool(ctx, PREF_SEEDED, true);
+    public void removeBuiltinOnce() {
+        if (Prefs.getBool(ctx, PREF_BUILTIN_REMOVED, false)) {
             return;
         }
         try {
-            importFromText("内置样本", "builtin", json);
+            dao.removeBuiltinConfigs();
+            Prefs.putBool(ctx, PREF_BUILTIN_REMOVED, true);
         } catch (Exception ignored) {
         }
-        Prefs.putBool(ctx, PREF_SEEDED, true);
     }
 
     public ImportReport importFromText(String name, String source, String json)
@@ -162,29 +148,6 @@ public class VideoRepository {
         }
         site.healthTime = System.currentTimeMillis();
         dao.updateHealth(site);
-    }
-
-    private String readAsset(String name) {
-        InputStream in = null;
-        try {
-            in = ctx.getAssets().open(name);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int r;
-            while ((r = in.read(buf)) > 0) {
-                bos.write(buf, 0, r);
-            }
-            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (in != null) {
-                try {
-                    in.close();
-                } catch (Exception ignored) {
-                }
-            }
-        }
     }
 
     private static String hostOf(String url) {
