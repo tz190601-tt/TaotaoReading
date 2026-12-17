@@ -22,14 +22,14 @@ if find app/src/main/res -name 'ic_launcher_foreground.xml' | grep -q .; then
   echo "图标守卫失败: res 下存在矢量 ic_launcher_foreground.xml" >&2; exit 1
 fi
 png_count=$(find app/src/main/res -path '*mipmap*' -name 'ic_launcher*.png' | wc -l | tr -d ' ')
-[ "$png_count" -eq 15 ] || { echo "图标守卫失败: 图标 PNG 数量 $png_count != 15" >&2; exit 1; }
-echo "==> 图标守卫通过（位图版，15 个 PNG，无矢量前景）"
+[ "$png_count" -eq 20 ] || { echo "图标守卫失败: 图标 PNG 数量 $png_count != 20" >&2; exit 1; }
+echo "==> 图标守卫通过（位图版，20 个 PNG 含夜间前景，无矢量前景）"
 
 VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
 VERSION_CODE=$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
 [ -n "$VERSION" ] && [ -n "$VERSION_CODE" ] || { echo "无法从 AndroidManifest.xml 读取版本号" >&2; exit 1; }
 echo "==> 版本 v$VERSION (versionCode $VERSION_CODE)"
-rm -f "TaotaoReading-v$VERSION.apk"
+rm -f "TaotaoWanxiang-v$VERSION.apk"
 
 OUT=build/manual
 DEPS=.build/cache
@@ -183,7 +183,7 @@ LIBS=$(find "$OUT/deps" -name '*.jar' -print | sort | paste -sd: -)
 echo "==> AAR 解包完成，库包: $EXTRA_PACKAGES"
 
 aapt2 compile --dir app/src/main/res -o "$OUT/res.zip"
-sed -e 's|<manifest |<manifest package="com.taotao.reading" |' -e '/WAKE_LOCK/d' \
+sed -e 's|<manifest |<manifest package="com.taotao.wanxiang" |' -e '/WAKE_LOCK/d' \
   app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 ASSETS_ARGS=()
 [ -d app/src/main/assets ] && ASSETS_ARGS=(-A app/src/main/assets)
@@ -216,12 +216,12 @@ find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac -encoding UTF-8 -source 17 -target 17 -cp "$JAR:$LIBS" -d "$OUT/classes" @"$OUT/sources.txt"
 find "$OUT/classes" -name '*.class' | sort > "$OUT/class-list.txt"
 [ -s "$OUT/class-list.txt" ] || { echo "App 类清单为空" >&2; exit 1; }
-grep -q 'com/taotao/reading/MainActivity.class' "$OUT/class-list.txt" \
+grep -q 'com/taotao/wanxiang/MainActivity.class' "$OUT/class-list.txt" \
   || { echo "App 类清单缺 MainActivity" >&2; exit 1; }
 mapfile -t CLASS_FILES < "$OUT/class-list.txt"
 d8 --lib "$JAR" --min-api 26 --output "$OUT" "${CLASS_FILES[@]}" "$OUT"/deps/*.jar
 echo "==> DEX 完成"
-for cls in 'Lcom/taotao/reading/MainActivity;' 'Lcom/taotao/reading/util/AppContext;'; do
+for cls in 'Lcom/taotao/wanxiang/MainActivity;' 'Lcom/taotao/wanxiang/util/AppContext;'; do
   found=0
   for dex in "$OUT"/classes*.dex; do
     if grep -aqF "$cls" "$dex"; then found=1; break; fi
@@ -238,7 +238,7 @@ echo "==> dex 数量: $dex_count"
 zipalign -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 apksigner sign --ks "$TAOTAO_STORE_FILE" --ks-pass env:TAOTAO_STORE_PASSWORD \
   --ks-key-alias "$TAOTAO_KEY_ALIAS" --key-pass env:TAOTAO_KEY_PASSWORD \
-  --out "TaotaoReading-v$VERSION.apk" "$OUT/aligned.apk"
-apksigner verify "TaotaoReading-v$VERSION.apk"
-aapt2 dump badging "TaotaoReading-v$VERSION.apk" | sed -n '1,3p'
-echo "BUILD OK -> TaotaoReading-v$VERSION.apk"
+  --out "TaotaoWanxiang-v$VERSION.apk" "$OUT/aligned.apk"
+apksigner verify "TaotaoWanxiang-v$VERSION.apk"
+aapt2 dump badging "TaotaoWanxiang-v$VERSION.apk" | sed -n '1,3p'
+echo "BUILD OK -> TaotaoWanxiang-v$VERSION.apk"

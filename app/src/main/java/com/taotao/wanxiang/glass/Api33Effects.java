@@ -1,0 +1,44 @@
+package com.taotao.wanxiang.glass;
+
+import android.annotation.TargetApi;
+import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.RuntimeShader;
+import android.graphics.Shader;
+
+@TargetApi(33)
+final class Api33Effects {
+
+    private Api33Effects() {}
+
+    static RenderEffect lensChain(float blurRadiusPx, float width, float height,
+                                  float cornerRadiusPx, float refractionHeightPx,
+                                  float refractionAmountPx) {
+        RuntimeShader shader = new RuntimeShader(GlassShaders.REFRACTION_AGSL);
+        shader.setFloatUniform("size", width, height);
+        shader.setFloatUniform("offset", 0f, 0f);
+        shader.setFloatUniform("cornerRadii",
+                cornerRadiusPx, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx);
+        shader.setFloatUniform("refractionHeight", refractionHeightPx);
+        shader.setFloatUniform("refractionAmount", -refractionAmountPx);
+        shader.setFloatUniform("depthEffect", 0f);
+        RenderEffect lens = RenderEffect.createRuntimeShaderEffect(shader, "content");
+        if (blurRadiusPx > 0f) {
+            RenderEffect blur = RenderEffect.createBlurEffect(
+                    blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP);
+            return RenderEffect.createChainEffect(lens, blur);
+        }
+        return lens;
+    }
+
+    static Shader highlightShader(float width, float height, float cornerRadiusPx) {
+        RuntimeShader shader = new RuntimeShader(GlassShaders.HIGHLIGHT_AGSL);
+        shader.setFloatUniform("size", width, height);
+        shader.setFloatUniform("cornerRadii",
+                cornerRadiusPx, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx);
+        shader.setColorUniform("color", Color.valueOf(1f, 1f, 1f, 1f));
+        shader.setFloatUniform("angle", (float) (45.0 * Math.PI / 180.0));
+        shader.setFloatUniform("falloff", 1f);
+        return shader;
+    }
+}

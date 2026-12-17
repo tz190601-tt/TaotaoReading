@@ -1,0 +1,92 @@
+package com.taotao.wanxiang.ui;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+public class IaInvariantTest {
+
+    private static int passed = 0;
+    private static int failed = 0;
+
+    private static void check(String name, boolean ok) {
+        if (ok) {
+            passed++;
+        } else {
+            failed++;
+            System.out.println("FAIL " + name);
+        }
+    }
+
+    private static String read(String rel) {
+        String[] prefixes = {"", "app/", "../", "../../"};
+        for (String prefix : prefixes) {
+            File f = new File(prefix + rel);
+            if (f.isFile()) {
+                try {
+                    return new String(Files.readAllBytes(f.toPath()),
+                            StandardCharsets.UTF_8);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return "";
+    }
+
+    public static void main(String[] args) {
+        String main = read("src/main/java/com/taotao/wanxiang/MainActivity.java");
+        check("main readable", !main.isEmpty());
+        check("three slots", main.contains("new PageView[3]")
+                && main.contains("new FrameLayout[3]"));
+        check("tab labels", main.contains(
+                "new String[]{\"书架\", \"影视\", \"我的\"}"));
+        check("no discover tab", !main.contains("\"发现\""));
+        check("no sources tab", !main.contains("\"书源\", \"我的\""));
+        check("slot order shelf video mine",
+                main.indexOf("new BookshelfPage") < main.indexOf("new VideoHomePage")
+                        && main.indexOf("new VideoHomePage") < main.indexOf("new MinePage"));
+
+        String shelf = read("src/main/java/com/taotao/wanxiang/ui/BookshelfPage.java");
+        check("shelf readable", !shelf.isEmpty());
+        check("shelf no video data", !shelf.contains("VideoDao")
+                && !shelf.contains("VodItem") && !shelf.contains("WatchEntry"));
+        check("shelf segments", shelf.contains("\"全部\", \"书本\", \"漫画\""));
+        check("shelf search capsule", shelf.contains("搜索书 · 漫画"));
+        check("shelf badges", shelf.contains("mediaBadge"));
+
+        String mine = read("src/main/java/com/taotao/wanxiang/ui/MinePage.java");
+        check("mine entries", mine.contains("阅读统计") && mine.contains("阅读记录")
+                && mine.contains("播放记录") && mine.contains("书源管理")
+                && mine.contains("影视源管理"));
+
+        String videoHome = read("src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");
+        check("video home no continue strip", !videoHome.contains("继续观看"));
+        check("video home no import menu", !videoHome.contains("showImportMenu"));
+
+        check("shelf single empty copy", !shelf.contains("countText")
+                && shelf.contains("书架还是空的"));
+
+        String discover = read("src/main/java/com/taotao/wanxiang/ui/DiscoverPage.java");
+        check("discover no header counts", !discover.contains("按源浏览（")
+                && !discover.contains("+ h.count"));
+
+        String sources = read("src/main/java/com/taotao/wanxiang/ui/SourcesPage.java");
+        check("sources single empty copy", !sources.contains("countText")
+                && sources.contains("还没有书源"));
+
+        String videoDetail = read("src/main/java/com/taotao/wanxiang/video/VideoDetailActivity.java");
+        check("video detail title and intro heading", videoDetail.contains("影视详情")
+                && videoDetail.contains("\"简介\""));
+
+        String manifest = read("src/main/AndroidManifest.xml");
+        check("manifest package label", manifest.contains("涛涛万象"));
+        check("manifest activities", manifest.contains("SourcesActivity")
+                && manifest.contains("RecordsActivity")
+                && manifest.contains("VideoSourcesActivity"));
+
+        System.out.println("IaInvariantTest: " + passed + " passed, " + failed + " failed");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+}

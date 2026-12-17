@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
-    android:versionCode="90" android:versionName="2.3.35">
+    android:versionCode="92" android:versionName="2.3.36">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -9,7 +9,7 @@
 
     <application android:name=".util.AppContext"
         android:appComponentFactory="androidx.core.app.CoreComponentFactory"
-        android:label="涛涛阅读"
+        android:label="涛涛万象"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
@@ -46,12 +46,22 @@
         <activity android:name=".ui.ThemeActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".ui.SourcesActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".ui.RecordsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".video.VideoSourcesActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".video.VideoDetailActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".video.VideoPlayerActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:resizeableActivity="true" />
     </application>
