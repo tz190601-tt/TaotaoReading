@@ -1,9 +1,12 @@
 package com.taotao.wanxiang.video;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class CmsCategory {
 
@@ -64,6 +67,104 @@ public class CmsCategory {
         for (CmsCategory child : c.children) {
             collectLeaves(child, out);
         }
+    }
+
+    static final String[] BLOCKED_KEYWORDS = {
+            "伦理", "福利", "成人", "情色", "色情", "写真",
+            "美女", "主播", "艳情", "h漫", "18禁", "午夜"
+    };
+
+    public static boolean isBlockedName(String name) {
+        if (name == null) {
+            return false;
+        }
+        String s = name.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+        if (s.isEmpty()) {
+            return false;
+        }
+        for (String kw : BLOCKED_KEYWORDS) {
+            if (s.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static List<CmsCategory> filterBlocked(List<CmsCategory> roots) {
+        List<CmsCategory> out = new ArrayList<>();
+        if (roots == null) {
+            return out;
+        }
+        for (CmsCategory r : roots) {
+            CmsCategory kept = pruneBlocked(r);
+            if (kept != null) {
+                out.add(kept);
+            }
+        }
+        return out;
+    }
+
+    private static CmsCategory pruneBlocked(CmsCategory c) {
+        if (c == null || isBlockedName(c.name)) {
+            return null;
+        }
+        CmsCategory copy = new CmsCategory(c.id, c.pid, c.name);
+        for (CmsCategory child : c.children) {
+            CmsCategory kept = pruneBlocked(child);
+            if (kept != null) {
+                copy.children.add(kept);
+            }
+        }
+        return copy;
+    }
+
+    public static Set<String> blockedIds(List<CmsCategory> roots) {
+        Set<String> out = new HashSet<>();
+        if (roots == null) {
+            return out;
+        }
+        for (CmsCategory r : roots) {
+            collectBlockedIds(r, false, out);
+        }
+        return out;
+    }
+
+    private static void collectBlockedIds(CmsCategory c, boolean ancestorBlocked,
+                                          Set<String> out) {
+        if (c == null) {
+            return;
+        }
+        boolean blocked = ancestorBlocked || isBlockedName(c.name);
+        if (blocked && c.id != null && !c.id.isEmpty()) {
+            out.add(c.id);
+        }
+        for (CmsCategory child : c.children) {
+            collectBlockedIds(child, blocked, out);
+        }
+    }
+
+    public static boolean isBlockedItem(VodItem item, Set<String> blockedIds) {
+        if (item == null) {
+            return false;
+        }
+        if (blockedIds != null && item.typeId != null && blockedIds.contains(item.typeId)) {
+            return true;
+        }
+        return isBlockedName(item.typeName);
+    }
+
+    public static List<VodItem> filterBlockedItems(List<VodItem> items,
+                                                   Set<String> blockedIds) {
+        List<VodItem> out = new ArrayList<>();
+        if (items == null) {
+            return out;
+        }
+        for (VodItem item : items) {
+            if (!isBlockedItem(item, blockedIds)) {
+                out.add(item);
+            }
+        }
+        return out;
     }
 
     public static List<CmsCategory> filterByWhitelist(List<CmsCategory> roots,

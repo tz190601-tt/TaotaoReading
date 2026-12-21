@@ -38,7 +38,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class VideoHomePage extends PageView {
 
@@ -50,6 +52,7 @@ public class VideoHomePage extends PageView {
     private final List<VideoSite> sites = new ArrayList<>();
     private final List<VodItem> items = new ArrayList<>();
     private final List<CmsCategory> roots = new ArrayList<>();
+    private final Set<String> blockedCategoryIds = new HashSet<>();
 
     private VideoSite currentSite;
     private int mode = MODE_CATEGORY;
@@ -401,18 +404,23 @@ public class VideoHomePage extends PageView {
                         return;
                     }
                     loading = false;
+                    List<CmsCategory> tree = CmsCategory.buildTree(home.categories);
+                    blockedCategoryIds.clear();
+                    blockedCategoryIds.addAll(CmsCategory.blockedIds(tree));
                     roots.clear();
-                    roots.addAll(CmsCategory.filterByWhitelist(
-                            CmsCategory.buildTree(home.categories), site.categories));
+                    roots.addAll(CmsCategory.filterBlocked(
+                            CmsCategory.filterByWhitelist(tree, site.categories)));
                     categoriesLoaded = true;
                     rebuildCategoryChips();
                     items.clear();
                     if (listResult != null) {
-                        items.addAll(listResult.items);
+                        items.addAll(CmsCategory.filterBlockedItems(
+                                listResult.items, blockedCategoryIds));
                         page = listResult.page;
                         pageCount = listResult.pageCount;
                     } else {
-                        items.addAll(home.items);
+                        items.addAll(CmsCategory.filterBlockedItems(
+                                home.items, blockedCategoryIds));
                         page = 1;
                         pageCount = 1;
                     }
@@ -466,11 +474,13 @@ public class VideoHomePage extends PageView {
                     loading = false;
                     page = result.page;
                     pageCount = result.pageCount;
+                    List<VodItem> visible = CmsCategory.filterBlockedItems(
+                            result.items, blockedCategoryIds);
                     if (append) {
-                        items.addAll(result.items);
+                        items.addAll(visible);
                     } else {
                         items.clear();
-                        items.addAll(result.items);
+                        items.addAll(visible);
                     }
                     adapter.notifyDataSetChanged();
                     hideState();
