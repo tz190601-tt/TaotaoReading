@@ -71,14 +71,49 @@ public class CmsCategory {
 
     static final String[] BLOCKED_KEYWORDS = {
             "伦理", "福利", "成人", "情色", "色情", "写真",
-            "美女", "主播", "艳情", "h漫", "18禁", "午夜"
+            "美女", "主播", "艳情", "h漫", "18禁", "午夜",
+            "三级", "擦边", "里番"
     };
+
+    private static String foldTraditional(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '倫':
+                    c = '伦';
+                    break;
+                case '艷':
+                    c = '艳';
+                    break;
+                case '寫':
+                    c = '写';
+                    break;
+                case '級':
+                    c = '级';
+                    break;
+                case '邊':
+                    c = '边';
+                    break;
+                case '裏':
+                    c = '里';
+                    break;
+                case '論':
+                    c = '论';
+                    break;
+                default:
+                    break;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
 
     public static boolean isBlockedName(String name) {
         if (name == null) {
             return false;
         }
-        String s = name.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+        String s = foldTraditional(name.toLowerCase(Locale.ROOT).replaceAll("\\s+", ""));
         if (s.isEmpty()) {
             return false;
         }

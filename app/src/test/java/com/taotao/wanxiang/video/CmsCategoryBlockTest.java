@@ -51,6 +51,21 @@ public class CmsCategoryBlockTest {
         check("blocked H漫 lower", CmsCategory.isBlockedName("h漫"));
         check("blocked 18禁 spaced", CmsCategory.isBlockedName("18 禁"));
         check("blocked 午夜", CmsCategory.isBlockedName("午夜场"));
+        check("blocked 三级", CmsCategory.isBlockedName("三级片"));
+        check("blocked 港台三级", CmsCategory.isBlockedName("港台三级"));
+        check("blocked 擦边短剧", CmsCategory.isBlockedName("擦边短剧"));
+        check("blocked 擦边剧", CmsCategory.isBlockedName("擦边剧"));
+        check("blocked 里番动漫", CmsCategory.isBlockedName("里番动漫"));
+        check("blocked 繁体倫理片", CmsCategory.isBlockedName("倫理片"));
+        check("blocked 繁体艷情", CmsCategory.isBlockedName("艷情"));
+        check("blocked 繁体寫真", CmsCategory.isBlockedName("寫真"));
+        check("blocked 繁体三級", CmsCategory.isBlockedName("港台三級"));
+        check("blocked 繁体擦邊", CmsCategory.isBlockedName("擦邊短劇"));
+        check("blocked 繁体裏番", CmsCategory.isBlockedName("裏番動漫"));
+        check("keep 理论片", !CmsCategory.isBlockedName("理论片"));
+        check("keep 繁体理論片", !CmsCategory.isBlockedName("理論片"));
+        check("keep 短剧", !CmsCategory.isBlockedName("短剧"));
+        check("keep 三国", !CmsCategory.isBlockedName("三国演义"));
         check("keep 电影", !CmsCategory.isBlockedName("电影"));
         check("keep 电视剧", !CmsCategory.isBlockedName("电视剧"));
         check("keep 综艺", !CmsCategory.isBlockedName("综艺"));
@@ -88,6 +103,26 @@ public class CmsCategoryBlockTest {
         check("dropped 福利专区", !hasName(kept, "福利专区"));
         check("dropped 主播 child", !hasName(kept, "主播"));
         check("original tree untouched", hasName(tree, "伦理片") && hasName(tree, "福利专区"));
+
+        List<CmsCategory> patchKept = CmsCategory.filterBlocked(CmsCategory.buildTree(
+                new ArrayList<>(Arrays.asList(
+                        new CmsCategory("1", "0", "电影"),
+                        new CmsCategory("11", "1", "港台三级"),
+                        new CmsCategory("12", "1", "理论片"),
+                        new CmsCategory("2", "0", "动漫"),
+                        new CmsCategory("21", "2", "里番动漫"),
+                        new CmsCategory("22", "2", "国产动漫"),
+                        new CmsCategory("3", "0", "短剧"),
+                        new CmsCategory("31", "3", "擦边短剧"),
+                        new CmsCategory("4", "0", "倫理片")))));
+        check("patch kept 电影", hasName(patchKept, "电影"));
+        check("patch kept 理论片", hasName(patchKept, "理论片"));
+        check("patch kept 国产动漫", hasName(patchKept, "国产动漫"));
+        check("patch kept 短剧 root", hasName(patchKept, "短剧"));
+        check("patch dropped 港台三级", !hasName(patchKept, "港台三级"));
+        check("patch dropped 里番动漫", !hasName(patchKept, "里番动漫"));
+        check("patch dropped 擦边短剧", !hasName(patchKept, "擦边短剧"));
+        check("patch dropped 繁体倫理片", !hasName(patchKept, "倫理片"));
 
         List<CmsCategory> allBlocked = CmsCategory.filterBlocked(CmsCategory.buildTree(
                 new ArrayList<>(Arrays.asList(
