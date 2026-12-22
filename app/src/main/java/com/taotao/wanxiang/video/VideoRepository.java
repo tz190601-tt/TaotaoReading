@@ -65,16 +65,17 @@ public class VideoRepository {
             throw new VideoException(VideoException.Kind.EMPTY,
                     "配置中没有可用的 CMS 站点");
         }
-        long configId = dao.insertConfig(
-                name == null || name.trim().isEmpty() ? "影视源" : name.trim(),
-                source == null ? "" : source, json, parsed.parses);
-        if (configId < 0) {
-            throw new VideoException(VideoException.Kind.NETWORK, "保存配置失败");
+        long configId;
+        try {
+            configId = dao.insertConfigWithSites(
+                    name == null || name.trim().isEmpty() ? "影视源" : name.trim(),
+                    source == null ? "" : source, json, parsed.parses, parsed.sites);
+        } catch (RuntimeException e) {
+            throw new VideoException(VideoException.Kind.NETWORK, "保存配置失败", e);
         }
-        dao.replaceConfigSites(configId, parsed.sites);
         ImportReport report = new ImportReport();
         report.configId = configId;
-        report.accepted = parsed.sites.size();
+        report.accepted = dao.countConfigSites(configId);
         report.skippedSpider = parsed.skippedSpider;
         report.skippedUnknown = parsed.skippedUnknown;
         report.skippedInvalid = parsed.skippedInvalid;

@@ -8,6 +8,10 @@ import android.database.sqlite.SQLiteOpenHelper;
 import com.taotao.wanxiang.util.Prefs;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 public class DbHelper extends SQLiteOpenHelper {
 
@@ -170,6 +174,14 @@ public class DbHelper extends SQLiteOpenHelper {
 
     public static final String PREF_KEY_CORRUPT_BACKUP = "db_corrupt_backup_path";
 
+    public static final String PREF_KEY_CORRUPT_STATE = "db_corrupt_backup_state";
+
+    public static final String CORRUPT_STATE_BACKUP = "backup";
+
+    public static final String CORRUPT_STATE_IN_PLACE = "in_place";
+
+    public static final String CORRUPT_STATE_NONE = "none";
+
     public DbHelper(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION,
                 new CorruptionHandler(context.getApplicationContext()));
@@ -190,9 +202,10 @@ public class DbHelper extends SQLiteOpenHelper {
                     db.close();
                 } catch (Exception ignored) {
                 }
-                String backup = backupCorruptFiles(path, System.currentTimeMillis());
+                BackupResult result = backupCorruptFiles(path, System.currentTimeMillis());
                 Prefs.putStringSync(app, PREF_KEY_CORRUPT_BACKUP,
-                        backup == null ? "" : backup);
+                        result.backupPath == null ? "" : result.backupPath);
+                Prefs.putStringSync(app, PREF_KEY_CORRUPT_STATE, result.state());
                 Prefs.putBoolSync(app, PREF_KEY_CORRUPT_NOTICE, true);
             } catch (Exception ignored) {
 
@@ -204,12 +217,59 @@ public class DbHelper extends SQLiteOpenHelper {
         return fileName + ".corrupt-" + ts;
     }
 
-    private static String backupCorruptFiles(String path, long ts) {
+    interface FileMover {
+        boolean rename(File src, File dest);
+
+        boolean copy(File src, File dest);
+    }
+
+    static final class BackupResult {
+        String backupPath;
+        boolean mainPreserved;
+        boolean mainLeftInPlace;
+
+        String state() {
+            if (mainPreserved) return CORRUPT_STATE_BACKUP;
+            if (mainLeftInPlace) return CORRUPT_STATE_IN_PLACE;
+            return CORRUPT_STATE_NONE;
+        }
+    }
+
+    private static final FileMover DEFAULT_MOVER = new FileMover() {
+        @Override public boolean rename(File src, File dest) {
+            try {
+                return src.renameTo(dest);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @Override public boolean copy(File src, File dest) {
+            try (InputStream in = new FileInputStream(src);
+                 OutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            } catch (Exception e) {
+                return false;
+            }
+            return dest.isFile() && dest.length() == src.length();
+        }
+    };
+
+    static BackupResult backupCorruptFiles(String path, long ts) {
+        return backupCorruptFiles(path, ts, DEFAULT_MOVER);
+    }
+
+    static BackupResult backupCorruptFiles(String path, long ts, FileMover mover) {
+        BackupResult result = new BackupResult();
         if (path == null || path.isEmpty() || ":memory:".equals(path)) {
-            return null;
+            return result;
         }
         File main = new File(path);
-        String backupPath = null;
         String[] suffixes = {"", "-wal", "-shm", "-journal"};
         for (String suffix : suffixes) {
             File f = new File(path + suffix);
@@ -218,24 +278,27 @@ public class DbHelper extends SQLiteOpenHelper {
             }
             File dest = new File(main.getParentFile(),
                     corruptBackupName(main.getName() + suffix, ts));
-            boolean moved = false;
-            try {
-                moved = f.renameTo(dest);
-            } catch (Exception ignored) {
-            }
-            if (moved) {
-                if (suffix.isEmpty()) {
-                    backupPath = dest.getAbsolutePath();
-                }
-            } else {
+            boolean preserved = false;
+            if (mover.rename(f, dest) && dest.isFile()) {
+                preserved = true;
+            } else if (mover.copy(f, dest) && dest.isFile()
+                    && dest.length() == f.length()) {
+                preserved = true;
                 try {
-
                     f.delete();
                 } catch (Exception ignored) {
                 }
             }
+            if (suffix.isEmpty()) {
+                if (preserved) {
+                    result.mainPreserved = true;
+                    result.backupPath = dest.getAbsolutePath();
+                } else {
+                    result.mainLeftInPlace = f.exists();
+                }
+            }
         }
-        return backupPath;
+        return result;
     }
 
     @Override

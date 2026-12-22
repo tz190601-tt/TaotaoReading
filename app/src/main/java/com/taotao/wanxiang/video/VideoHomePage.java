@@ -30,6 +30,7 @@ import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Icons;
 import com.taotao.wanxiang.ui.PageView;
 import com.taotao.wanxiang.ui.Widgets;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
@@ -170,7 +171,8 @@ public class VideoHomePage extends PageView {
         contentRoot.addView(body, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         grid = new GridView(ctx);
-        grid.setNumColumns(3);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(Dimen.dp(ctx, AdaptiveLayout.COVER_CELL_DP));
         grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_ITEM));
         grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_SECTION));
         grid.setPadding(padH, Dimen.dp(ctx, Design.SPACE_ITEM), padH,

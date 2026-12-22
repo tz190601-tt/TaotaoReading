@@ -115,6 +115,8 @@ public class ReaderActivity extends Activity {
     private final Handler glHandler = new Handler(Looper.getMainLooper());
     private boolean glActive = false;
     private boolean glFailedSession = false;
+    private int glLastW = 0;
+    private int glLastH = 0;
     private boolean glPolling = false;
     private final GlPollPolicy glPollPolicy = new GlPollPolicy();
     private final Runnable glTick = new Runnable() {
@@ -314,59 +316,8 @@ public class ReaderActivity extends Activity {
         }
         if (glView != null) {
         glView.setVisibility(View.GONE);
-        glView.setHost(new GlCurlView.Host() {
-            @Override public void onTapZone(int zone) {
-
-                if (zone == 1) toggleMenu();
-                else if (zone == 2) nextChapter();
-                else if (zone == 0) prevChapter(true);
-            }
-            @Override public int pageCount() { return readerView.getPageCount(); }
-            @Override public void onInteraction() { if (readingTracker != null) readingTracker.onInteraction(); wakeGlPolling(); }
-        });
-        glProvider = new CurlView.PageProvider() {
-            @Override public int getPageCount() { return readerView.getPageCount(); }
-            @Override public void updatePage(CurlPage page, int width, int height, int index) {
-                ReaderView.GlPageBitmap rendered =
-                        readerView.renderPageBitmap(index, chapterIndex, page);
-                Bitmap bmp = rendered == null ? null : rendered.bitmap;
-                boolean cached = rendered != null && rendered.cached;
-                if (bmp == null) {
-                    try {
-                        bmp = Bitmap.createBitmap(Math.max(1, width), Math.max(1, height),
-                                Bitmap.Config.ARGB_8888);
-                        bmp.eraseColor(settings.bgColor());
-                    } catch (OutOfMemoryError e) {
-                        bmp = null;
-                    }
-                    cached = false;
-                }
-                if (cached) {
-                    page.setTextureBorrowed(bmp, CurlPage.SIDE_BOTH);
-                } else {
-                    page.setTexture(bmp, CurlPage.SIDE_BOTH);
-                }
-
-                page.setColor(android.graphics.Color.argb(110, 230, 230, 230), CurlPage.SIDE_BACK);
-            }
-        };
-        glView.setPageProvider(glProvider);
-        glView.setSizeChangedObserver(new CurlView.SizeChangedObserver() {
-            @Override public void onSizeChanged(int w, int h) {
-                glView.setViewMode(CurlView.SHOW_ONE_PAGE);
-
-                glView.setMargins(0f, 0f, 0f, 0f);
-            }
-        });
-        glView.setBackgroundColor(settings.bgColor());
-        glView.setGlErrorListener(new CurlView.GlErrorListener() {
-            @Override public void onGlError(final Throwable t) {
-                glHandler.post(new Runnable() {
-                    @Override public void run() { onGlFailure(t); }
-                });
-            }
-        });
-        blurTarget.addView(glView, new FrameLayout.LayoutParams(-1, -1));
+        wireGlView(glView);
+        root.addView(glView, new FrameLayout.LayoutParams(-1, -1));
         }
 
         topBar = GlassBar.createReaderBar(this, blurTarget, settings.isDark());
@@ -850,6 +801,66 @@ public class ReaderActivity extends Activity {
         }
     }
 
+    private void wireGlView(final GlCurlView view) {
+        view.setHost(new GlCurlView.Host() {
+            @Override public void onTapZone(int zone) {
+                if (zone == 1) toggleMenu();
+                else if (zone == 2) nextChapter();
+                else if (zone == 0) prevChapter(true);
+            }
+            @Override public int pageCount() { return readerView.getPageCount(); }
+            @Override public void onInteraction() { if (readingTracker != null) readingTracker.onInteraction(); wakeGlPolling(); }
+        });
+        if (glProvider == null) {
+            glProvider = new CurlView.PageProvider() {
+                @Override public int getPageCount() { return readerView.getPageCount(); }
+                @Override public void updatePage(CurlPage page, int width, int height, int index) {
+                    ReaderView.GlPageBitmap rendered =
+                            readerView.renderPageBitmap(index, chapterIndex, page);
+                    Bitmap bmp = rendered == null ? null : rendered.bitmap;
+                    boolean cached = rendered != null && rendered.cached;
+                    if (bmp == null) {
+                        try {
+                            bmp = Bitmap.createBitmap(Math.max(1, width), Math.max(1, height),
+                                    Bitmap.Config.ARGB_8888);
+                            bmp.eraseColor(settings.bgColor());
+                        } catch (OutOfMemoryError e) {
+                            bmp = null;
+                        }
+                        cached = false;
+                    }
+                    if (cached) {
+                        page.setTextureBorrowed(bmp, CurlPage.SIDE_BOTH);
+                    } else {
+                        page.setTexture(bmp, CurlPage.SIDE_BOTH);
+                    }
+                    page.setColor(android.graphics.Color.argb(110, 230, 230, 230), CurlPage.SIDE_BACK);
+                }
+            };
+        }
+        view.setPageProvider(glProvider);
+        view.setSizeChangedObserver(new CurlView.SizeChangedObserver() {
+            @Override public void onSizeChanged(int w, int h) {
+                view.setViewMode(CurlView.SHOW_ONE_PAGE);
+                view.setMargins(0f, 0f, 0f, 0f);
+                glLastW = w;
+                glLastH = h;
+                if (glActive && view == glView) {
+                    glSync.reset();
+                    view.requestRender();
+                }
+            }
+        });
+        view.setBackgroundColor(settings.bgColor());
+        view.setGlErrorListener(new CurlView.GlErrorListener() {
+            @Override public void onGlError(final Throwable t) {
+                glHandler.post(new Runnable() {
+                    @Override public void run() { onGlFailure(t); }
+                });
+            }
+        });
+    }
+
     private boolean glShouldBeActive() {
         return !glFailedSession && glView != null
                 && settings != null && settings.pageAnim == ReaderSettings.PAGE_ANIM_CURL
@@ -1009,6 +1020,7 @@ public class ReaderActivity extends Activity {
         if (ttsTracker != null) ttsTracker.onBackground();
         startReadingTimerIfNeeded();
     }
+
 
     @Override protected void onResume() {
         super.onResume();

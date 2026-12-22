@@ -37,7 +37,7 @@ public final class App {
         };
     }
 
-    static int droppedTaskCount() {
+    public static int droppedTaskCount() {
         return droppedTasks.get();
     }
 

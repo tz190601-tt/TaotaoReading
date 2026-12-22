@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.Widgets;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.Dimen;
 
 import java.util.ArrayList;
@@ -38,9 +39,11 @@ public class EpisodeGridView extends LinearLayout {
     private int selectedEpisode = -1;
     private boolean expandedHeight;
     private Listener listener;
+    private final int minColumns;
 
-    public EpisodeGridView(Context context, int columns) {
+    public EpisodeGridView(Context context, int minColumns) {
         super(context);
+        this.minColumns = Math.max(2, minColumns);
         setOrientation(VERTICAL);
         HorizontalScrollView scroll = new LineScrollView(context);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -54,7 +57,11 @@ public class EpisodeGridView extends LinearLayout {
         addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         grid = new GridView(context);
-        grid.setNumColumns(Math.max(2, columns));
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(Dimen.dp(context, AdaptiveLayout.EPISODE_CELL_DP));
+        grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) updateGridHeight();
+        });
         grid.setHorizontalSpacing(Dimen.dp(context, Design.SPACE_SM));
         grid.setVerticalSpacing(Dimen.dp(context, Design.SPACE_SM));
         grid.setSelector(android.R.color.transparent);
@@ -200,6 +207,15 @@ public class EpisodeGridView extends LinearLayout {
         lineRow.setVisibility(lines.size() > 1 ? VISIBLE : GONE);
     }
 
+    private int currentColumns() {
+        int width = grid.getWidth();
+        if (width <= 0) return minColumns;
+        int available = width - grid.getPaddingLeft() - grid.getPaddingRight();
+        return AdaptiveLayout.autoFitColumns(available,
+                Dimen.dp(getContext(), AdaptiveLayout.EPISODE_CELL_DP),
+                Dimen.dp(getContext(), Design.SPACE_SM));
+    }
+
     private void updateGridHeight() {
         if (!expandedHeight) {
             grid.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
@@ -207,7 +223,7 @@ public class EpisodeGridView extends LinearLayout {
         }
         EpisodeParser.PlayLine line = currentLine();
         int count = line == null ? 0 : line.episodes.size();
-        int columns = Math.max(1, grid.getNumColumns());
+        int columns = currentColumns();
         int rows = (count + columns - 1) / columns;
         int cellH = Dimen.dp(getContext(), 44);
         int spacing = Dimen.dp(getContext(), Design.SPACE_SM);

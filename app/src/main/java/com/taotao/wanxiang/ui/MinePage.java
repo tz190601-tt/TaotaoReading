@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.taotao.wanxiang.data.BookDownloader;
 import com.taotao.wanxiang.data.ContentCache;
 import com.taotao.wanxiang.data.OnlineFallbackFetcher;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
@@ -24,6 +25,7 @@ public class MinePage extends PageView {
     private Switch crossCheckSwitch;
     private Switch onlineFallbackSwitch;
     private LinearLayout header;
+    private LinearLayout contentRoot;
     private final ContentCache cache;
 
     public MinePage(Context context) {
@@ -38,6 +40,7 @@ public class MinePage extends PageView {
         addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         LinearLayout root = new LinearLayout(ctx);
+        contentRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
@@ -147,6 +150,18 @@ public class MinePage extends PageView {
         aboutRow.setOnClickListener(v -> showAbout());
         about.addView(aboutRow);
 
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (contentRoot == null || w <= 0) return;
+        int width = AdaptiveLayout.sheetWidthPx(w,
+                Dimen.dp(getContext(), AdaptiveLayout.MINE_MAX_WIDTH_DP));
+        ScrollView.LayoutParams lp = new ScrollView.LayoutParams(
+                width, ScrollView.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = (w - width) / 2;
+        contentRoot.setLayoutParams(lp);
     }
 
     private LinearLayout addGroup(Context ctx, LinearLayout root, String label) {

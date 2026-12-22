@@ -24,16 +24,66 @@ public class VideoDao {
         new BookDao(ctx);
     }
 
-    public long insertConfig(String name, String source, String rawJson,
-                             List<ParseService> parses) {
+    private ContentValues configValues(String name, String source, String rawJson,
+                                       List<ParseService> parses) {
+        ContentValues cv = new ContentValues();
+        cv.put("name", name == null ? "" : name);
+        cv.put("source", source == null ? "" : source);
+        cv.put("raw_json", rawJson == null ? "" : rawJson);
+        cv.put("parses_json", parsesToJson(parses));
+        cv.put("add_time", System.currentTimeMillis());
+        return cv;
+    }
+
+    private void replaceSitesLocked(SQLiteDatabase db, long configId,
+                                    List<VideoSite> sites) {
+        db.delete("video_sites", "config_id=?",
+                new String[]{String.valueOf(configId)});
+        List<String> validSiteKeys = new ArrayList<>();
+        for (VideoSite site : sites) {
+            site.configId = configId;
+            validSiteKeys.add(site.siteKey());
+            long rowId = db.insertWithOnConflict("video_sites", null,
+                    siteValues(site), SQLiteDatabase.CONFLICT_REPLACE);
+            if (rowId < 0) {
+                throw new IllegalStateException("站点写入失败: " + site.siteKey());
+            }
+        }
+        deleteOrphanVideoRows(db, configId, validSiteKeys);
+    }
+
+    public long insertConfigWithSites(String name, String source, String rawJson,
+                                      List<ParseService> parses,
+                                      List<VideoSite> sites) {
         synchronized (BookDao.lock()) {
-            ContentValues cv = new ContentValues();
-            cv.put("name", name == null ? "" : name);
-            cv.put("source", source == null ? "" : source);
-            cv.put("raw_json", rawJson == null ? "" : rawJson);
-            cv.put("parses_json", parsesToJson(parses));
-            cv.put("add_time", System.currentTimeMillis());
-            return BookDao.db().insert("video_configs", null, cv);
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
+            try {
+                long configId = db.insert("video_configs", null,
+                        configValues(name, source, rawJson, parses));
+                if (configId < 0) {
+                    throw new IllegalStateException("配置写入失败");
+                }
+                replaceSitesLocked(db, configId, sites);
+                db.setTransactionSuccessful();
+                return configId;
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
+    public int countConfigSites(long configId) {
+        synchronized (BookDao.lock()) {
+            Cursor c = null;
+            try {
+                c = BookDao.db().rawQuery(
+                        "SELECT COUNT(*) FROM video_sites WHERE config_id=?",
+                        new String[]{String.valueOf(configId)});
+                return c.moveToFirst() ? c.getInt(0) : 0;
+            } finally {
+                BookDao.closeQuietly(c);
+            }
         }
     }
 
@@ -42,16 +92,7 @@ public class VideoDao {
             SQLiteDatabase db = BookDao.db();
             db.beginTransaction();
             try {
-                db.delete("video_sites", "config_id=?",
-                        new String[]{String.valueOf(configId)});
-                List<String> validSiteKeys = new ArrayList<>();
-                for (VideoSite site : sites) {
-                    site.configId = configId;
-                    validSiteKeys.add(site.siteKey());
-                    db.insertWithOnConflict("video_sites", null, siteValues(site),
-                            SQLiteDatabase.CONFLICT_REPLACE);
-                }
-                deleteOrphanVideoRows(db, configId, validSiteKeys);
+                replaceSitesLocked(db, configId, sites);
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();

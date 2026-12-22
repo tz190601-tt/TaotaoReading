@@ -1434,7 +1434,7 @@ public class DiscoverPage extends PageView {
                 List<SearchBook> found = null;
                 if (!skip) {
                     try {
-                        found = SourceEngine.search(src, keyword);
+                        found = SourceEngine.search(src, keyword, deadlineMs);
                     } catch (Exception e) {
                         failed.incrementAndGet();
                     }

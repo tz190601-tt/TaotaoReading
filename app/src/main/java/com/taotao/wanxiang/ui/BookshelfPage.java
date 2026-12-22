@@ -29,6 +29,7 @@ import com.taotao.wanxiang.data.ReadingStatsDao;
 import com.taotao.wanxiang.glass.GlassBar;
 import com.taotao.wanxiang.glass.blur.BlurTarget;
 import com.taotao.wanxiang.reader.ReaderActivity;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
@@ -156,7 +157,8 @@ public class BookshelfPage extends PageView {
 
         int stripClearance = Dimen.dp(ctx, 96);
         grid = new GridView(ctx);
-        grid.setNumColumns(3);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(Dimen.dp(ctx, AdaptiveLayout.COVER_CELL_DP));
 
         grid.setHorizontalSpacing(Dimen.dp(ctx, Design.SPACE_PAGE));
         grid.setVerticalSpacing(Dimen.dp(ctx, Design.SPACE_SECTION));

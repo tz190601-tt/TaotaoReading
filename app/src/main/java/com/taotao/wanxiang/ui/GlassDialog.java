@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.taotao.wanxiang.glass.GlassHelper;
 import com.taotao.wanxiang.glass.GlassPanelView;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.Dimen;
 
 public final class GlassDialog {
@@ -245,9 +246,10 @@ public final class GlassDialog {
             FrameLayout.LayoutParams plp;
             if (bottomSheet) {
                 plp = new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        AdaptiveLayout.sheetWidthPx(screenW,
+                                Dimen.dp(ctx, AdaptiveLayout.SHEET_MAX_WIDTH_DP)),
                         FrameLayout.LayoutParams.WRAP_CONTENT);
-                plp.gravity = Gravity.BOTTOM;
+                plp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
                 plp.bottomMargin = -radiusPx;
             } else {
                 plp = new FrameLayout.LayoutParams(

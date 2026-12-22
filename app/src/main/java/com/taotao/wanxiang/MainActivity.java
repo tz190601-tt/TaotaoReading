@@ -397,9 +397,16 @@ public class MainActivity extends Activity {
                 com.taotao.wanxiang.data.DbHelper.PREF_KEY_CORRUPT_NOTICE, false);
         String backup = Prefs.getString(this,
                 com.taotao.wanxiang.data.DbHelper.PREF_KEY_CORRUPT_BACKUP, "");
-        String msg = "数据库文件损坏，已重建。书架、书源等数据需要重新导入。"
-                + (backup == null || backup.isEmpty()
-                ? "" : "\n损坏文件已备份保留：" + backup);
+        String state = Prefs.getString(this,
+                com.taotao.wanxiang.data.DbHelper.PREF_KEY_CORRUPT_STATE, "");
+        String detail = "";
+        if (backup != null && !backup.isEmpty()) {
+            detail = "\n损坏文件已备份保留：" + backup;
+        } else if (com.taotao.wanxiang.data.DbHelper.CORRUPT_STATE_IN_PLACE
+                .equals(state)) {
+            detail = "\n损坏文件未能备份，已保留在原位置，需人工恢复。";
+        }
+        String msg = "数据库文件损坏，已重建。书架、书源等数据需要重新导入。" + detail;
         com.taotao.wanxiang.ui.GlassDialog.info(this, "数据库已重建", msg);
     }
 
