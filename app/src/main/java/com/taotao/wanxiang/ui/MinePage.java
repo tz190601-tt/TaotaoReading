@@ -21,6 +21,7 @@ public class MinePage extends PageView {
 
     private TextView themeValue;
     private TextView nightValue;
+    private TextView startPageValue;
     private TextView cacheValue;
     private Switch crossCheckSwitch;
     private Switch onlineFallbackSwitch;
@@ -94,6 +95,14 @@ public class MinePage extends PageView {
         videoSourceRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, com.taotao.wanxiang.video.VideoSourcesActivity.class)));
         sourceGroup.addView(videoSourceRow);
+        sourceGroup.addView(Widgets.insetDivider(ctx));
+
+        LinearLayout musicSourceRow = cardRow(ctx, "音乐源管理", "");
+        Widgets.rowValue(ctx, musicSourceRow, "");
+        musicSourceRow.setOnClickListener(v -> ctx.startActivity(
+                new android.content.Intent(ctx,
+                        com.taotao.wanxiang.music.MusicSourcesActivity.class)));
+        sourceGroup.addView(musicSourceRow);
 
         LinearLayout appearance = addGroup(ctx, root, "外观");
         LinearLayout themeRow = cardRow(ctx, "主题", "");
@@ -107,6 +116,12 @@ public class MinePage extends PageView {
         nightValue = Widgets.rowValue(ctx, nightRow, nightLabel());
         nightRow.setOnClickListener(v -> chooseNightMode());
         appearance.addView(nightRow);
+        appearance.addView(Widgets.insetDivider(ctx));
+
+        LinearLayout startPageRow = cardRow(ctx, "启动页", "");
+        startPageValue = Widgets.rowValue(ctx, startPageRow, startPageLabel());
+        startPageRow.setOnClickListener(v -> chooseStartPage());
+        appearance.addView(startPageRow);
 
         LinearLayout reading = addGroup(ctx, root, "阅读");
         LinearLayout replaceRow = cardRow(ctx, "净化规则", "");
@@ -213,6 +228,7 @@ public class MinePage extends PageView {
         refreshCacheSize();
         if (themeValue != null) themeValue.setText(Design.currentTheme(getContext()).name);
         if (nightValue != null) nightValue.setText(nightLabel());
+        if (startPageValue != null) startPageValue.setText(startPageLabel());
         if (crossCheckSwitch != null) {
             crossCheckSwitch.setChecked(
                     Prefs.getBool(getContext(), BookDownloader.PREF_KEY_CROSS_CHECK, true));
@@ -237,6 +253,30 @@ public class MinePage extends PageView {
                 .singleChoice(items, current, which -> {
                     Prefs.putIntSync(ctx, Design.KEY_NIGHT_MODE, which);
                     if (ctx instanceof Activity) ((Activity) ctx).recreate();
+                })
+                .negative("取消", null)
+                .show();
+    }
+
+    private String startPageLabel() {
+        String key = Prefs.getString(getContext(), PageKeys.PREF_START_PAGE, "");
+        int index = PageKeys.indexOf(key);
+        return PageKeys.TITLES[index >= 0 ? index : PageKeys.indexOf(PageKeys.BOOKS)];
+    }
+
+    private void chooseStartPage() {
+        Context ctx = getContext();
+        String key = Prefs.getString(ctx, PageKeys.PREF_START_PAGE, "");
+        int current = PageKeys.indexOf(key);
+        if (current < 0) current = PageKeys.indexOf(PageKeys.BOOKS);
+        new GlassDialog.Builder(ctx)
+                .title("启动页")
+                .singleChoice(PageKeys.TITLES, current, which -> {
+                    Prefs.putString(ctx, PageKeys.PREF_START_PAGE,
+                            PageKeys.ORDER[which]);
+                    if (startPageValue != null) {
+                        startPageValue.setText(PageKeys.TITLES[which]);
+                    }
                 })
                 .negative("取消", null)
                 .show();

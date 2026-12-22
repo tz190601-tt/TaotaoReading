@@ -36,15 +36,16 @@ public class IaInvariantTest {
     public static void main(String[] args) {
         String main = read("src/main/java/com/taotao/wanxiang/MainActivity.java");
         check("main readable", !main.isEmpty());
-        check("three slots", main.contains("new PageView[3]")
-                && main.contains("new FrameLayout[3]"));
-        check("tab labels", main.contains(
-                "new String[]{\"书架\", \"影视\", \"我的\"}"));
+        check("five slots", main.contains("new PageView[PageKeys.ORDER.length]")
+                && main.contains("new FrameLayout[PageKeys.ORDER.length]"));
+        check("tab labels", main.contains("tabBar.setTabs(PageKeys.TITLES"));
         check("no discover tab", !main.contains("\"发现\""));
         check("no sources tab", !main.contains("\"书源\", \"我的\""));
-        check("slot order shelf video mine",
-                main.indexOf("new BookshelfPage") < main.indexOf("new VideoHomePage")
-                        && main.indexOf("new VideoHomePage") < main.indexOf("new MinePage"));
+        check("slot order home shelf video music mine",
+                main.indexOf("new HomePage") < main.indexOf("new BookshelfPage")
+                        && main.indexOf("new BookshelfPage") < main.indexOf("new VideoHomePage")
+                        && main.indexOf("new VideoHomePage") < main.indexOf("new MusicPage")
+                        && main.indexOf("new MusicPage") < main.indexOf("new MinePage"));
 
         String shelf = read("src/main/java/com/taotao/wanxiang/ui/BookshelfPage.java");
         check("shelf readable", !shelf.isEmpty());
@@ -57,7 +58,8 @@ public class IaInvariantTest {
         String mine = read("src/main/java/com/taotao/wanxiang/ui/MinePage.java");
         check("mine entries", mine.contains("阅读统计") && mine.contains("阅读记录")
                 && mine.contains("播放记录") && mine.contains("书源管理")
-                && mine.contains("影视源管理"));
+                && mine.contains("影视源管理") && mine.contains("音乐源管理")
+                && mine.contains("启动页"));
 
         String videoHome = read("src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");
         check("video home no continue strip", !videoHome.contains("继续观看"));

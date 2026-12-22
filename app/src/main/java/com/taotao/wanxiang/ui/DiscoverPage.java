@@ -197,7 +197,7 @@ public class DiscoverPage extends PageView {
 
     public void setEmbeddedMode(Runnable onExit) {
         exitListener = onExit;
-        fogIndex = 0;
+        fogIndex = 1;
         if (exitChip != null) exitChip.setVisibility(onExit == null ? GONE : VISIBLE);
     }
 

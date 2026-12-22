@@ -21,8 +21,15 @@ public class GuardedHttpDataSource extends BaseDataSource {
 
     public static class Factory implements DataSource.Factory {
         private final Map<String, String> defaultHeaders = new LinkedHashMap<>();
+        private final java.util.function.Predicate<String> hostAllowed;
 
         public Factory(Map<String, String> defaultHeaders) {
+            this(defaultHeaders, null);
+        }
+
+        public Factory(Map<String, String> defaultHeaders,
+                       java.util.function.Predicate<String> hostAllowed) {
+            this.hostAllowed = hostAllowed;
             if (defaultHeaders != null) {
                 for (Map.Entry<String, String> e : defaultHeaders.entrySet()) {
                     String name = Http.sanitizeHeaderName(e.getKey());
@@ -36,7 +43,8 @@ public class GuardedHttpDataSource extends BaseDataSource {
 
         @Override
         public DataSource createDataSource() {
-            return new GuardedHttpDataSource(new LinkedHashMap<>(defaultHeaders));
+            return new GuardedHttpDataSource(new LinkedHashMap<>(defaultHeaders),
+                    hostAllowed);
         }
     }
 
@@ -45,6 +53,7 @@ public class GuardedHttpDataSource extends BaseDataSource {
     private static final int READ_TIMEOUT_MS = 20000;
 
     private final Map<String, String> defaultHeaders;
+    private final java.util.function.Predicate<String> hostAllowed;
     private HttpURLConnection connection;
     private InputStream input;
     private Uri uri;
@@ -52,9 +61,15 @@ public class GuardedHttpDataSource extends BaseDataSource {
     private boolean opened;
 
     public GuardedHttpDataSource(Map<String, String> defaultHeaders) {
+        this(defaultHeaders, null);
+    }
+
+    public GuardedHttpDataSource(Map<String, String> defaultHeaders,
+                                 java.util.function.Predicate<String> hostAllowed) {
         super(true);
         this.defaultHeaders = defaultHeaders == null
                 ? new LinkedHashMap<>() : defaultHeaders;
+        this.hostAllowed = hostAllowed;
     }
 
     @Override
@@ -80,6 +95,9 @@ public class GuardedHttpDataSource extends BaseDataSource {
         int code = -1;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             SsrfGuard.checkUrl(current);
+            if (hostAllowed != null && !hostAllowed.test(current)) {
+                throw new IOException("媒体域名未声明");
+            }
             conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);

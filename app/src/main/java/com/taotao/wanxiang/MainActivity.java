@@ -14,7 +14,12 @@ import android.widget.FrameLayout;
 
 import com.taotao.wanxiang.glass.GlassTabBar;
 import com.taotao.wanxiang.glass.blur.BlurTarget;
+import com.taotao.wanxiang.music.MiniPlayerBar;
+import com.taotao.wanxiang.music.MusicPage;
+import com.taotao.wanxiang.music.MusicPlayer;
 import com.taotao.wanxiang.ui.BookshelfPage;
+import com.taotao.wanxiang.ui.HomePage;
+import com.taotao.wanxiang.ui.PageKeys;
 import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.Icons;
 import com.taotao.wanxiang.ui.MinePage;
@@ -37,6 +42,8 @@ public class MainActivity extends Activity {
     public static final int REQ_IMPORT_TXT = 1001;
     public static final int REQ_IMPORT_SOURCE = 1002;
     public static final int REQ_IMPORT_VIDEO = 1003;
+    public static final int REQ_MUSIC_FILES = 1004;
+    public static final int REQ_MUSIC_TREE = 1005;
 
     private static final java.util.concurrent.atomic.AtomicBoolean RULES_SEEDING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -44,13 +51,20 @@ public class MainActivity extends Activity {
     private PageView[] pages;
     private FrameLayout[] pageSlots;
     private android.view.View fogView;
-    private final String[] fogSeeds = new String[]{"书架", "影视", "我的"};
+    private final String[] fogSeeds = new String[]{"万象", "书架", "影视", "音乐", "我的"};
     private int currentPage = -1;
     private int lastTopInset;
     private int lastBottomSpace;
     private GlassTabBar tabBar;
+    private final com.taotao.wanxiang.music.MusicPlayer.Listener bottomSpaceListener =
+            () -> updateBottomSpace(Dimen.dp(this,
+                    GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_PAGE));
     private BookshelfPage bookshelfPage;
     private VideoHomePage videoHomePage;
+    private HomePage homePage;
+    private MusicPage musicPage;
+    private MiniPlayerBar miniPlayerBar;
+    private int navBottomInset;
 
     private String myThemeStamp = "";
 
@@ -206,14 +220,26 @@ public class MainActivity extends Activity {
         pageContainer.addView(fogView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        pages = new PageView[3];
-        pageSlots = new FrameLayout[3];
+        pages = new PageView[PageKeys.ORDER.length];
+        pageSlots = new FrameLayout[PageKeys.ORDER.length];
         for (int i = 0; i < pageSlots.length; i++) {
             pageSlots[i] = new FrameLayout(this);
             pageSlots[i].setVisibility(android.view.View.GONE);
             pageContainer.addView(pageSlots[i], new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
+
+        miniPlayerBar = new MiniPlayerBar(this);
+        miniPlayerBar.setBackdropSource(contentTarget);
+        FrameLayout.LayoutParams miniLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Dimen.dp(this, MiniPlayerBar.HEIGHT_DP));
+        miniLp.leftMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        miniLp.rightMargin = Dimen.dp(this, Design.SPACE_PAGE);
+        miniLp.bottomMargin = Dimen.dp(this,
+                GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_SM);
+        miniLp.gravity = android.view.Gravity.BOTTOM;
+        root.addView(miniPlayerBar, miniLp);
 
         tabBar = new GlassTabBar(this);
         FrameLayout.LayoutParams tabLp = new FrameLayout.LayoutParams(
@@ -225,19 +251,17 @@ public class MainActivity extends Activity {
         root.addView(tabBar, tabLp);
 
         tabBar.setup(contentTarget, Design.dark, true);
-        Drawable[] icons = new Drawable[]{
-                Icons.of(this, Icons.TAB_SHELF, Design.textPrimary, 24),
-                Icons.of(this, Icons.TAB_VIDEO, Design.textPrimary, 24),
-                Icons.of(this, Icons.TAB_MINE, Design.textPrimary, 24),
-        };
-        Drawable[] selectedIcons = new Drawable[]{
-                Icons.ofFilled(this, Icons.TAB_SHELF, Design.textPrimary, 24),
-                Icons.ofFilled(this, Icons.TAB_VIDEO, Design.textPrimary, 24),
-                Icons.ofFilled(this, Icons.TAB_MINE, Design.textPrimary, 24),
-        };
-        tabBar.setTabs(new String[]{"书架", "影视", "我的"}, icons, selectedIcons);
+        int[] tabIcons = new int[]{Icons.TAB_HOME, Icons.TAB_SHELF, Icons.TAB_VIDEO,
+                Icons.TAB_MUSIC, Icons.TAB_MINE};
+        Drawable[] icons = new Drawable[tabIcons.length];
+        Drawable[] selectedIcons = new Drawable[tabIcons.length];
+        for (int i = 0; i < tabIcons.length; i++) {
+            icons[i] = Icons.of(this, tabIcons[i], Design.textPrimary, 24);
+            selectedIcons[i] = Icons.ofFilled(this, tabIcons[i], Design.textPrimary, 24);
+        }
+        tabBar.setTabs(PageKeys.TITLES, icons, selectedIcons);
         tabBar.setOnTabSelectedListener(this::showPage);
-        applyFog(0);
+        applyFog(PageKeys.indexOf(PageKeys.BOOKS));
 
         setContentView(root);
 
@@ -258,20 +282,44 @@ public class MainActivity extends Activity {
                 lp.bottomMargin = wantBottom;
                 tabBar.setLayoutParams(lp);
             }
-            lastTopInset = top;
-            lastBottomSpace = tabReserve + bottom;
-            for (PageView p : pages) {
-                if (p != null) p.onInsetsChanged(lastTopInset, lastBottomSpace);
+            FrameLayout.LayoutParams miniParams =
+                    (FrameLayout.LayoutParams) miniPlayerBar.getLayoutParams();
+            int miniBottom = Dimen.dp(this, GlassTabBar.HEIGHT_DP
+                    + Design.SPACE_ITEM + Design.SPACE_SM) + bottom;
+            if (miniParams.bottomMargin != miniBottom) {
+                miniParams.bottomMargin = miniBottom;
+                miniPlayerBar.setLayoutParams(miniParams);
             }
+            lastTopInset = top;
+            navBottomInset = bottom;
+            updateBottomSpace(tabReserve);
             return insets;
         });
         root.requestApplyInsets();
 
-        int restorePage = savedInstanceState == null ? 0
-                : savedInstanceState.getInt("currentPage", 0);
-        int initialPage = restorePage >= 0 && restorePage < 3 ? restorePage : 0;
+        String restoredKey = null;
+        if (savedInstanceState != null) {
+            restoredKey = savedInstanceState.getString("currentPageKey");
+            if (!PageKeys.isValid(restoredKey)
+                    && savedInstanceState.containsKey("currentPage")) {
+                restoredKey = PageKeys.fromLegacyIndex(
+                        savedInstanceState.getInt("currentPage", -1));
+            }
+        }
+        String explicitKey = getIntent() == null ? null
+                : getIntent().getStringExtra("pageKey");
+        if (!PageKeys.isValid(explicitKey) && getIntent() != null
+                && getIntent().hasExtra("showPage")) {
+            explicitKey = PageKeys.fromLegacyIndex(
+                    getIntent().getIntExtra("showPage", -1));
+        }
+        String initialKey = PageKeys.resolveInitial(explicitKey, restoredKey,
+                Prefs.getString(this, PageKeys.PREF_START_PAGE, ""));
+        int initialPage = PageKeys.indexOf(initialKey);
         showPage(initialPage);
         tabBar.setSelected(initialPage, false);
+        MusicPlayer.addListener(bottomSpaceListener);
+        MusicPlayer.ensureRestored(this);
     }
 
     private void setupEdgeToEdge() {
@@ -310,6 +358,8 @@ public class MainActivity extends Activity {
         if (currentPage >= 0) {
             PageView old = pages[currentPage];
             final FrameLayout oldSlot = pageSlots[currentPage];
+            old.animate().cancel();
+            old.setEnabled(false);
             old.animate().alpha(0f).setDuration(120).withEndAction(() -> {
 
                 if (pages[currentPage] != old) {
@@ -321,6 +371,8 @@ public class MainActivity extends Activity {
         }
         pageSlots[index].setVisibility(View.VISIBLE);
         applyFog(index);
+        next.animate().cancel();
+        next.setEnabled(true);
         next.setVisibility(View.VISIBLE);
         next.setAlpha(0f);
         next.animate().alpha(1f).setDuration(180).start();
@@ -329,20 +381,43 @@ public class MainActivity extends Activity {
         next.onShown();
     }
 
+    public void showPageKey(String key) {
+        int index = PageKeys.indexOf(key);
+        if (index >= 0) showPage(index);
+    }
+
+    private void updateBottomSpace(int tabReserve) {
+        int extra = miniPlayerBar != null
+                && miniPlayerBar.getVisibility() == View.VISIBLE
+                ? Dimen.dp(this, MiniPlayerBar.HEIGHT_DP + Design.SPACE_SM) : 0;
+        lastBottomSpace = tabReserve + navBottomInset + extra;
+        for (PageView p : pages) {
+            if (p != null) p.onInsetsChanged(lastTopInset, lastBottomSpace);
+        }
+    }
+
     private PageView ensurePage(int index) {
         PageView existing = pages[index];
         if (existing != null) return existing;
         PageView page;
         switch (index) {
             case 0:
+                homePage = new HomePage(this);
+                page = homePage;
+                break;
+            case 1:
                 bookshelfPage = new BookshelfPage(this);
                 page = bookshelfPage;
                 break;
-            case 1:
+            case 2:
                 videoHomePage = new VideoHomePage(this);
                 page = videoHomePage;
                 break;
-            case 2:
+            case 3:
+                musicPage = new MusicPage(this);
+                page = musicPage;
+                break;
+            case 4:
                 page = new MinePage(this);
                 break;
             default:
@@ -357,7 +432,7 @@ public class MainActivity extends Activity {
     }
 
     public void gotoDiscover() {
-        showPage(0);
+        showPageKey(PageKeys.BOOKS);
         if (bookshelfPage != null) bookshelfPage.openSearch();
     }
 
@@ -380,10 +455,14 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.hasExtra("showPage")) {
-            int page = intent.getIntExtra("showPage", 0);
-            if (page >= 0 && page < pages.length) {
-                showPage(page);
+        if (intent != null) {
+            String key = intent.getStringExtra("pageKey");
+            if (PageKeys.isValid(key)) {
+                showPageKey(key);
+            } else if (intent.hasExtra("showPage")) {
+                String legacy = PageKeys.fromLegacyIndex(
+                        intent.getIntExtra("showPage", -1));
+                if (legacy != null) showPageKey(legacy);
             }
         }
     }
@@ -439,27 +518,52 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (currentPage == 0 && bookshelfPage != null && bookshelfPage.isSearchOpen()) {
+        if (currentPage == PageKeys.indexOf(PageKeys.BOOKS)
+                && bookshelfPage != null && bookshelfPage.isSearchOpen()) {
             bookshelfPage.closeSearch();
+            return;
+        }
+        if (currentPage == PageKeys.indexOf(PageKeys.HOME)
+                && homePage != null && homePage.isSearchOpen()) {
+            homePage.closeSearch();
+            return;
+        }
+        if (currentPage == PageKeys.indexOf(PageKeys.MUSIC)
+                && musicPage != null && musicPage.isSearchOpen()) {
+            musicPage.closeSearch();
             return;
         }
         super.onBackPressed();
     }
 
     @Override
+    protected void onDestroy() {
+        com.taotao.wanxiang.music.MusicPlayer.removeListener(bottomSpaceListener);
+        super.onDestroy();
+    }
+
+    @Override
     protected void onSaveInstanceState(android.os.Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putInt("currentPage", Math.max(0, currentPage));
+        outState.putString("currentPageKey", PageKeys.keyAt(currentPage));
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (data.getData() == null && data.getClipData() == null) return;
 
         if (requestCode == REQ_IMPORT_TXT) {
-            ensurePage(0);
+            ensurePage(PageKeys.indexOf(PageKeys.BOOKS));
             if (bookshelfPage != null) bookshelfPage.handleImportResult(data.getData());
+        } else if (requestCode == REQ_MUSIC_FILES) {
+            ensurePage(PageKeys.indexOf(PageKeys.MUSIC));
+            if (musicPage != null) musicPage.handleFilesResult(data);
+        } else if (requestCode == REQ_MUSIC_TREE) {
+            ensurePage(PageKeys.indexOf(PageKeys.MUSIC));
+            if (musicPage != null) musicPage.handleTreeResult(data);
         }
     }
 

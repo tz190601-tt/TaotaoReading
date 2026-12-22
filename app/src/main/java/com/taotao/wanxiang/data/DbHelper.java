@@ -16,7 +16,7 @@ import java.io.OutputStream;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 8;
+    public static final int DB_VERSION = 9;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -170,6 +170,82 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "update_time INTEGER DEFAULT 0,"
                     + "PRIMARY KEY(site_key, vod_id, line_name, episode_name))";
 
+
+    private static final String SQL_MUSIC_TRACKS =
+            "CREATE TABLE IF NOT EXISTS music_tracks("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "kind INTEGER DEFAULT 0,"
+                    + "source_key TEXT UNIQUE,"
+                    + "source_id TEXT,"
+                    + "track_id TEXT,"
+                    + "uri TEXT,"
+                    + "title TEXT,"
+                    + "artist TEXT,"
+                    + "album TEXT,"
+                    + "duration_ms INTEGER DEFAULT 0,"
+                    + "cover_url TEXT,"
+                    + "liked_at INTEGER DEFAULT 0,"
+                    + "last_played_at INTEGER DEFAULT 0,"
+                    + "add_time INTEGER DEFAULT 0,"
+                    + "available INTEGER DEFAULT 1)";
+
+    private static final String SQL_MUSIC_PLAYLISTS =
+            "CREATE TABLE IF NOT EXISTS music_playlists("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "name TEXT,"
+                    + "add_time INTEGER DEFAULT 0,"
+                    + "update_time INTEGER DEFAULT 0)";
+
+    private static final String SQL_MUSIC_PLAYLIST_ITEMS =
+            "CREATE TABLE IF NOT EXISTS music_playlist_items("
+                    + "playlist_id INTEGER,"
+                    + "track_id INTEGER,"
+                    + "sort_order INTEGER DEFAULT 0,"
+                    + "PRIMARY KEY(playlist_id, track_id))";
+
+    private static final String SQL_MUSIC_QUEUE =
+            "CREATE TABLE IF NOT EXISTS music_queue("
+                    + "entry_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "track_id INTEGER,"
+                    + "sort_order INTEGER DEFAULT 0)";
+
+    private static final String SQL_MUSIC_PLAYBACK_STATE =
+            "CREATE TABLE IF NOT EXISTS music_playback_state("
+                    + "id INTEGER PRIMARY KEY CHECK(id=1),"
+                    + "current_entry_id INTEGER DEFAULT -1,"
+                    + "position_ms INTEGER DEFAULT 0,"
+                    + "mode INTEGER DEFAULT 0,"
+                    + "generation INTEGER DEFAULT 0,"
+                    + "update_time INTEGER DEFAULT 0)";
+
+    private static final String SQL_MUSIC_SOURCES =
+            "CREATE TABLE IF NOT EXISTS music_sources("
+                    + "id TEXT PRIMARY KEY,"
+                    + "name TEXT,"
+                    + "base_url TEXT,"
+                    + "search TEXT,"
+                    + "play TEXT,"
+                    + "media_hosts TEXT,"
+                    + "enabled INTEGER DEFAULT 1,"
+                    + "sort_order INTEGER DEFAULT 0,"
+                    + "config_url TEXT,"
+                    + "add_time INTEGER DEFAULT 0,"
+                    + "health_status INTEGER DEFAULT 0,"
+                    + "health_time INTEGER DEFAULT 0)";
+
+    private static void createMusicTables(SQLiteDatabase db) {
+        db.execSQL(SQL_MUSIC_TRACKS);
+        db.execSQL(SQL_MUSIC_PLAYLISTS);
+        db.execSQL(SQL_MUSIC_PLAYLIST_ITEMS);
+        db.execSQL(SQL_MUSIC_QUEUE);
+        db.execSQL(SQL_MUSIC_PLAYBACK_STATE);
+        db.execSQL(SQL_MUSIC_SOURCES);
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_music_tracks_last_played"
+                + " ON music_tracks(last_played_at)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_music_tracks_liked"
+                + " ON music_tracks(liked_at)");
+    }
+
     public static final String PREF_KEY_CORRUPT_NOTICE = "db_corrupt_notice_pending";
 
     public static final String PREF_KEY_CORRUPT_BACKUP = "db_corrupt_backup_path";
@@ -181,6 +257,15 @@ public class DbHelper extends SQLiteOpenHelper {
     public static final String CORRUPT_STATE_IN_PLACE = "in_place";
 
     public static final String CORRUPT_STATE_NONE = "none";
+
+    private static DbHelper sharedInstance;
+
+    public static synchronized DbHelper shared(Context context) {
+        if (sharedInstance == null) {
+            sharedInstance = new DbHelper(context);
+        }
+        return sharedInstance;
+    }
 
     public DbHelper(Context context) {
         super(context.getApplicationContext(), DB_NAME, null, DB_VERSION,
@@ -316,6 +401,7 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_VIDEO_FAVORITES);
         db.execSQL(SQL_WATCH_HISTORY);
         db.execSQL(SQL_EPISODE_PROGRESS);
+        createMusicTables(db);
     }
 
     @Override
@@ -347,6 +433,10 @@ public class DbHelper extends SQLiteOpenHelper {
 
             addColumnIfMissing(db, "books", "last_read_anchor", "TEXT DEFAULT ''");
             addColumnIfMissing(db, "books", "local_kind", "INTEGER DEFAULT 0");
+        }
+        if (oldVersion < 9) {
+
+            createMusicTables(db);
         }
         if (oldVersion < 8) {
 

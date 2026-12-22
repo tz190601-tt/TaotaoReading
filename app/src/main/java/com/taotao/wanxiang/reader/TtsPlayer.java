@@ -9,6 +9,8 @@ import android.speech.tts.UtteranceProgressListener;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.taotao.wanxiang.music.AudioOwnership;
+
 import java.util.Locale;
 
 public class TtsPlayer {
@@ -66,9 +68,22 @@ public class TtsPlayer {
     private float pendingRate = 1.0f;
     private boolean hasPending = false;
 
+    private AudioOwnership.Listener ownershipListener;
+
     public TtsPlayer(Context ctx, Listener listener) {
         this.appContext = ctx == null ? null : ctx.getApplicationContext();
         this.listener = listener;
+        ownershipListener = newOwner -> {
+            if (newOwner != AudioOwnership.OWNER_TTS && state == STATE_SPEAKING) {
+                main.post(() -> {
+                    if (state == STATE_SPEAKING) {
+                        stop();
+                        if (this.listener != null) this.listener.onStopped();
+                    }
+                });
+            }
+        };
+        AudioOwnership.addListener(ownershipListener);
         if (appContext == null) {
             unavailable = true;
             postUnavailable("语音引擎初始化失败：context is null");
@@ -403,6 +418,7 @@ public class TtsPlayer {
     }
 
     public void shutdown() {
+        AudioOwnership.removeListener(ownershipListener);
         destroyed = true;
         cancelProbeTimeout();
         cancelStartWatchdog();

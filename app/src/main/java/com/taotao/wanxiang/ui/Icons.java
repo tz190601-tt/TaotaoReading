@@ -40,6 +40,13 @@ public final class Icons {
     public static final int NEXT = 26;
     public static final int STAR = 27;
     public static final int LOCK = 28;
+    public static final int TAB_HOME = 29;
+    public static final int TAB_MUSIC = 30;
+    public static final int HEART = 31;
+    public static final int EDIT = 32;
+    public static final int MORE = 33;
+    public static final int SHUFFLE = 34;
+    public static final int REPEAT = 35;
 
     private Icons() {}
 
@@ -558,6 +565,104 @@ public final class Icons {
                     path.lineTo(15.5f, 10.5f);
                     c.drawPath(path, p);
                     c.drawCircle(12f, 15.2f, 1.6f, p);
+                    break;
+                case TAB_HOME:
+                    path.moveTo(4f, 11f);
+                    path.lineTo(12f, 4f);
+                    path.lineTo(20f, 11f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(6f, 9.6f);
+                    path.lineTo(6f, 20f);
+                    path.lineTo(18f, 20f);
+                    path.lineTo(18f, 9.6f);
+                    c.drawPath(path, p);
+                    c.drawRoundRect(10f, 14f, 14f, 20f, 1f, 1f, p);
+                    break;
+                case TAB_MUSIC:
+                    path.moveTo(9f, 18.4f);
+                    path.lineTo(9f, 5.4f);
+                    path.lineTo(19f, 3.8f);
+                    path.lineTo(19f, 16.4f);
+                    c.drawPath(path, p);
+                    c.drawCircle(6.6f, 18.4f, 2.6f, p);
+                    c.drawCircle(16.6f, 16.4f, 2.6f, p);
+                    break;
+                case HEART:
+                    path.moveTo(12f, 20f);
+                    path.cubicTo(5f, 15.4f, 3.4f, 11.6f, 3.4f, 8.8f);
+                    path.cubicTo(3.4f, 5.9f, 5.6f, 4f, 8.2f, 4f);
+                    path.cubicTo(10f, 4f, 11.4f, 5f, 12f, 6.4f);
+                    path.cubicTo(12.6f, 5f, 14f, 4f, 15.8f, 4f);
+                    path.cubicTo(18.4f, 4f, 20.6f, 5.9f, 20.6f, 8.8f);
+                    path.cubicTo(20.6f, 11.6f, 19f, 15.4f, 12f, 20f);
+                    path.close();
+                    c.drawPath(path, p);
+                    break;
+                case EDIT:
+                    path.moveTo(4f, 20f);
+                    path.lineTo(5.2f, 15.6f);
+                    path.lineTo(16.8f, 4f);
+                    path.lineTo(20f, 7.2f);
+                    path.lineTo(8.4f, 18.8f);
+                    path.close();
+                    c.drawPath(path, p);
+                    c.drawLine(14.8f, 6f, 18f, 9.2f, p);
+                    break;
+                case MORE: {
+                    Paint fillMore = new Paint(p);
+                    fillMore.setStyle(Paint.Style.FILL);
+                    c.drawCircle(5f, 12f, 1.7f, fillMore);
+                    c.drawCircle(12f, 12f, 1.7f, fillMore);
+                    c.drawCircle(19f, 12f, 1.7f, fillMore);
+                    break;
+                }
+                case SHUFFLE:
+                    path.moveTo(3.6f, 6.4f);
+                    path.lineTo(8f, 6.4f);
+                    path.cubicTo(12f, 6.4f, 12f, 17.6f, 16f, 17.6f);
+                    path.lineTo(20.4f, 17.6f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(3.6f, 17.6f);
+                    path.lineTo(8f, 17.6f);
+                    path.cubicTo(10.4f, 17.6f, 11.4f, 14.6f, 12.8f, 12f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(13.6f, 10.4f);
+                    path.cubicTo(14.6f, 8.2f, 15.4f, 6.4f, 20.4f, 6.4f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(17.4f, 3.8f);
+                    path.lineTo(20.6f, 6.4f);
+                    path.lineTo(17.4f, 9f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(17.4f, 15f);
+                    path.lineTo(20.6f, 17.6f);
+                    path.lineTo(17.4f, 20.2f);
+                    c.drawPath(path, p);
+                    break;
+                case REPEAT:
+                    path.moveTo(17.4f, 5.4f);
+                    path.lineTo(20.4f, 8.4f);
+                    path.lineTo(17.4f, 11.4f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(20.4f, 8.4f);
+                    path.lineTo(8f, 8.4f);
+                    path.cubicTo(5f, 8.4f, 3.6f, 10.4f, 3.6f, 13f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(6.6f, 18.6f);
+                    path.lineTo(3.6f, 15.6f);
+                    path.lineTo(6.6f, 12.6f);
+                    c.drawPath(path, p);
+                    path.reset();
+                    path.moveTo(3.6f, 15.6f);
+                    path.lineTo(16f, 15.6f);
+                    path.cubicTo(19f, 15.6f, 20.4f, 13.6f, 20.4f, 11f);
+                    c.drawPath(path, p);
                     break;
                 default:
                     c.drawCircle(12f, 12f, 8f, p);

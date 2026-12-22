@@ -22,7 +22,7 @@ public class BookDao {
                 appContext = ctx.getApplicationContext();
             }
             if (helper == null) {
-                helper = new DbHelper(ctx);
+                helper = DbHelper.shared(ctx);
             }
         }
     }
@@ -41,7 +41,7 @@ public class BookDao {
     static SQLiteDatabase db() {
         synchronized (LOCK) {
             if (helper == null && appContext != null) {
-                helper = new DbHelper(appContext);
+                helper = DbHelper.shared(appContext);
             }
         }
         return helper.getWritableDatabase();

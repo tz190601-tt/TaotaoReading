@@ -393,7 +393,7 @@ public class BookshelfPage extends PageView {
                     books.clear();
                     books.addAll(list);
                     if (!list.isEmpty() && getContext() instanceof MainActivity) {
-                        ((MainActivity) getContext()).setPageFog(0, list.get(0).name);
+                        ((MainActivity) getContext()).setPageFog(1, list.get(0).name);
                     }
                     applyFilter();
                 }

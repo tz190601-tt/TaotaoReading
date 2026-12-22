@@ -23,20 +23,31 @@ public final class GuardedFetch {
                                boolean httpsOnly, boolean relaxSsl,
                                int maxBytes, int connectMs, int readMs) throws Exception {
         return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
-                connectMs, readMs, false);
+                connectMs, readMs, false, null);
+    }
+
+    public static byte[] fetch(String url, Map<String, String> optionHeaders,
+                               boolean httpsOnly, boolean relaxSsl,
+                               int maxBytes, int connectMs, int readMs,
+                               java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
+        return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+                connectMs, readMs, false, hostAllowed);
     }
 
     public static byte[] fetchHead(String url, Map<String, String> optionHeaders,
                                    boolean httpsOnly, boolean relaxSsl,
                                    int maxBytes, int connectMs, int readMs) throws Exception {
         return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
-                connectMs, readMs, true);
+                connectMs, readMs, true, null);
     }
 
     private static byte[] fetchInternal(String url, Map<String, String> optionHeaders,
                                         boolean httpsOnly, boolean relaxSsl,
                                         int maxBytes, int connectMs, int readMs,
-                                        boolean headOnly) throws Exception {
+                                        boolean headOnly,
+                                        java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
         String curUrl = url;
         Map<String, String> curHeaders = new LinkedHashMap<>();
         if (optionHeaders != null) {
@@ -50,6 +61,9 @@ public final class GuardedFetch {
         }
         for (int hop = 0; ; hop++) {
             SsrfGuard.checkUrl(curUrl);
+            if (hostAllowed != null && !hostAllowed.test(curUrl)) {
+                return null;
+            }
             HttpURLConnection conn = null;
             InputStream in = null;
             try {

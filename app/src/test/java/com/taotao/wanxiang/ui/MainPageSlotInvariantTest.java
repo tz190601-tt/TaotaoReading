@@ -58,12 +58,11 @@ public class MainPageSlotInvariantTest {
                 "pageSlots[i].setVisibility(android.view.View.GONE)"));
         check("resume restores alpha", main.contains("current.setAlpha(1f)"));
 
-        check("three slots", main.contains("new PageView[3]")
-                && main.contains("new FrameLayout[3]"));
-        check("tab labels three", main.contains(
-                "new String[]{\"书架\", \"影视\", \"我的\"}"));
-        check("fog seeds three", main.contains(
-                "new String[]{\"书架\", \"影视\", \"我的\"}")); 
+        check("five slots", main.contains("new PageView[PageKeys.ORDER.length]")
+                && main.contains("new FrameLayout[PageKeys.ORDER.length]"));
+        check("tab labels five", main.contains("tabBar.setTabs(PageKeys.TITLES"));
+        check("fog seeds five", main.contains(
+                "new String[]{\"万象\", \"书架\", \"影视\", \"音乐\", \"我的\"}"));
 
         System.out.println("MainPageSlotInvariantTest: " + passed + " passed, "
                 + failed + " failed");

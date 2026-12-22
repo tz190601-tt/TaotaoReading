@@ -1142,6 +1142,8 @@ public class ReaderActivity extends Activity {
         switchToTtsTimer();
         ensureTtsPlayer();
 
+        com.taotao.wanxiang.music.MusicPlayer.pauseForExternal(this,
+                com.taotao.wanxiang.music.AudioOwnership.OWNER_TTS);
         if (ttsPlayer != null) ttsPlayer.start(ttsSegments, from, TTS_RATES[ttsRateIdx]);
     }
 

@@ -423,7 +423,18 @@ public class VideoPlayerActivity extends Activity {
         return t;
     }
 
+    private final com.taotao.wanxiang.music.AudioOwnership.Listener ownershipListener =
+            newOwner -> {
+                if (newOwner == com.taotao.wanxiang.music.AudioOwnership.OWNER_MUSIC
+                        && player != null && player.isPlaying()) {
+                    runOnUiThread(() -> {
+                        if (player != null && player.isPlaying()) player.pause();
+                    });
+                }
+            };
+
     private void initPlayer() {
+        com.taotao.wanxiang.music.AudioOwnership.addListener(ownershipListener);
         DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(15000, 50000, 2500, 5000)
@@ -470,6 +481,9 @@ public class VideoPlayerActivity extends Activity {
                 playPauseButton.setImageDrawable(Icons.of(VideoPlayerActivity.this,
                         isPlaying ? Icons.PAUSE : Icons.PLAY, Color.WHITE, 24));
                 if (isPlaying) {
+                    com.taotao.wanxiang.music.MusicPlayer.pauseForExternal(
+                            VideoPlayerActivity.this,
+                            com.taotao.wanxiang.music.AudioOwnership.OWNER_VIDEO);
                     scheduleHideBars();
                 } else {
                     handler.removeCallbacks(hideBarsRunnable);
@@ -1778,6 +1792,7 @@ public class VideoPlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        com.taotao.wanxiang.music.AudioOwnership.removeListener(ownershipListener);
         handler.removeCallbacksAndMessages(null);
         if (player != null) {
             saveProgress(false);

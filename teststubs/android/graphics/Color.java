@@ -37,6 +37,25 @@ public final class Color {
     public static int green(int color) { return (color >> 8) & 0xFF; }
     public static int blue(int color) { return color & 0xFF; }
 
+    public static void RGBToHSV(int red, int green, int blue, float[] hsv) {
+        float r = red / 255f;
+        float g = green / 255f;
+        float b = blue / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float delta = max - min;
+        float hue = 0f;
+        if (delta > 0f) {
+            if (max == r) hue = 60f * (((g - b) / delta) % 6f);
+            else if (max == g) hue = 60f * ((b - r) / delta + 2f);
+            else hue = 60f * ((r - g) / delta + 4f);
+        }
+        if (hue < 0f) hue += 360f;
+        hsv[0] = hue;
+        hsv[1] = max == 0f ? 0f : delta / max;
+        hsv[2] = max;
+    }
+
     public static int HSVToColor(float[] hsv) {
         return HSVToColor(0xFF, hsv);
     }
