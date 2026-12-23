@@ -18,6 +18,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import com.taotao.wanxiang.R;
+import com.taotao.wanxiang.ui.AggregateImportUi;
 import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Icons;
@@ -147,7 +148,7 @@ public class MusicSourcesActivity extends Activity {
         listRoot.removeAllViews();
         if (sources.isEmpty()) {
             LinearLayout empty = Widgets.emptyState(this, Icons.TAB_MUSIC,
-                    "还没有音乐源", "");
+                    "暂无音乐源", "");
             listRoot.addView(empty);
             TextView sample = Widgets.ghostButton(this, "查看配置格式");
             sample.setOnClickListener(v -> GlassDialog.info(this, "音乐源配置格式",
@@ -386,7 +387,7 @@ public class MusicSourcesActivity extends Activity {
 
     private void showPasteImport() {
         EditText edit = new EditText(this);
-        edit.setHint("粘贴音乐源 JSON");
+        edit.setHint("粘贴音乐源或聚合源 JSON");
         edit.setMinLines(6);
         edit.setTextSize(Design.TEXT_BODY);
         edit.setTextColor(Design.textPrimary);
@@ -401,6 +402,9 @@ public class MusicSourcesActivity extends Activity {
     }
 
     private void previewImport(String text, String configUrl) {
+        if (AggregateImportUi.tryHandle(this, text, this::reload)) {
+            return;
+        }
         MusicSourceParser.Result parsed = MusicSourceParser.parseConfig(text);
         if (!parsed.ok()) {
             String message = parsed.errors.isEmpty()
@@ -496,8 +500,8 @@ public class MusicSourcesActivity extends Activity {
             int n;
             while ((n = in.read(buffer)) > 0) {
                 out.write(buffer, 0, n);
-                if (out.size() > MusicSourceParser.MAX_CONFIG_BYTES) {
-                    throw new IllegalStateException("配置超过 2 MiB 上限");
+                if (out.size() > 20 * 1024 * 1024) {
+                    throw new IllegalStateException("配置超过 20 MiB 上限");
                 }
             }
             return new String(out.toByteArray(), StandardCharsets.UTF_8);

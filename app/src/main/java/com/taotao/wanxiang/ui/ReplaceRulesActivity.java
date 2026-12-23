@@ -165,7 +165,7 @@ public class ReplaceRulesActivity extends Activity {
         chipRow.setPadding(padH, 0, padH, 0);
         content.addView(chipScroll, chipLp);
 
-        emptyView = Widgets.emptyState(this, Icons.LIST, "还没有净化规则", null);
+        emptyView = Widgets.emptyState(this, Icons.LIST, "暂无净化规则", null);
         emptyTitle = (TextView) ((LinearLayout) emptyView).getChildAt(1);
         emptyView.setVisibility(View.GONE);
         LinearLayout.LayoutParams evlp = new LinearLayout.LayoutParams(
@@ -309,7 +309,7 @@ public class ReplaceRulesActivity extends Activity {
             items.add(r);
         }
         boolean empty = items.isEmpty();
-        emptyTitle.setText(rules.isEmpty() ? "还没有净化规则" : "没有匹配的规则");
+        emptyTitle.setText(rules.isEmpty() ? "暂无净化规则" : "没有匹配的规则");
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         ruleList.setVisibility(empty ? View.GONE : View.VISIBLE);
         adapter.notifyDataSetChanged();

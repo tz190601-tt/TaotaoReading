@@ -19,6 +19,7 @@ import android.widget.TextView;
 
 import com.taotao.wanxiang.MainActivity;
 import com.taotao.wanxiang.R;
+import com.taotao.wanxiang.ui.AggregateImportUi;
 import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Icons;
@@ -162,7 +163,7 @@ public class VideoSourcesActivity extends Activity {
         listRoot.removeAllViews();
         if (configs.isEmpty()) {
             listRoot.addView(Widgets.emptyState(this, Icons.TAB_VIDEO,
-                    "还没有影视配置", "点右上角导入配置"));
+                    "暂无影视配置", "点右上角导入配置"));
             return;
         }
         for (VideoConfig config : configs) {
@@ -342,6 +343,11 @@ public class VideoSourcesActivity extends Activity {
                     }
                     text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
                 }
+                if (com.taotao.wanxiang.data.AggregateImporter.isAggregate(text)) {
+                    App.onMain(() -> AggregateImportUi.tryHandle(
+                            this, text, this::reload));
+                    return;
+                }
                 VideoRepository.ImportReport report =
                         repository.importFromText("导入配置", "file", text);
                 App.onMain(() -> {
@@ -368,8 +374,16 @@ public class VideoSourcesActivity extends Activity {
                     String url = input.getText() == null ? "" : input.getText().toString();
                     App.io().execute(() -> {
                         try {
+                            String fetched = repository.fetchConfigText(url);
+                            if (com.taotao.wanxiang.data.AggregateImporter
+                                    .isAggregate(fetched)) {
+                                App.onMain(() -> AggregateImportUi.tryHandle(
+                                        this, fetched, this::reload));
+                                return;
+                            }
                             VideoRepository.ImportReport report =
-                                    repository.importFromUrl(url);
+                                    repository.importFromText(
+                                            "导入配置", "url", fetched);
                             App.onMain(() -> {
                                 showImportReport(report);
                                 reload();
@@ -383,7 +397,7 @@ public class VideoSourcesActivity extends Activity {
     }
 
     private void showPasteImportDialog() {
-        EditText input = dialogInput("粘贴 TVBox 配置 JSON");
+        EditText input = dialogInput("粘贴 TVBox 配置或聚合源 JSON");
         input.setMinLines(6);
         input.setGravity(Gravity.TOP | Gravity.START);
         new GlassDialog.Builder(this)
@@ -392,6 +406,9 @@ public class VideoSourcesActivity extends Activity {
                 .negative("取消", null)
                 .positive("导入", () -> {
                     String text = input.getText() == null ? "" : input.getText().toString();
+                    if (AggregateImportUi.tryHandle(this, text, this::reload)) {
+                        return;
+                    }
                     App.io().execute(() -> {
                         try {
                             VideoRepository.ImportReport report =

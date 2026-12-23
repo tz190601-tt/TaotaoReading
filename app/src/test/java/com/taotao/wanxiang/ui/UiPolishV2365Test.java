@@ -63,7 +63,7 @@ public final class UiPolishV2365Test {
         check("video title hierarchy", video.contains("Design.textPrimary, true)")
                 && video.contains("setLineSpacing(0f, 1.15f)"));
         check("music header and empty", music.contains("Widgets.headerAction(ctx, Icons.PLUS, \"添加音乐\")")
-                && widgets.contains("int badgeSize = Dimen.dp(ctx, 76)"));
+                && widgets.contains("int badgeSize = Dimen.dp(ctx, 84)"));
         check("mine icon colors", mine.contains("0xFFE07B39")
                 && mine.contains("0xFF8B5CF6")
                 && mine.contains("Design.ICON_TILE"));
@@ -78,16 +78,16 @@ public final class UiPolishV2365Test {
                 && music.contains("Widgets.headerAction(ctx, Icons.LIST")
                 && mine.contains("Design.HEADER_ACTION")
                 && design.contains("HEADER_ACTION = 44"));
-        check("versionCode 122", gradle.contains("versionCode = 122"));
-        check("versionName 2.3.66", gradle.contains("versionName = \"2.3.66\""));
-        check("manifest 122 2.3.66", manifest.contains("android:versionCode=\"122\"")
-                && manifest.contains("android:versionName=\"2.3.66\""));
-        check("readme version", readme.contains("`2.3.66`（versionCode 122）"));
-        check("readme recent three", readme.contains("- v2.3.66：")
-                && readme.contains("- v2.3.65：")
-                && readme.contains("- v2.3.64：")
-                && !readme.contains("- v2.3.63："));
-        check("changelog version", changelog.contains("## v2.3.66（versionCode 122）"));
+        check("versionCode 124", gradle.contains("versionCode = 124"));
+        check("versionName 2.3.68", gradle.contains("versionName = \"2.3.68\""));
+        check("manifest 124 2.3.68", manifest.contains("android:versionCode=\"124\"")
+                && manifest.contains("android:versionName=\"2.3.68\""));
+        check("readme version", readme.contains("`2.3.68`（versionCode 124）"));
+        check("readme recent three", readme.contains("- v2.3.68：")
+                && readme.contains("- v2.3.67：")
+                && readme.contains("- v2.3.66：")
+                && !readme.contains("- v2.3.65："));
+        check("changelog version", changelog.contains("## v2.3.67（versionCode 123）"));
         if (failures > 0) {
             System.out.println("UiPolishV2365Test failed=" + failures);
             System.exit(1);

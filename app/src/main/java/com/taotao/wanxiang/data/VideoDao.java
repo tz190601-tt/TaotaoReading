@@ -100,6 +100,18 @@ public class VideoDao {
         }
     }
 
+    public void updateConfigRaw(long configId, String rawJson,
+                                List<ParseService> parses) {
+        synchronized (BookDao.lock()) {
+            ContentValues cv = new ContentValues();
+            cv.put("raw_json", rawJson == null ? "" : rawJson);
+            cv.put("parses_json", parsesToJson(parses));
+            cv.put("add_time", System.currentTimeMillis());
+            BookDao.db().update("video_configs", cv, "id=?",
+                    new String[]{String.valueOf(configId)});
+        }
+    }
+
     public List<VideoConfig> listConfigs() {
         synchronized (BookDao.lock()) {
             List<VideoConfig> out = new ArrayList<>();

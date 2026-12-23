@@ -240,7 +240,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         scroll.addView(paneRoot, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        paneEmpty = Widgets.text(ctx, "还没有正在播放的歌曲",
+        paneEmpty = Widgets.text(ctx, "暂无正在播放的歌曲",
                 Design.TEXT_BODY, Design.textSecondary, false);
         paneEmpty.setGravity(Gravity.CENTER);
         paneRoot.addView(paneEmpty);
@@ -564,7 +564,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                                     }))));
             if (recentTracks.isEmpty()) {
                 listRoot.addView(Widgets.emptyState(getContext(),
-                        Icons.TAB_MUSIC, "还没有播放记录", ""));
+                        Icons.TAB_MUSIC, "暂无播放记录", ""));
             } else {
                 addTrackList(recentTracks);
             }
@@ -581,7 +581,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                                     }))));
             if (mostTracks.isEmpty()) {
                 listRoot.addView(Widgets.emptyState(getContext(),
-                        Icons.TAB_MUSIC, "还没有播放记录", ""));
+                        Icons.TAB_MUSIC, "暂无播放记录", ""));
             } else {
                 addTrackList(mostTracks);
             }
@@ -787,7 +787,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         List<MusicTrack> tracks = filteredTracks();
         if (tracks.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
-                    query().isEmpty() ? "还没有音乐" : UiCopy.noResult(query()), null));
+                    query().isEmpty() ? "暂无音乐" : UiCopy.noResult(query()),
+                    query().isEmpty() ? "添加本地音乐，或导入音乐源后开始聆听" : null));
             if (query().isEmpty()) {
                 TextView add = Widgets.primaryButton(getContext(), "添加音乐");
                 add.setOnClickListener(v -> showAddMenu());
@@ -923,7 +924,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 MusicLogic.groupTracks(filteredTracks(), byAlbum);
         if (groups.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
-                    "还没有音乐", ""));
+                    "暂无音乐", "添加本地音乐，或导入音乐源后开始聆听"));
             return;
         }
         for (MusicLogic.TrackGroup group : groups) {
@@ -1140,7 +1141,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         }
         if (!hasEnabled) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
-                    "还没有启用的音乐源", ""));
+                    "暂无启用的音乐源", ""));
             TextView go = Widgets.primaryButton(getContext(), "音乐源管理");
             go.setOnClickListener(v -> getContext().startActivity(
                     new Intent(getContext(), MusicSourcesActivity.class)));

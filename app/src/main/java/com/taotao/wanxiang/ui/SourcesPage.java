@@ -208,7 +208,7 @@ public class SourcesPage extends PageView {
         root.addView(list, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        emptyView = Widgets.emptyState(ctx, Icons.TAB_SOURCE, "还没有书源", null);
+        emptyView = Widgets.emptyState(ctx, Icons.TAB_SOURCE, "暂无书源", null);
         emptyView.setVisibility(GONE);
 
         root.addView(emptyView, new LinearLayout.LayoutParams(
@@ -492,6 +492,12 @@ public class SourcesPage extends PageView {
                     }
                     text = new String(bos.toByteArray(), StandardCharsets.UTF_8);
                 }
+                final String importText = text;
+                if (com.taotao.wanxiang.data.AggregateImporter.isAggregate(importText)) {
+                    App.onMain(() -> AggregateImportUi.tryHandle(
+                            ctx, importText, this::reload));
+                    return;
+                }
                 int[] res = importJson(text);
                 App.onMain(() -> {
                     String line = ComicLabels.importResultLine(res[0], res[1]);
@@ -510,7 +516,7 @@ public class SourcesPage extends PageView {
     private void showPasteDialog() {
         Context ctx = getContext();
         EditText input = new EditText(ctx);
-        input.setHint("粘贴书源 JSON（单个对象或数组）");
+        input.setHint("粘贴书源或聚合源 JSON");
         input.setTextSize(Design.TEXT_SUB);
         input.setTextColor(Design.textPrimary);
 
@@ -527,6 +533,9 @@ public class SourcesPage extends PageView {
                 .negative("取消", null)
                 .positive("导入", () -> {
                     String text = input.getText() == null ? "" : input.getText().toString();
+                    if (AggregateImportUi.tryHandle(ctx, text, this::reload)) {
+                        return;
+                    }
                     App.io().execute(() -> {
                         int[] res = importJson(text);
                         App.onMain(() -> {

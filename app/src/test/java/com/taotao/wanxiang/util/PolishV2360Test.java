@@ -60,7 +60,7 @@ public final class PolishV2360Test {
         check("fail permission", FriendlyError.of(
                 new SecurityException("Permission denied"))
                 .equals("没有访问权限"));
-        check("empty copy", UiCopy.empty("书签").equals("还没有书签"));
+        check("empty copy", UiCopy.empty("书签").equals("暂无书签"));
         check("no result keyword", UiCopy.noResult(" 活着 ")
                 .equals("没有找到「活着」，换个关键词试试"));
         check("no result blank", UiCopy.noResult("  ")
@@ -87,29 +87,29 @@ public final class PolishV2360Test {
             check("uses UiCopy " + path, src.contains("UiCopy.fail("));
         }
         String videoHome = read(noRaw[7]);
-        check("video empty unified", videoHome.contains("还没有可用站点")
+        check("video empty unified", videoHome.contains("暂无可用影视站点")
                 && !videoHome.contains("暂无可用站点")
-                && !videoHome.contains("暂无内容"));
+                && videoHome.contains("showEmpty(\"暂无内容\""));
         String home = read("src/main/java/com/taotao/wanxiang/ui/HomePage.java");
         check("home no result keyword", home.contains("UiCopy.noResult(q)"));
         String music = read("src/main/java/com/taotao/wanxiang/music/MusicPage.java");
         check("music no result keyword", music.contains("UiCopy.noResult(query())"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 122", gradle.contains("versionCode = 122"));
-        check("versionName 2.3.66", gradle.contains("versionName = \"2.3.66\""));
+        check("versionCode 124", gradle.contains("versionCode = 124"));
+        check("versionName 2.3.68", gradle.contains("versionName = \"2.3.68\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 122 2.3.66",
-                manifest.contains("android:versionCode=\"122\"")
-                        && manifest.contains("android:versionName=\"2.3.66\""));
+        check("manifest 124 2.3.68",
+                manifest.contains("android:versionCode=\"124\"")
+                        && manifest.contains("android:versionName=\"2.3.68\""));
         String readme = read("../README.md");
-        check("readme version", readme.contains("`2.3.66`（versionCode 122）"));
-        check("readme recent three", readme.contains("- v2.3.66：")
-                && readme.contains("- v2.3.65：")
-                && readme.contains("- v2.3.64：")
-                && !readme.contains("- v2.3.63："));
+        check("readme version", readme.contains("`2.3.68`（versionCode 124）"));
+        check("readme recent three", readme.contains("- v2.3.68：")
+                && readme.contains("- v2.3.67：")
+                && readme.contains("- v2.3.66：")
+                && !readme.contains("- v2.3.65："));
         String changelog = read("../CHANGELOG.md");
-        check("changelog head", changelog.contains("## v2.3.66（versionCode 122）"));
+        check("changelog head", changelog.contains("## v2.3.67（versionCode 123）"));
 
         System.out.println("PolishV2360Test failures=" + failures);
         if (failures > 0) {

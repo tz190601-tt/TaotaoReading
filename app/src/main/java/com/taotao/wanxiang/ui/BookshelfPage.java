@@ -218,7 +218,7 @@ public class BookshelfPage extends PageView {
         gridTarget.addView(grid, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        emptyView = Widgets.emptyState(ctx, Icons.BOOK_OPEN, "书架还是空的", null);
+        emptyView = Widgets.emptyState(ctx, Icons.BOOK_OPEN, "书架暂无书籍", "导入本地书籍，或通过书源搜索添加");
         emptyView.setPadding(0, stripClearance, 0, 0);
         TextView importBtn = Widgets.primaryButton(ctx, "导入本地书籍");
         importBtn.setOnClickListener(v -> startImport());
@@ -232,7 +232,7 @@ public class BookshelfPage extends PageView {
         gridTarget.addView(emptyView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        filterEmptyText = Widgets.text(ctx, "这一类还没有书", Design.TEXT_BODY,
+        filterEmptyText = Widgets.text(ctx, "该分类暂无书籍", Design.TEXT_BODY,
                 Design.textSecondary, false);
         filterEmptyText.setGravity(Gravity.CENTER);
         filterEmptyText.setVisibility(GONE);

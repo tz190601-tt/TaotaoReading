@@ -329,7 +329,7 @@ public class ReadingStatsActivity extends Activity {
             long dailyAvg = ReadingStats.dailyAverageSeconds(segments, today, 14);
             StringBuilder report = new StringBuilder("本周报告：");
             if (weekSec <= 0) {
-                report.append("本周还没有阅读");
+                report.append("本周暂无阅读记录");
             } else {
                 if (delta == Integer.MAX_VALUE) {
                     report.append("上周未读，本周已开读");
@@ -366,7 +366,7 @@ public class ReadingStatsActivity extends Activity {
     private void renderWeekBooks(List<ReadingStats.BookTotal> top) {
         weekBooksBox.removeAllViews();
         if (top.isEmpty()) {
-            TextView empty = Widgets.text(this, "本周还没有阅读",
+            TextView empty = Widgets.text(this, "本周暂无阅读记录",
                     Design.TEXT_SUB, Design.textSecondary, false);
             LinearLayout.LayoutParams emptyLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);

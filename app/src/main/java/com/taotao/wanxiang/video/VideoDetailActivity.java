@@ -652,7 +652,7 @@ public class VideoDetailActivity extends Activity {
                     episodeGrid.setLines(lines, progress, lineIndex, episodeIndex);
                     hideState();
                     if (lines.isEmpty()) {
-                        showError("该片还没有可用播放线路");
+                        showError("该片暂无可用播放线路");
                     }
                 });
             } catch (VideoException e) {

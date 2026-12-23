@@ -1115,11 +1115,11 @@ public class ReaderActivity extends Activity {
         if (ttsActive) return;
         if (autoReadOn) setAutoRead(false);
         if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
-            Widgets.toast(this, "本章还没有内容可朗读");
+            Widgets.toast(this, "本章暂无内容可朗读");
             return;
         }
         List<TtsSegmenter.Segment> segs = TtsSegmenter.segment(currentChapterText);
-        if (segs.isEmpty()) { Widgets.toast(this, "本章还没有内容可朗读"); return; }
+        if (segs.isEmpty()) { Widgets.toast(this, "本章暂无内容可朗读"); return; }
         int pageOff = readerView.getCurrentPageStartOffset();
         int from = 0;
         for (int i = 0; i < segs.size(); i++) {
@@ -1563,7 +1563,7 @@ public class ReaderActivity extends Activity {
         actions.addView(exportB, alp);
         box.addView(actions);
         if (items.isEmpty()) {
-            TextView empty = label("还没有书签", 15);
+            TextView empty = label("暂无书签", 15);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_SECTION),
                     dp(Design.SPACE_PAGE), dp(Design.SPACE_SECTION));
@@ -1666,7 +1666,7 @@ public class ReaderActivity extends Activity {
 
     private void showExportPicker(final List<Bookmark> items) {
         if (items.isEmpty()) {
-            Widgets.toast(this, "还没有书签");
+            Widgets.toast(this, "暂无书签");
             return;
         }
         trackDialog(new GlassDialog.Builder(this)

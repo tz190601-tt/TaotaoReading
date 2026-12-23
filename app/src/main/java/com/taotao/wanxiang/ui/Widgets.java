@@ -414,9 +414,14 @@ public final class Widgets {
     }
 
     public static LinearLayout emptyState(Context ctx, int iconType, String main, String sub) {
+        return emptyState(ctx, iconType, main, sub, null, null);
+    }
+
+    public static LinearLayout emptyState(Context ctx, int iconType, String main, String sub,
+                                          String actionLabel, View.OnClickListener action) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
         int pad = Dimen.dp(ctx, 32);
         box.setPadding(pad, Dimen.dp(ctx, 40), pad, Dimen.dp(ctx, 24));
 
@@ -429,28 +434,45 @@ public final class Widgets {
         }
         badge.setBackground(badgeBg);
         android.widget.ImageView iv = new android.widget.ImageView(ctx);
-        iv.setImageDrawable(Icons.of(ctx, iconType, Design.accent, 34));
-        int iconSize = Dimen.dp(ctx, 34);
+        iv.setImageDrawable(Icons.of(ctx, iconType, Design.accent, 36));
+        int iconSize = Dimen.dp(ctx, 36);
         FrameLayout.LayoutParams iconLp =
                 new FrameLayout.LayoutParams(iconSize, iconSize);
         iconLp.gravity = Gravity.CENTER;
         badge.addView(iv, iconLp);
-        int badgeSize = Dimen.dp(ctx, 76);
-        box.addView(badge, new LinearLayout.LayoutParams(badgeSize, badgeSize));
+        int badgeSize = Dimen.dp(ctx, 84);
+        LinearLayout.LayoutParams badgeLp =
+                new LinearLayout.LayoutParams(badgeSize, badgeSize);
+        badgeLp.gravity = Gravity.CENTER_HORIZONTAL;
+        box.addView(badge, badgeLp);
 
         TextView m = text(ctx, main, 17f, Design.textPrimary, true);
         m.setGravity(Gravity.CENTER);
+        m.setMaxWidth(Dimen.dp(ctx, 320));
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = Dimen.dp(ctx, 18);
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = Dimen.dp(ctx, 20);
+        mlp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(m, mlp);
         if (sub != null && !sub.isEmpty()) {
-            TextView s = text(ctx, sub, Design.TEXT_SUB, Design.textSecondary, false);
-            s.setGravity(Gravity.CENTER);
+            TextView sv = text(ctx, sub, Design.TEXT_SUB, Design.textSecondary, false);
+            sv.setGravity(Gravity.CENTER);
+            sv.setMaxWidth(Dimen.dp(ctx, 320));
+            sv.setLineSpacing(0, 1.25f);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = Dimen.dp(ctx, 6);
-            box.addView(s, slp);
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Dimen.dp(ctx, 8);
+            slp.gravity = Gravity.CENTER_HORIZONTAL;
+            box.addView(sv, slp);
+        }
+        if (actionLabel != null && action != null) {
+            TextView btn = primaryButton(ctx, actionLabel);
+            btn.setOnClickListener(action);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.topMargin = Dimen.dp(ctx, 22);
+            blp.gravity = Gravity.CENTER_HORIZONTAL;
+            box.addView(btn, blp);
         }
         return box;
     }

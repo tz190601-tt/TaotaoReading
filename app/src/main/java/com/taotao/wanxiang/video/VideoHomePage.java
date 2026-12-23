@@ -614,7 +614,7 @@ public class VideoHomePage extends PageView {
                     adapter.notifyDataSetChanged();
                     hideState();
                     if (items.isEmpty()) {
-                        showEmpty("还没有内容", null);
+                        showEmpty("暂无内容", null);
                     }
                 });
             } catch (VideoException e) {
@@ -672,7 +672,7 @@ public class VideoHomePage extends PageView {
                     adapter.notifyDataSetChanged();
                     hideState();
                     if (items.isEmpty()) {
-                        showEmpty("还没有内容", null);
+                        showEmpty("暂无内容", null);
                     }
                 });
             } catch (VideoException e) {
@@ -780,7 +780,7 @@ public class VideoHomePage extends PageView {
             return;
         }
         if (currentSite == null) {
-            Widgets.toast(getContext(), "还没有可用站点");
+            Widgets.toast(getContext(), "暂无可用影视站点");
             return;
         }
         if (!currentSite.searchable || currentSite.searchSupported == 0) {
@@ -1160,17 +1160,12 @@ public class VideoHomePage extends PageView {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.addView(Widgets.emptyState(getContext(), Icons.TAB_VIDEO, "还没有可用站点", null));
-        TextView importBtn = Widgets.primaryButton(getContext(), "导入影视源");
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
-        importBtn.setLayoutParams(lp);
-        importBtn.setOnClickListener(v -> openVideoSources());
-        box.addView(importBtn);
+        box.addView(Widgets.emptyState(getContext(), Icons.TAB_VIDEO, "暂无可用影视站点",
+                "导入影视源后即可浏览与播放", "导入影视源", v -> openVideoSources()),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
         stateView.addView(box, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         stateView.setVisibility(VISIBLE);
     }
 
@@ -1183,13 +1178,8 @@ public class VideoHomePage extends PageView {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.addView(Widgets.emptyState(getContext(), Icons.INFO, "加载失败", com.taotao.wanxiang.util.FriendlyError.of(e)));
-        TextView retry = Widgets.primaryButton(getContext(), "重试");
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
-        retry.setLayoutParams(lp);
-        retry.setOnClickListener(v -> {
+        box.addView(Widgets.emptyState(getContext(), Icons.INFO, "加载失败",
+                com.taotao.wanxiang.util.FriendlyError.of(e), "重试", v -> {
             if (mode == MODE_SEARCH) {
                 runSearchPage(1, false);
             } else if (!categoriesLoaded) {
@@ -1197,11 +1187,10 @@ public class VideoHomePage extends PageView {
             } else {
                 loadCategory(currentLeafId, 1, false);
             }
-        });
-        box.addView(retry);
+        }), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         stateView.addView(box, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         stateView.setVisibility(VISIBLE);
     }
 

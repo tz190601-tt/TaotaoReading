@@ -66,7 +66,7 @@ public class IaInvariantTest {
         check("video home no import menu", !videoHome.contains("showImportMenu"));
 
         check("shelf single empty copy", !shelf.contains("countText")
-                && shelf.contains("书架还是空的"));
+                && shelf.contains("书架暂无书籍"));
 
         String discover = read("src/main/java/com/taotao/wanxiang/ui/DiscoverPage.java");
         check("discover no header counts", !discover.contains("按源浏览（")
@@ -74,7 +74,7 @@ public class IaInvariantTest {
 
         String sources = read("src/main/java/com/taotao/wanxiang/ui/SourcesPage.java");
         check("sources single empty copy", !sources.contains("countText")
-                && sources.contains("还没有书源"));
+                && sources.contains("暂无书源"));
 
         String videoDetail = read("src/main/java/com/taotao/wanxiang/video/VideoDetailActivity.java");
         check("video detail title and intro heading", videoDetail.contains("影视详情")

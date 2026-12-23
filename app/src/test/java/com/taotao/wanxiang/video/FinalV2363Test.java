@@ -128,24 +128,24 @@ public final class FinalV2363Test {
                         && tab.contains("setIncludeFontPadding(false)"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 122", gradle.contains("versionCode = 122"));
-        check("versionName 2.3.66",
-                gradle.contains("versionName = \"2.3.66\""));
+        check("versionCode 124", gradle.contains("versionCode = 124"));
+        check("versionName 2.3.68",
+                gradle.contains("versionName = \"2.3.68\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 122 2.3.66",
-                manifest.contains("android:versionCode=\"122\"")
+        check("manifest 124 2.3.68",
+                manifest.contains("android:versionCode=\"124\"")
                         && manifest.contains(
-                                "android:versionName=\"2.3.66\""));
+                                "android:versionName=\"2.3.68\""));
         String readme = read("../README.md");
         check("readme version",
-                readme.contains("`2.3.66`（versionCode 122）"));
-        check("readme recent three", readme.contains("- v2.3.66：")
-                && readme.contains("- v2.3.65：")
-                && readme.contains("- v2.3.64：")
-                && !readme.contains("- v2.3.63："));
+                readme.contains("`2.3.68`（versionCode 124）"));
+        check("readme recent three", readme.contains("- v2.3.68：")
+                && readme.contains("- v2.3.67：")
+                && readme.contains("- v2.3.66：")
+                && !readme.contains("- v2.3.65："));
         String changelog = read("../CHANGELOG.md");
         check("changelog head",
-                changelog.contains("## v2.3.66（versionCode 122）"));
+                changelog.contains("## v2.3.67（versionCode 123）"));
 
         System.out.println("FinalV2363Test failures=" + failures);
         if (failures > 0) {

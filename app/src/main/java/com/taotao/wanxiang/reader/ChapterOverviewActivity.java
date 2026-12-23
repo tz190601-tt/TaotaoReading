@@ -419,7 +419,7 @@ public class ChapterOverviewActivity extends Activity {
         if (adapter != null) adapter.notifyDataSetChanged();
         if (emptyText != null && loadFinished && !cards.isEmpty()) {
             boolean empty = displayCards.isEmpty();
-            emptyText.setText("这一类还没有章节");
+            emptyText.setText("该分类暂无章节");
             emptyText.setVisibility(empty ? View.VISIBLE : View.GONE);
             if (listView != null) {
                 listView.setVisibility(empty ? View.GONE : View.VISIBLE);

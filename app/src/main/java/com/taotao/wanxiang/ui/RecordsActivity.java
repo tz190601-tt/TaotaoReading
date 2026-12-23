@@ -162,7 +162,7 @@ public class RecordsActivity extends Activity {
 
         emptyView = Widgets.emptyState(this,
                 kind == KIND_WATCH ? Icons.TAB_VIDEO : Icons.BOOK_OPEN,
-                kind == KIND_WATCH ? "还没有播放记录" : "还没有阅读记录", null);
+                kind == KIND_WATCH ? "暂无播放记录" : "暂无阅读记录", null);
         emptyView.setVisibility(View.GONE);
         body.addView(emptyView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));

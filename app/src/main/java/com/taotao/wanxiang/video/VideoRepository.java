@@ -84,7 +84,46 @@ public class VideoRepository {
         return report;
     }
 
-    public ImportReport importFromUrl(String url) throws VideoException {
+    public ImportReport importAggregate(String name, String json)
+            throws VideoException {
+        VideoConfigParser.Result parsed = VideoConfigParser.parse(json);
+        if (parsed.sites.isEmpty()) {
+            throw new VideoException(VideoException.Kind.EMPTY,
+                    "配置中没有可用的 CMS 站点");
+        }
+        String configName = name == null || name.trim().isEmpty()
+                ? "涛涛万象聚合源" : name.trim();
+        long configId = -1;
+        for (VideoConfig config : dao.listConfigs()) {
+            if ("aggregate".equals(config.source)
+                    && configName.equals(config.name)) {
+                configId = config.id;
+                break;
+            }
+        }
+        try {
+            if (configId > 0) {
+                dao.replaceConfigSites(configId, parsed.sites);
+                dao.updateConfigRaw(configId, json, parsed.parses);
+            } else {
+                configId = dao.insertConfigWithSites(
+                        configName, "aggregate", json, parsed.parses, parsed.sites);
+            }
+        } catch (RuntimeException e) {
+            throw new VideoException(VideoException.Kind.NETWORK, "保存配置失败", e);
+        }
+        ImportReport report = new ImportReport();
+        report.configId = configId;
+        report.accepted = dao.countConfigSites(configId);
+        report.skippedSpider = parsed.skippedSpider;
+        report.skippedUnknown = parsed.skippedUnknown;
+        report.skippedInvalid = parsed.skippedInvalid;
+        report.duplicateKeys = parsed.duplicateKeys;
+        report.httpSites = parsed.httpSites;
+        return report;
+    }
+
+    public String fetchConfigText(String url) throws VideoException {
         String trimmed = url == null ? "" : url.trim();
         String enforced = GuardedHttpLogic.enforceHttps(trimmed);
         if (enforced == null) {
@@ -102,8 +141,13 @@ public class VideoRepository {
             throw new VideoException(VideoException.Kind.HTTP, "HTTP " + resp.code,
                     resp.code);
         }
-        String name = hostOf(enforced);
-        return importFromText(name.isEmpty() ? "影视源" : name, "url", resp.body);
+        return resp.body;
+    }
+
+    public ImportReport importFromUrl(String url) throws VideoException {
+        String body = fetchConfigText(url);
+        String name = hostOf(GuardedHttpLogic.enforceHttps(url.trim()));
+        return importFromText(name.isEmpty() ? "影视源" : name, "url", body);
     }
 
     public List<VideoSite> sites() {

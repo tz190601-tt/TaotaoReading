@@ -541,7 +541,7 @@ public class HomePage extends PageView {
 
     private void renderEmpty() {
         listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_HOME,
-                "万象还空着", ""));
+                "暂无内容", "导入书籍、添加音乐或影视源后，这里会汇总你的最近使用"));
         LinearLayout buttons = new LinearLayout(getContext());
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_HORIZONTAL);

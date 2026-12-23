@@ -29,7 +29,7 @@ public final class UiCopy {
     }
 
     public static String empty(String noun) {
-        return "还没有" + (noun == null ? "内容" : noun.trim());
+        return "暂无" + (noun == null ? "内容" : noun.trim());
     }
 
     public static String noResult(String keyword) {

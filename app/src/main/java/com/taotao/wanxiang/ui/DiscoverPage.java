@@ -727,7 +727,7 @@ public class DiscoverPage extends PageView {
         if (categories == null || categories.isEmpty()) {
             exploreBox.addView(Widgets.sectionTitle(ctx, "分类"));
             TextView hint = Widgets.text(ctx,
-                    parsing ? "正在整理各书源的分类…" : "还没有可用发现分类",
+                    parsing ? "正在整理各书源的分类…" : "暂无可用发现分类",
                     Design.TEXT_SUB, Design.textSecondary, false);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1146,7 +1146,7 @@ public class DiscoverPage extends PageView {
                 if (f == null || f.isEmpty()) {
                     exploreEnded = true;
                     statusText.setText(results.isEmpty()
-                            ? "「" + kind.title + "」还没有数据"
+                            ? "「" + kind.title + "」暂无数据"
                             : "已加载全部 " + results.size() + " 本");
                     return;
                 }
@@ -1298,7 +1298,7 @@ public class DiscoverPage extends PageView {
         String name = aggCategory == null ? "" : aggCategory.displayName();
         if (results.isEmpty()) {
             int failed = aggPager == null ? 0 : aggPager.failedCount();
-            return "「" + name + "」还没有数据"
+            return "「" + name + "」暂无数据"
                     + (failed > 0 ? "（" + failed + " 个源失败）" : "");
         }
         StringBuilder sb = new StringBuilder(name)
@@ -1376,8 +1376,8 @@ public class DiscoverPage extends PageView {
                 Widgets.toast(ctx, "书源都被标记为失效，先重新体检");
                 return;
             }
-            statusText.setText("还没有启用的书源，先去「书源」页导入");
-            Widgets.toast(ctx, "还没有启用的书源");
+            statusText.setText("暂无启用的书源，先去「书源」页导入");
+            Widgets.toast(ctx, "暂无启用的书源");
             return;
         }
 
