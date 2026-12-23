@@ -114,7 +114,7 @@ final class SourceRuleState {
 
     static void setSourceVariable(BookSource source, String name, Object value) {
         String key = sourceKey(source);
-        if (key == null || name == null) return;
+        if (key == null || name == null || name.length() > 256) return;
         Object copy = snapshot(value, 4, new int[]{MAX_TOTAL_ELEMENTS});
         synchronized (SOURCE_STATES) {
             Map<String, Object> vars = SOURCE_STATES.get(key);
@@ -122,8 +122,28 @@ final class SourceRuleState {
                 vars = new LinkedHashMap<>();
                 SOURCE_STATES.put(key, vars);
             }
-            if (copy == null) vars.remove(name);
-            else vars.put(name, copy);
+            if (copy == null) {
+                vars.remove(name);
+            } else {
+                if (!vars.containsKey(name)) {
+                    while (vars.size() >= MAX_VARS) {
+                        java.util.Iterator<String> it = vars.keySet().iterator();
+                        if (!it.hasNext()) break;
+                        it.next();
+                        it.remove();
+                    }
+                }
+                vars.put(name, copy);
+            }
+        }
+    }
+
+    static int sourceVariableCount(BookSource source) {
+        String key = sourceKey(source);
+        if (key == null) return 0;
+        synchronized (SOURCE_STATES) {
+            Map<String, Object> vars = SOURCE_STATES.get(key);
+            return vars == null ? 0 : vars.size();
         }
     }
 

@@ -30,13 +30,57 @@ public class HomeLogicTest {
         check("rank", found.size() == 3 && found.get(0).type == 2
                 && found.get(2).type == 1);
         check("type filter", HomeLogic.filterSearch(pool, "活着", 0).size() == 1);
-        check("sections default", HomeLogic.visibleSections("", "").size() == 2);
+        check("sections default", HomeLogic.visibleSections("", "").size() == 3);
         check("sections hidden", HomeLogic.visibleSections(
-                "favorites,continue", "continue").size() == 1);
+                "favorites,continue", "continue").size() == 2);
         check("sections order", HomeLogic.SECTION_FAVORITES.equals(
                 HomeLogic.visibleSections("favorites,continue", "").get(0)));
-        check("move", HomeLogic.SECTION_FAVORITES.equals(HomeLogic.move(
+        check("move", HomeLogic.SECTION_RECENT.equals(HomeLogic.move(
                 HomeLogic.allSectionsInOrder(""), 0, 1).get(0)));
+        check("book finished", HomeLogic.isBookFinished(10, 9)
+                && !HomeLogic.isBookFinished(10, 8)
+                && !HomeLogic.isBookFinished(0, 0));
+        check("video finished", HomeLogic.isVideoFinished(3570000, 3600000)
+                && !HomeLogic.isVideoFinished(1800000, 3600000)
+                && !HomeLogic.isVideoFinished(59000, 60000)
+                && !HomeLogic.isVideoFinished(0, 0));
+        List<HomeLogic.Item> cont = new ArrayList<>();
+        HomeLogic.Item doneBook = item(0, "book:9", "读完", "", 500);
+        doneBook.finished = true;
+        cont.add(doneBook);
+        cont.add(item(1, "video:c:3", "在看", "", 400));
+        HomeLogic.Item hiddenItem = item(0, "book:10", "隐藏", "", 300);
+        cont.add(hiddenItem);
+        java.util.Map<String, Long> hidden =
+                HomeLogic.parseHiddenItems("book:10|350,book:11");
+        List<HomeLogic.Item> visible =
+                HomeLogic.continueVisible(cont, hidden, 8);
+        check("continue excludes finished and hidden", visible.size() == 1
+                && "video:c:3".equals(visible.get(0).key));
+        hiddenItem.time = 400;
+        check("hidden reappears after new activity",
+                HomeLogic.continueVisible(cont, hidden, 8).size() == 2);
+        check("legacy hidden stays hidden", HomeLogic.isHidden(
+                item(0, "book:11", "旧隐藏", "", 999999), hidden));
+        check("hidden roundtrip", HomeLogic.parseHiddenItems(
+                HomeLogic.joinHiddenItems(hidden)).get("book:10") == 350L);
+        List<Long> queue = new ArrayList<>();
+        queue.add(7L); queue.add(8L); queue.add(7L); queue.add(9L);
+        check("queue restore current duplicate",
+                HomeLogic.queueRestoreIndex(queue, 2, 7L) == 2);
+        check("queue restore first match",
+                HomeLogic.queueRestoreIndex(queue, 1, 9L) == 3);
+        check("queue restore miss",
+                HomeLogic.queueRestoreIndex(queue, 0, 42L) == -1
+                && HomeLogic.queueRestoreIndex(null, 0, 7L) == -1);
+        List<HomeLogic.Item> pool2 = new ArrayList<>();
+        pool2.add(item(HomeLogic.TYPE_PLAYLIST, "playlist:1", "夜跑", "歌单", 50));
+        pool2.add(item(HomeLogic.TYPE_MUSIC, "music:y", "夜跑歌", "歌手", 60));
+        pool2.add(item(HomeLogic.TYPE_BOOK, "book:12", "夜跑手册", "", 70));
+        check("playlist in music search pool", HomeLogic.filterSearch(
+                pool2, "夜跑", HomeLogic.TYPE_MUSIC).size() == 2);
+        check("playlist not in book filter", HomeLogic.filterSearch(
+                pool2, "夜跑", HomeLogic.TYPE_BOOK).size() == 1);
         System.out.println("HomeLogicTest failed=" + failed);
         if (failed > 0) System.exit(1);
     }

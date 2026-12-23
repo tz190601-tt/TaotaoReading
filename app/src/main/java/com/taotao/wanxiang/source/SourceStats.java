@@ -125,6 +125,30 @@ public final class SourceStats {
 
     public static final long UNHEALTHY_DECAY_MS = 7L * 24 * 3600 * 1000;
 
+    public static int aggregatePercent(java.util.Collection<Record> records, Ring ring) {
+        long ok = 0;
+        long total = 0;
+        if (records != null && ring != null) {
+            for (Record r : records) {
+                if (r == null) continue;
+                ok += r.okCount(ring);
+                total += r.okCount(ring) + r.failCount(ring);
+            }
+        }
+        if (total < 10) return -1;
+        return (int) Math.round(ok * 100.0 / total);
+    }
+
+    public static int unhealthyCount(java.util.Collection<Record> records) {
+        int n = 0;
+        if (records != null) {
+            for (Record r : records) {
+                if (r != null && isUnhealthy(r)) n++;
+            }
+        }
+        return n;
+    }
+
     public static boolean isUnhealthy(Record record) {
         return isUnhealthy(record, System.currentTimeMillis());
     }

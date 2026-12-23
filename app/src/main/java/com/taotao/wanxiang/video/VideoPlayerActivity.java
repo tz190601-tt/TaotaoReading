@@ -26,6 +26,10 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -45,7 +49,9 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Http;
+import com.taotao.wanxiang.util.Prefs;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,6 +91,7 @@ public class VideoPlayerActivity extends Activity {
     private final java.util.concurrent.ExecutorService progressWriter =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private int speedIndex = 2;
+    private int qualityHeight;
     private boolean barsVisible = true;
     private boolean destroyed;
     private int videoWidth;
@@ -113,6 +120,32 @@ public class VideoPlayerActivity extends Activity {
     private float pinchScale = 1f;
     private TextView gestureLabel;
     private ImageView lockButton;
+    private TextView subtitleView;
+    private LinearLayout countdownCard;
+    private TextView countdownTitle;
+    private TextView countdownSeconds;
+    private final VideoPlaybackLogic.Countdown countdown =
+            new VideoPlaybackLogic.Countdown();
+    private boolean autoNextEnabled = true;
+    private Map<String, VideoPlaybackLogic.SkipMemory> skipMemoryMap =
+            new LinkedHashMap<>();
+    private boolean introAutoDone;
+    private boolean outroAutoDone;
+    private long lastPositionMs = -1;
+    private String skipEpisodeKey = "";
+    private List<SrtParser.Cue> externalCues = new ArrayList<>();
+    private long subtitleOffsetMs;
+    private Map<String, Long> subtitleOffsetMap = new LinkedHashMap<>();
+    private String externalCueEpisodeKey = "";
+    private boolean subtitleOffExplicit;
+    private String lastSubtitleText = "";
+    private static final int REQUEST_SUBTITLE = 7301;
+    private static final String PREF_AUTO_NEXT = "video_auto_next";
+    private static final String PREF_SKIP_MEMORY = "video_skip_memory";
+    private static final String PREF_SUBTITLE_OFFSET = "video_subtitle_offset_ms";
+    private static final String PREF_SUBTITLE_OFFSETS = "video_subtitle_offsets";
+    private static final String PREF_SPEED_INDEX = "video_speed_index";
+    private static final String PREF_QUALITY_HEIGHT = "video_quality_height";
 
     private final Runnable progressTick = new Runnable() {
         @Override
@@ -145,11 +178,23 @@ public class VideoPlayerActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         repository = new VideoRepository(this);
+        autoNextEnabled = Prefs.getBool(this, PREF_AUTO_NEXT, true);
+        skipMemoryMap = VideoPlaybackLogic.decodeSkipMemory(
+                Prefs.getString(this, PREF_SKIP_MEMORY, ""));
+        subtitleOffsetMap = VideoPlaybackLogic.decodeSubtitleOffsets(
+                Prefs.getString(this, PREF_SUBTITLE_OFFSETS, ""));
+        speedIndex = VideoPlaybackLogic.sanitizeSpeedIndex(
+                Prefs.getInt(this, PREF_SPEED_INDEX, 2), SPEEDS.length);
+        qualityHeight = VideoPlaybackLogic.sanitizeQualityHeight(
+                Prefs.getInt(this, PREF_QUALITY_HEIGHT, 0));
         Intent intent = getIntent();
         siteKey = nn(intent.getStringExtra(EXTRA_SITE_KEY));
         vodId = nn(intent.getStringExtra(EXTRA_VOD_ID));
         lineIndex = intent.getIntExtra(EXTRA_LINE_INDEX, -1);
         episodeIndex = intent.getIntExtra(EXTRA_EPISODE_INDEX, -1);
+        subtitleOffsetMs = VideoPlaybackLogic.subtitleOffsetFor(
+                subtitleOffsetMap, siteKey, vodId,
+                Prefs.getLong(this, PREF_SUBTITLE_OFFSET, 0));
         buildUi();
         setupFullscreen();
         initPlayer();
@@ -262,7 +307,7 @@ public class VideoPlayerActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (fromUser && player != null && player.getDuration() > 0) {
-                    currentTimeView.setText(formatTime(player.getDuration() * p / 1000));
+                    currentTimeView.setText(formatTime(VideoPlaybackLogic.seekTargetMs(player.getDuration(), p)));
                 }
             }
 
@@ -275,8 +320,11 @@ public class VideoPlayerActivity extends Activity {
             @Override
             public void onStopTrackingTouch(SeekBar s) {
                 seeking = false;
+                cancelCountdown(false);
                 if (player != null && player.getDuration() > 0) {
-                    player.seekTo(player.getDuration() * s.getProgress() / 1000);
+                    seekByUser(VideoPlaybackLogic.seekTargetMs(
+                            player.getDuration(), s.getProgress()));
+                    saveProgress(false);
                 }
                 scheduleHideBars();
             }
@@ -309,7 +357,7 @@ public class VideoPlayerActivity extends Activity {
         controlRow.addView(nextButton);
         View spacer = new View(this);
         controlRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        speedButton = barText("1.0x");
+        speedButton = barText(speedLabel(SPEEDS[speedIndex]));
         speedButton.setOnClickListener(v -> cycleSpeed());
         controlRow.addView(speedButton);
         TextView skipIntroButton = barText("片头");
@@ -318,6 +366,9 @@ public class VideoPlayerActivity extends Activity {
         TextView skipOutroButton = barText("片尾");
         skipOutroButton.setOnClickListener(v -> skipOutro());
         controlRow.addView(skipOutroButton);
+        TextView settingsButton = barText("设置");
+        settingsButton.setOnClickListener(v -> showPlaybackSettings());
+        controlRow.addView(settingsButton);
         TextView aspectButton = barText("画幅");
         aspectButton.setOnClickListener(v -> cycleAspect());
         controlRow.addView(aspectButton);
@@ -397,6 +448,57 @@ public class VideoPlayerActivity extends Activity {
                 Dimen.dp(this, Design.SPACE_SECTION));
         root.addView(lockButton, lockLp);
 
+        subtitleView = Widgets.text(this, "", Design.TEXT_HEADING, Color.WHITE, true);
+        subtitleView.setGravity(Gravity.CENTER);
+        subtitleView.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        subtitleView.setBackground(Widgets.roundedBg(0x66000000, Design.RADIUS_BUTTON, this));
+        subtitleView.setPadding(Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, Design.SPACE_SM), Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, Design.SPACE_SM));
+        subtitleView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams subtitleLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        subtitleLp.setMargins(Dimen.dp(this, Design.SPACE_SECTION), 0,
+                Dimen.dp(this, Design.SPACE_SECTION), Dimen.dp(this, 96));
+        root.addView(subtitleView, subtitleLp);
+
+        countdownCard = new LinearLayout(this);
+        countdownCard.setOrientation(LinearLayout.VERTICAL);
+        countdownCard.setBackground(Widgets.roundedBg(0xCC000000, Design.RADIUS_CARD, this));
+        countdownCard.setPadding(Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, Design.SPACE_ITEM));
+        countdownCard.setVisibility(View.GONE);
+        countdownTitle = Widgets.text(this, "", Design.TEXT_BODY, Color.WHITE, true);
+        countdownTitle.setSingleLine(true);
+        countdownTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        countdownCard.addView(countdownTitle);
+        LinearLayout countdownRow = new LinearLayout(this);
+        countdownRow.setOrientation(LinearLayout.HORIZONTAL);
+        countdownRow.setGravity(Gravity.CENTER_VERTICAL);
+        countdownSeconds = Widgets.text(this, "", Design.TEXT_SUB, 0xCCFFFFFF, false);
+        countdownRow.addView(countdownSeconds);
+        View countdownSpacer = new View(this);
+        countdownRow.addView(countdownSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView cancelNext = barText("取消");
+        cancelNext.setOnClickListener(v -> cancelCountdown(true));
+        countdownRow.addView(cancelNext);
+        TextView playNextNow = barText("立即播放");
+        playNextNow.setOnClickListener(v -> fireCountdown());
+        countdownRow.addView(playNextNow);
+        LinearLayout.LayoutParams countdownRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        countdownRowLp.topMargin = Dimen.dp(this, Design.SPACE_SM);
+        countdownCard.addView(countdownRow, countdownRowLp);
+        FrameLayout.LayoutParams countdownLp = new FrameLayout.LayoutParams(
+                Dimen.dp(this, 320), FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.END);
+        countdownLp.setMargins(0, 0, Dimen.dp(this, Design.SPACE_ITEM),
+                Dimen.dp(this, 96));
+        root.addView(countdownCard, countdownLp);
+
         installGestures();
         setContentView(root);
     }
@@ -444,6 +546,8 @@ public class VideoPlayerActivity extends Activity {
                 .setLoadControl(loadControl)
                 .build();
         player.setVideoTextureView(surfaceView);
+        applyQualityHeight();
+        player.setPlaybackSpeed(SPEEDS[speedIndex]);
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -471,7 +575,7 @@ public class VideoPlayerActivity extends Activity {
                     if (session.onEnded()
                             == PlaybackSession.EndedDecision.SAVE_AND_ADVANCE) {
                         saveProgress(true);
-                        playNextEpisode();
+                        onEpisodeEnded();
                     }
                 }
             }
@@ -508,6 +612,23 @@ public class VideoPlayerActivity extends Activity {
                 videoHeight = videoSize.height;
                 videoPixelRatio = videoSize.pixelWidthHeightRatio;
                 fitSurface();
+            }
+
+            @Override
+            public void onCues(CueGroup cueGroup) {
+                if (!externalCues.isEmpty()) {
+                    return;
+                }
+                StringBuilder text = new StringBuilder();
+                for (Cue cue : cueGroup.cues) {
+                    if (cue.text != null && cue.text.length() > 0) {
+                        if (text.length() > 0) {
+                            text.append('\n');
+                        }
+                        text.append(cue.text);
+                    }
+                }
+                setSubtitleText(text.toString());
             }
         });
         handler.post(progressTick);
@@ -563,7 +684,7 @@ public class VideoPlayerActivity extends Activity {
                     item = repository.client().detail(site, vodId);
                     VideoItemCache.put(siteKey, item);
                 } catch (VideoException e) {
-                    App.onMain(() -> showError(e.getMessage()));
+                    App.onMain(() -> showError(UiCopy.fail("加载", e)));
                     return;
                 }
             }
@@ -654,6 +775,7 @@ public class VideoPlayerActivity extends Activity {
 
     private void beginEpisodeRequest(int targetLine, int targetEpisode,
                                      boolean fromFailover) {
+        cancelCountdown(false);
         faultSnapshot = null;
         if (session.canSaveProgress()) {
             if (fromFailover) {
@@ -1082,6 +1204,23 @@ public class VideoPlayerActivity extends Activity {
         episodeView.setText(line.name + " · " + ep.name);
         errorOverlay.setVisibility(View.GONE);
         bufferingView.setVisibility(View.VISIBLE);
+        String episodeKey = VideoPlaybackLogic.showKey(siteKey, vodId)
+                + "\u0001" + ep.name;
+        if (!episodeKey.equals(skipEpisodeKey)) {
+            skipEpisodeKey = episodeKey;
+            introAutoDone = false;
+            outroAutoDone = false;
+            lastPositionMs = -1;
+            if (!externalCueEpisodeKey.equals(episodeKey)) {
+                if (!externalCues.isEmpty()) {
+                    externalCues = new ArrayList<>();
+                    setSubtitleText("");
+                    if (!subtitleOffExplicit) {
+                        setTextTrackDisabled(false);
+                    }
+                }
+            }
+        }
         ResumeResolver.Snapshot snapshot = faultSnapshot;
         faultSnapshot = null;
         resumeDecision = ResumeResolver.resolve(new ArrayList<>(progress.values()),
@@ -1336,6 +1475,7 @@ public class VideoPlayerActivity extends Activity {
         if (player == null) {
             return;
         }
+        cancelCountdown(false);
         session.setUserIntent(!session.userIntent());
         applyPlayIntent();
         if (!session.userIntent()) {
@@ -1349,13 +1489,32 @@ public class VideoPlayerActivity extends Activity {
         }
     }
 
+    private static String speedLabel(float speed) {
+        return String.format(Locale.US, "%.2gx", speed).replace(".00", ".0");
+    }
+
     private void cycleSpeed() {
         speedIndex = (speedIndex + 1) % SPEEDS.length;
         float speed = SPEEDS[speedIndex];
-        speedButton.setText(String.format(Locale.US, "%.2gx", speed).replace(".00", ".0"));
+        speedButton.setText(speedLabel(speed));
+        Prefs.putInt(this, PREF_SPEED_INDEX, speedIndex);
         if (player != null) {
             player.setPlaybackSpeed(speed);
         }
+    }
+
+    private void applyQualityHeight() {
+        if (player == null) {
+            return;
+        }
+        androidx.media3.common.TrackSelectionParameters.Builder builder =
+                player.getTrackSelectionParameters().buildUpon();
+        if (qualityHeight > 0) {
+            builder.setMaxVideoSize(Integer.MAX_VALUE, qualityHeight);
+        } else {
+            builder.clearVideoSizeConstraints();
+        }
+        player.setTrackSelectionParameters(builder.build());
     }
 
     private void showEpisodePanel() {
@@ -1408,14 +1567,25 @@ public class VideoPlayerActivity extends Activity {
     }
 
     private void updateProgressUi() {
-        if (player == null || seeking) {
+        if (player == null) {
             return;
         }
         long duration = player.getDuration();
         long position = player.getCurrentPosition();
+        if (!seeking) {
+            maybeAutoSkip(position, duration);
+            if (!externalCues.isEmpty()) {
+                setSubtitleText(SrtParser.cueTextAt(
+                        externalCues, position, subtitleOffsetMs));
+            }
+        }
+        lastPositionMs = position;
+        if (seeking) {
+            return;
+        }
         if (duration > 0) {
             seekBar.setEnabled(true);
-            seekBar.setProgress((int) (position * 1000 / duration));
+            seekBar.setProgress(VideoPlaybackLogic.progressPermille(position, duration));
             durationView.setText(formatTime(duration));
         } else {
             seekBar.setEnabled(false);
@@ -1515,17 +1685,36 @@ public class VideoPlayerActivity extends Activity {
         surfaceView.setTransform(matrix);
     }
 
+    private VideoPlaybackLogic.SkipMemory skipMemory() {
+        return VideoPlaybackLogic.memoryFor(skipMemoryMap, siteKey, vodId);
+    }
+
+    private void saveSkipMemory(long introMs, long outroMs) {
+        VideoPlaybackLogic.SkipMemory current = skipMemory();
+        long intro = introMs > 0 ? introMs : current.introMs;
+        long outro = outroMs > 0 ? outroMs : current.outroMs;
+        skipMemoryMap.put(VideoPlaybackLogic.showKey(siteKey, vodId),
+                new VideoPlaybackLogic.SkipMemory(intro, outro));
+        Prefs.putString(this, PREF_SKIP_MEMORY,
+                VideoPlaybackLogic.encodeSkipMemory(skipMemoryMap));
+    }
+
     private void skipIntro() {
         if (player == null) {
             return;
         }
+        cancelCountdown(false);
         long pos = player.getCurrentPosition();
         long duration = player.getDuration();
-        long target = pos < 120000 ? 90000 : pos + 90000;
-        if (duration > 0) {
-            target = Math.min(target, Math.max(0, duration - 3000));
-        }
+        long target = VideoPlaybackLogic.manualIntroTarget(
+                pos, duration, skipMemory().introMs);
         player.seekTo(target);
+        introAutoDone = true;
+        long learned = skipMemory().introMs > 0 ? 0
+                : VideoPlaybackLogic.learnIntro(pos, target);
+        if (learned > 0) {
+            saveSkipMemory(learned, 0);
+        }
         showGestureLabel("跳过片头");
     }
 
@@ -1533,13 +1722,382 @@ public class VideoPlayerActivity extends Activity {
         if (player == null) {
             return;
         }
+        cancelCountdown(false);
         long duration = player.getDuration();
-        if (duration <= 0) {
+        long target = VideoPlaybackLogic.manualOutroTarget(
+                duration, skipMemory().outroMs);
+        if (target < 0) {
             return;
         }
-        long target = duration > 120000 ? duration - 60000 : Math.max(0, duration - 5000);
         player.seekTo(target);
+        outroAutoDone = true;
+        long learned = skipMemory().outroMs > 0 ? 0
+                : VideoPlaybackLogic.learnOutro(duration, target);
+        if (learned > 0) {
+            saveSkipMemory(0, learned);
+        }
         showGestureLabel("跳过片尾");
+    }
+
+    private void maybeAutoSkip(long position, long duration) {
+        if (player == null || !player.isPlaying() || duration <= 0) {
+            return;
+        }
+        VideoPlaybackLogic.SkipMemory memory = skipMemory();
+        if (lastPositionMs >= 0 && memory.introMs > 0
+                && lastPositionMs >= memory.introMs
+                && position < memory.introMs) {
+            introAutoDone = true;
+        }
+        if (lastPositionMs >= 0 && memory.outroMs > 0
+                && position - lastPositionMs > 3000
+                && position >= duration - memory.outroMs) {
+            outroAutoDone = true;
+        }
+        long introTarget = VideoPlaybackLogic.autoIntroTarget(
+                position, duration, memory.introMs, introAutoDone);
+        if (introTarget >= 0) {
+            introAutoDone = true;
+            player.seekTo(introTarget);
+            showGestureLabel("跳过片头");
+            return;
+        }
+        long outroTarget = VideoPlaybackLogic.autoOutroTarget(
+                lastPositionMs, position, duration, memory.introMs,
+                memory.outroMs, outroAutoDone);
+        if (outroTarget >= 0) {
+            outroAutoDone = true;
+            player.seekTo(outroTarget);
+            showGestureLabel("跳过片尾");
+        }
+    }
+
+    private boolean hasNextEpisode() {
+        int line = session.loadedLine();
+        int episode = session.loadedEpisode();
+        return line >= 0 && line < lines.size()
+                && episode + 1 < lines.get(line).episodes.size();
+    }
+
+    private void onEpisodeEnded() {
+        if (!hasNextEpisode()) {
+            setBarsVisible(true);
+            return;
+        }
+        if (!countdown.start(autoNextEnabled, true,
+                VideoPlaybackLogic.COUNTDOWN_SECONDS)) {
+            setBarsVisible(true);
+            return;
+        }
+        int line = session.loadedLine();
+        int episode = session.loadedEpisode();
+        countdownTitle.setText("下一集 "
+                + lines.get(line).episodes.get(episode + 1).name);
+        countdownSeconds.setText(countdown.remainingSeconds() + " 秒后播放");
+        countdownCard.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(countdownTick);
+        handler.postDelayed(countdownTick, 1000);
+    }
+
+    private final Runnable countdownTick = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed || !countdown.counting()) {
+                return;
+            }
+            if (countdown.tick() == VideoPlaybackLogic.Countdown.State.FIRED) {
+                fireCountdown();
+                return;
+            }
+            countdownSeconds.setText(countdown.remainingSeconds() + " 秒后播放");
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    private void fireCountdown() {
+        handler.removeCallbacks(countdownTick);
+        countdown.reset();
+        if (countdownCard != null) {
+            countdownCard.setVisibility(View.GONE);
+        }
+        playNextEpisode();
+    }
+
+    private void cancelCountdown(boolean showBars) {
+        handler.removeCallbacks(countdownTick);
+        countdown.cancel();
+        if (countdownCard != null) {
+            countdownCard.setVisibility(View.GONE);
+        }
+        if (showBars) {
+            setBarsVisible(true);
+        }
+    }
+
+    private void setSubtitleText(String text) {
+        String value = text == null ? "" : text;
+        if (value.equals(lastSubtitleText)) {
+            return;
+        }
+        lastSubtitleText = value;
+        if (subtitleView == null) {
+            return;
+        }
+        subtitleView.setText(value);
+        subtitleView.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private LinearLayout settingsRow(String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Dimen.dp(this, Design.SPACE_SM), 0,
+                Dimen.dp(this, Design.SPACE_SM));
+        row.setClickable(true);
+        row.setFocusable(true);
+        TextView labelView = Widgets.text(this, label, Design.TEXT_BODY,
+                Design.textPrimary, false);
+        row.addView(labelView, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView valueView = Widgets.text(this, value, Design.TEXT_BODY,
+                Design.textSecondary, false);
+        row.addView(valueView);
+        return row;
+    }
+
+    private void showPlaybackSettings() {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(root);
+        fillPlaybackSettings(root);
+        new GlassDialog.Builder(this)
+                .title("播放设置")
+                .content(scroll)
+                .positive("完成", null)
+                .show();
+    }
+
+    private void fillPlaybackSettings(LinearLayout root) {
+        root.removeAllViews();
+        LinearLayout autoNextRow = settingsRow("自动连播",
+                autoNextEnabled ? "开" : "关");
+        autoNextRow.setOnClickListener(v -> {
+            autoNextEnabled = !autoNextEnabled;
+            Prefs.putBool(this, PREF_AUTO_NEXT, autoNextEnabled);
+            if (!autoNextEnabled) {
+                cancelCountdown(true);
+            }
+            fillPlaybackSettings(root);
+        });
+        root.addView(autoNextRow);
+        LinearLayout qualityRow = settingsRow("清晰度上限",
+                VideoPlaybackLogic.qualityLabel(qualityHeight));
+        qualityRow.setOnClickListener(v -> {
+            qualityHeight = VideoPlaybackLogic.nextQualityHeight(qualityHeight);
+            Prefs.putInt(this, PREF_QUALITY_HEIGHT, qualityHeight);
+            applyQualityHeight();
+            fillPlaybackSettings(root);
+        });
+        root.addView(qualityRow);
+        VideoPlaybackLogic.SkipMemory memory = skipMemory();
+        if (memory.introMs > 0 || memory.outroMs > 0) {
+            LinearLayout clearRow = settingsRow("清除片头片尾记忆", "");
+            clearRow.setOnClickListener(v -> {
+                skipMemoryMap.remove(VideoPlaybackLogic.showKey(siteKey, vodId));
+                Prefs.putString(this, PREF_SKIP_MEMORY,
+                        VideoPlaybackLogic.encodeSkipMemory(skipMemoryMap));
+                fillPlaybackSettings(root);
+            });
+            root.addView(clearRow);
+        }
+        TextView subtitleTitle = Widgets.sectionTitle(this, "字幕");
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        root.addView(subtitleTitle, titleLp);
+        boolean textDisabled = player != null
+                && player.getTrackSelectionParameters().disabledTrackTypes
+                .contains(C.TRACK_TYPE_TEXT);
+        LinearLayout offRow = settingsRow("关闭字幕",
+                externalCues.isEmpty() && textDisabled ? "已选" : "");
+        offRow.setOnClickListener(v -> {
+            externalCues = new ArrayList<>();
+            externalCueEpisodeKey = "";
+            subtitleOffExplicit = true;
+            setSubtitleText("");
+            setTextTrackDisabled(true);
+            fillPlaybackSettings(root);
+        });
+        root.addView(offRow);
+        if (player != null) {
+            for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+                if (group.getType() != C.TRACK_TYPE_TEXT) {
+                    continue;
+                }
+                for (int i = 0; i < group.length; i++) {
+                    if (!group.isTrackSupported(i)) {
+                        continue;
+                    }
+                    androidx.media3.common.Format format = group.getTrackFormat(i);
+                    String label = format.label != null && !format.label.isEmpty()
+                            ? format.label
+                            : format.language != null && !format.language.isEmpty()
+                            ? format.language : "内嵌字幕";
+                    boolean selected = externalCues.isEmpty() && !textDisabled
+                            && group.isTrackSelected(i);
+                    LinearLayout trackRow = settingsRow(label,
+                            selected ? "已选" : "");
+                    final Tracks.Group trackGroup = group;
+                    final int trackIndex = i;
+                    trackRow.setOnClickListener(v -> {
+                        externalCues = new ArrayList<>();
+                        externalCueEpisodeKey = "";
+                        subtitleOffExplicit = false;
+                        setSubtitleText("");
+                        selectTextTrack(trackGroup, trackIndex);
+                        fillPlaybackSettings(root);
+                    });
+                    root.addView(trackRow);
+                }
+            }
+        }
+        LinearLayout importRow = settingsRow("导入外挂字幕",
+                externalCues.isEmpty() ? "" : "已选");
+        importRow.setOnClickListener(v -> pickSubtitleFile());
+        root.addView(importRow);
+        if (!externalCues.isEmpty()) {
+            String offsetLabel = String.format(Locale.US, "%+.1f 秒",
+                    subtitleOffsetMs / 1000f);
+            LinearLayout offsetRow = settingsRow("字幕偏移", offsetLabel);
+            root.addView(offsetRow);
+            LinearLayout offsetButtons = new LinearLayout(this);
+            offsetButtons.setOrientation(LinearLayout.HORIZONTAL);
+            TextView earlier = Widgets.chip(this, "提前 0.5 秒", false);
+            earlier.setOnClickListener(v -> adjustSubtitleOffset(-500, root));
+            offsetButtons.addView(earlier);
+            TextView later = Widgets.chip(this, "延后 0.5 秒", false);
+            LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            laterLp.leftMargin = Dimen.dp(this, Design.SPACE_SM);
+            later.setLayoutParams(laterLp);
+            later.setOnClickListener(v -> adjustSubtitleOffset(500, root));
+            offsetButtons.addView(later);
+            root.addView(offsetButtons);
+        }
+    }
+
+    private void adjustSubtitleOffset(long deltaMs, LinearLayout root) {
+        subtitleOffsetMs = VideoPlaybackLogic.clampSubtitleOffset(
+                subtitleOffsetMs + deltaMs);
+        String key = VideoPlaybackLogic.showKey(siteKey, vodId);
+        subtitleOffsetMap.remove(key);
+        subtitleOffsetMap.put(key, subtitleOffsetMs);
+        Prefs.putString(this, PREF_SUBTITLE_OFFSETS,
+                VideoPlaybackLogic.encodeSubtitleOffsets(subtitleOffsetMap));
+        fillPlaybackSettings(root);
+    }
+
+    private void seekByUser(long targetMs) {
+        if (player == null) {
+            return;
+        }
+        long target = Math.max(0L, targetMs);
+        outroAutoDone = VideoPlaybackLogic.outroDoneAfterUserSeek(
+                target, player.getDuration(), skipMemory().outroMs,
+                outroAutoDone);
+        player.seekTo(target);
+    }
+
+    private void setTextTrackDisabled(boolean disabled) {
+        if (player == null) {
+            return;
+        }
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters()
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build());
+    }
+
+    private void selectTextTrack(Tracks.Group group, int trackIndex) {
+        if (player == null) {
+            return;
+        }
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters()
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(new TrackSelectionOverride(
+                        group.getMediaTrackGroup(), trackIndex))
+                .build());
+    }
+
+    private void pickSubtitleFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/x-subrip", "text/plain", "application/octet-stream"});
+        try {
+            startActivityForResult(intent, REQUEST_SUBTITLE);
+        } catch (Exception e) {
+            showGestureLabel("无法打开文件选择");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SUBTITLE || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+        final android.net.Uri uri = data.getData();
+        final String importEpisodeKey = skipEpisodeKey;
+        App.io().execute(() -> {
+            List<SrtParser.Cue> cues = new ArrayList<>();
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in != null) {
+                    java.io.ByteArrayOutputStream buffer =
+                            new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    int read;
+                    while ((read = in.read(chunk)) > 0
+                            && buffer.size() <= 2 * 1024 * 1024) {
+                        buffer.write(chunk, 0, read);
+                    }
+                    byte[] bytes = buffer.toByteArray();
+                    String content = new String(bytes,
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    if (content.contains("\uFFFD")) {
+                        content = new String(bytes,
+                                java.nio.charset.Charset.forName("GB18030"));
+                    }
+                    cues = SrtParser.parse(content);
+                }
+            } catch (Exception ignored) {
+            }
+            final List<SrtParser.Cue> loaded = cues;
+            App.onMain(() -> {
+                if (destroyed) {
+                    return;
+                }
+                if (loaded.isEmpty()) {
+                    showGestureLabel("字幕解析失败");
+                    return;
+                }
+                if (!importEpisodeKey.equals(skipEpisodeKey)) {
+                    return;
+                }
+                externalCues = loaded;
+                externalCueEpisodeKey = importEpisodeKey;
+                subtitleOffExplicit = false;
+                setTextTrackDisabled(true);
+                showGestureLabel("字幕已导入");
+            });
+        });
     }
 
     private void installGestures() {
@@ -1561,17 +2119,18 @@ public class VideoPlayerActivity extends Activity {
                         if (player == null || videoRoot.getWidth() <= 0) {
                             return true;
                         }
+                        cancelCountdown(false);
                         float x = e.getRawX() / Math.max(1, videoRoot.getWidth());
                         long duration = player.getDuration();
                         if (x < 0.4f) {
-                            player.seekTo(Math.max(0, player.getCurrentPosition() - 10000));
+                            seekByUser(Math.max(0, player.getCurrentPosition() - 10000));
                             showGestureLabel("快退 10 秒");
                         } else if (x > 0.6f) {
                             long target = player.getCurrentPosition() + 10000;
                             if (duration > 0) {
                                 target = Math.min(target, duration);
                             }
-                            player.seekTo(target);
+                            seekByUser(target);
                             showGestureLabel("快进 10 秒");
                         } else {
                             togglePlayPause();
@@ -1707,7 +2266,8 @@ public class VideoPlayerActivity extends Activity {
                 gestureLabel.setVisibility(View.GONE);
             }
             if (dragMode == 1 && dragSeekTargetMs >= 0 && player != null) {
-                player.seekTo(dragSeekTargetMs);
+                cancelCountdown(false);
+                seekByUser(dragSeekTargetMs);
             }
             dragMode = 0;
             dragSeekTargetMs = -1;
@@ -1749,6 +2309,7 @@ public class VideoPlayerActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        cancelCountdown(false);
         if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode()) {
             session.setPagePlayable(false);
             saveProgress(false);
@@ -1775,6 +2336,9 @@ public class VideoPlayerActivity extends Activity {
         super.onPause();
         if (player != null) {
             boolean inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+            if (!inPip) {
+                cancelCountdown(false);
+            }
             session.setPagePlayable(inPip);
             saveProgress(false);
             applyPlayIntent();

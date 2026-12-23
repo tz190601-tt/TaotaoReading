@@ -13,6 +13,10 @@ public abstract class PageView extends FrameLayout {
 
     public void onShown() {}
 
+    public boolean handleBack() {
+        return false;
+    }
+
     public void onInsetsChanged(int topInsetPx, int bottomSpacePx) {
         this.topInset = topInsetPx;
         this.bottomSpace = bottomSpacePx;

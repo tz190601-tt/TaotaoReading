@@ -9,6 +9,9 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import com.taotao.wanxiang.MainActivity;
+import com.taotao.wanxiang.data.BackupLogic;
+import com.taotao.wanxiang.data.BackupStore;
 import com.taotao.wanxiang.data.BookDownloader;
 import com.taotao.wanxiang.data.ContentCache;
 import com.taotao.wanxiang.data.OnlineFallbackFetcher;
@@ -16,6 +19,7 @@ import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
+import com.taotao.wanxiang.util.UiCopy;
 
 public class MinePage extends PageView {
 
@@ -48,20 +52,25 @@ public class MinePage extends PageView {
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
 
         header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         header.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH, Dimen.dp(ctx, Design.HEADER_BOTTOM));
-        header.addView(Widgets.pageTitle(ctx, "我的"));
+        header.addView(Widgets.pageTitle(ctx, "我的"), new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        View actionSlot = new View(ctx);
+        int slot = Dimen.dp(ctx, Design.HEADER_ACTION);
+        header.addView(actionSlot, new LinearLayout.LayoutParams(slot, slot));
         root.addView(header);
 
         LinearLayout records = addGroup(ctx, root, "记录");
-        LinearLayout statsRow = cardRow(ctx, "阅读统计", "");
+        LinearLayout statsRow = cardRow(ctx, Icons.OVERVIEW, "阅读统计", 0xFF3B82C4);
         Widgets.rowValue(ctx, statsRow, "");
         statsRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, ReadingStatsActivity.class)));
         records.addView(statsRow);
-        records.addView(Widgets.insetDivider(ctx));
+        records.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout readRecordRow = cardRow(ctx, "阅读记录", "");
+        LinearLayout readRecordRow = cardRow(ctx, Icons.BOOK_OPEN, "阅读记录", 0xFF2E9E7B);
         Widgets.rowValue(ctx, readRecordRow, "");
         readRecordRow.setOnClickListener(v -> {
             android.content.Intent intent =
@@ -70,9 +79,9 @@ public class MinePage extends PageView {
             ctx.startActivity(intent);
         });
         records.addView(readRecordRow);
-        records.addView(Widgets.insetDivider(ctx));
+        records.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout watchRecordRow = cardRow(ctx, "播放记录", "");
+        LinearLayout watchRecordRow = cardRow(ctx, Icons.TAB_VIDEO, "播放记录", 0xFF8B5CF6);
         Widgets.rowValue(ctx, watchRecordRow, "");
         watchRecordRow.setOnClickListener(v -> {
             android.content.Intent intent =
@@ -83,21 +92,21 @@ public class MinePage extends PageView {
         records.addView(watchRecordRow);
 
         LinearLayout sourceGroup = addGroup(ctx, root, "源管理");
-        LinearLayout bookSourceRow = cardRow(ctx, "书源管理", "");
+        LinearLayout bookSourceRow = cardRow(ctx, Icons.TAB_SHELF, "书源管理", 0xFF2E9E7B);
         Widgets.rowValue(ctx, bookSourceRow, "");
         bookSourceRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, SourcesActivity.class)));
         sourceGroup.addView(bookSourceRow);
-        sourceGroup.addView(Widgets.insetDivider(ctx));
+        sourceGroup.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout videoSourceRow = cardRow(ctx, "影视源管理", "");
+        LinearLayout videoSourceRow = cardRow(ctx, Icons.TAB_VIDEO, "影视源管理", 0xFF8B5CF6);
         Widgets.rowValue(ctx, videoSourceRow, "");
         videoSourceRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, com.taotao.wanxiang.video.VideoSourcesActivity.class)));
         sourceGroup.addView(videoSourceRow);
-        sourceGroup.addView(Widgets.insetDivider(ctx));
+        sourceGroup.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout musicSourceRow = cardRow(ctx, "音乐源管理", "");
+        LinearLayout musicSourceRow = cardRow(ctx, Icons.TAB_MUSIC, "音乐源管理", 0xFFE07B39);
         Widgets.rowValue(ctx, musicSourceRow, "");
         musicSourceRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx,
@@ -105,26 +114,26 @@ public class MinePage extends PageView {
         sourceGroup.addView(musicSourceRow);
 
         LinearLayout appearance = addGroup(ctx, root, "外观");
-        LinearLayout themeRow = cardRow(ctx, "主题", "");
+        LinearLayout themeRow = cardRow(ctx, Icons.SUN, "主题", 0xFFE8A13A);
         themeValue = Widgets.rowValue(ctx, themeRow, Design.currentTheme(ctx).name);
         themeRow.setOnClickListener(v -> ctx.startActivity(
                 new android.content.Intent(ctx, ThemeActivity.class)));
         appearance.addView(themeRow);
-        appearance.addView(Widgets.insetDivider(ctx));
+        appearance.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout nightRow = cardRow(ctx, "夜间模式", "");
+        LinearLayout nightRow = cardRow(ctx, Icons.MOON, "夜间模式", 0xFF5B6ABF);
         nightValue = Widgets.rowValue(ctx, nightRow, nightLabel());
         nightRow.setOnClickListener(v -> chooseNightMode());
         appearance.addView(nightRow);
-        appearance.addView(Widgets.insetDivider(ctx));
+        appearance.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout startPageRow = cardRow(ctx, "启动页", "");
+        LinearLayout startPageRow = cardRow(ctx, Icons.TAB_HOME, "启动页", 0xFF3B82C4);
         startPageValue = Widgets.rowValue(ctx, startPageRow, startPageLabel());
         startPageRow.setOnClickListener(v -> chooseStartPage());
         appearance.addView(startPageRow);
 
         LinearLayout reading = addGroup(ctx, root, "阅读");
-        LinearLayout replaceRow = cardRow(ctx, "净化规则", "");
+        LinearLayout replaceRow = cardRow(ctx, Icons.EDIT, "净化规则", 0xFF2E9E7B);
         Widgets.rowValue(ctx, replaceRow, "");
         replaceRow.setOnClickListener(v -> {
             android.content.Intent intent =
@@ -134,7 +143,7 @@ public class MinePage extends PageView {
         reading.addView(replaceRow);
 
         LinearLayout download = addGroup(ctx, root, "下载");
-        LinearLayout crossRow = cardRow(ctx, "多源交叉校验", "");
+        LinearLayout crossRow = cardRow(ctx, Icons.CHECK, "多源交叉校验", 0xFF3B82C4);
         crossCheckSwitch = Widgets.modernSwitch(ctx);
         crossCheckSwitch.setChecked(Prefs.getBool(ctx, BookDownloader.PREF_KEY_CROSS_CHECK, true));
         crossCheckSwitch.setOnCheckedChangeListener((btn, checked) ->
@@ -142,9 +151,9 @@ public class MinePage extends PageView {
         crossRow.addView(crossCheckSwitch);
         crossRow.setOnClickListener(v -> crossCheckSwitch.toggle());
         download.addView(crossRow);
-        download.addView(Widgets.insetDivider(ctx));
+        download.addView(Widgets.insetDivider(ctx, 66));
 
-        LinearLayout fallbackRow = cardRow(ctx, "在线章节质量兜底", "");
+        LinearLayout fallbackRow = cardRow(ctx, Icons.REFRESH, "在线章节质量兜底", 0xFF2E9E7B);
         onlineFallbackSwitch = Widgets.modernSwitch(ctx);
         onlineFallbackSwitch.setChecked(Prefs.getBool(ctx, OnlineFallbackFetcher.PREF_KEY_ONLINE_FALLBACK, true));
         onlineFallbackSwitch.setOnCheckedChangeListener((btn, checked) ->
@@ -154,13 +163,25 @@ public class MinePage extends PageView {
         download.addView(fallbackRow);
 
         LinearLayout storage = addGroup(ctx, root, "存储");
-        LinearLayout cacheRow = cardRow(ctx, "清除缓存", "");
+        LinearLayout cacheRow = cardRow(ctx, Icons.TRASH, "清除缓存", 0xFFD9534F);
         cacheValue = Widgets.rowValue(ctx, cacheRow, "计算中…");
         cacheRow.setOnClickListener(v -> confirmClearCache());
         storage.addView(cacheRow);
 
+        LinearLayout data = addGroup(ctx, root, "数据");
+        LinearLayout exportRow = cardRow(ctx, Icons.IMPORT_FILE, "导出备份", 0xFF3B82C4);
+        Widgets.rowValue(ctx, exportRow, "");
+        exportRow.setOnClickListener(v -> startBackupExport());
+        data.addView(exportRow);
+        data.addView(Widgets.insetDivider(ctx, 66));
+
+        LinearLayout importRow = cardRow(ctx, Icons.REFRESH, "导入备份", 0xFF2E9E7B);
+        Widgets.rowValue(ctx, importRow, "");
+        importRow.setOnClickListener(v -> startBackupImport());
+        data.addView(importRow);
+
         LinearLayout about = addGroup(ctx, root, "关于");
-        LinearLayout aboutRow = cardRow(ctx, "关于涛涛万象", "");
+        LinearLayout aboutRow = cardRow(ctx, Icons.INFO, "关于涛涛万象", 0xFF7A8699);
         Widgets.rowValue(ctx, aboutRow, versionName());
         aboutRow.setOnClickListener(v -> showAbout());
         about.addView(aboutRow);
@@ -190,18 +211,41 @@ public class MinePage extends PageView {
         return card;
     }
 
-    private LinearLayout cardRow(Context ctx, String title, String subtitle) {
-        LinearLayout row = Widgets.settingRow(ctx, title, subtitle);
+    private LinearLayout cardRow(Context ctx, int iconType, String title) {
+        return cardRow(ctx, iconType, title, Design.accent);
+    }
+
+    private LinearLayout cardRow(Context ctx, int iconType, String title, int color) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 10),
+                Dimen.dp(ctx, Design.SPACE_PAGE), Dimen.dp(ctx, 10));
         row.setBackground(Widgets.pressBg(ctx, android.graphics.Color.TRANSPARENT, 0));
+        row.setClickable(true);
+        int tileColor = android.graphics.Color.argb(Design.dark ? 0x33 : 0x24,
+                android.graphics.Color.red(color),
+                android.graphics.Color.green(color),
+                android.graphics.Color.blue(color));
+        row.addView(Widgets.iconTile(ctx, iconType, color,
+                tileColor, Design.ICON_TILE, 22));
+        TextView label = Widgets.text(ctx, title, Design.TEXT_BODY,
+                Design.textPrimary, false);
+        label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        row.addView(label, labelLp);
         return row;
     }
 
     private TextView sectionLabel(Context ctx, String s) {
 
-        TextView t = Widgets.text(ctx, s, Design.TEXT_META, Design.textSecondary, true);
+        TextView t = Widgets.text(ctx, s, Design.TEXT_SUB, Design.textSecondary, true);
         t.setLetterSpacing(0.06f);
         int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
-        t.setPadding(padH, Dimen.dp(ctx, Design.SPACE_SECTION), padH, Dimen.dp(ctx, Design.SPACE_SM));
+        t.setPadding(padH, Dimen.dp(ctx, 18), padH, Dimen.dp(ctx, Design.SPACE_SM));
         return t;
     }
 
@@ -218,7 +262,8 @@ public class MinePage extends PageView {
         if (getChildAt(0) instanceof ScrollView) {
             ScrollView sv = (ScrollView) getChildAt(0);
             if (sv.getChildAt(0) != null) {
-                sv.getChildAt(0).setPadding(0, 0, 0, bottomSpacePx);
+                sv.getChildAt(0).setPadding(0, 0, 0, bottomSpacePx
+                        + Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
             }
         }
     }
@@ -308,6 +353,126 @@ public class MinePage extends PageView {
                 });
     }
 
+    private void startBackupExport() {
+        Context ctx = getContext();
+        if (!(ctx instanceof Activity)) return;
+        android.content.Intent intent =
+                new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm",
+                java.util.Locale.getDefault()).format(new java.util.Date());
+        intent.putExtra(android.content.Intent.EXTRA_TITLE,
+                "涛涛万象备份-" + stamp + ".json");
+        try {
+            ((Activity) ctx).startActivityForResult(intent,
+                    MainActivity.REQ_BACKUP_EXPORT);
+        } catch (android.content.ActivityNotFoundException e) {
+            Widgets.toastLong(ctx, "这台设备没有文件选择器，无法导出");
+        }
+    }
+
+    private void startBackupImport() {
+        Context ctx = getContext();
+        if (!(ctx instanceof Activity)) return;
+        android.content.Intent intent =
+                new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(android.content.Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/json", "text/plain", "text/*"});
+        try {
+            ((Activity) ctx).startActivityForResult(intent,
+                    MainActivity.REQ_BACKUP_IMPORT);
+        } catch (android.content.ActivityNotFoundException e) {
+            Widgets.toastLong(ctx, "这台设备没有文件选择器，无法导入");
+        }
+    }
+
+    public void handleBackupExportResult(android.net.Uri uri) {
+        if (uri == null) return;
+        Context ctx = getContext();
+        Widgets.toast(ctx, "正在导出备份…");
+        App.io().execute(() -> {
+            try {
+                String json = BackupStore.exportJson(ctx, versionName());
+                try (java.io.OutputStream out =
+                             ctx.getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new Exception("无法写入所选文件");
+                    out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                App.onMain(() -> Widgets.toast(ctx, "备份已导出"));
+            } catch (Exception e) {
+                App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导出", e)));
+            }
+        });
+    }
+
+    public void handleBackupImportResult(android.net.Uri uri) {
+        if (uri == null) return;
+        Context ctx = getContext();
+        Widgets.toast(ctx, "正在读取备份…");
+        App.io().execute(() -> {
+            try {
+                String json = readBackupText(ctx, uri);
+                BackupStore.Preview preview = BackupStore.preview(ctx, json);
+                App.onMain(() -> confirmBackupImport(json, preview));
+            } catch (Exception e) {
+                App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
+            }
+        });
+    }
+
+    private static String readBackupText(Context ctx, android.net.Uri uri)
+            throws Exception {
+        try (java.io.InputStream in = ctx.getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new Exception("无法读取所选文件");
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > BackupLogic.MAX_BYTES) {
+                    throw new Exception("备份文件过大");
+                }
+            }
+            return new String(out.toByteArray(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    private void confirmBackupImport(String json, BackupStore.Preview preview) {
+        Context ctx = getContext();
+        StringBuilder sb = new StringBuilder();
+        if (preview.exportedAt > 0) {
+            sb.append("备份时间：").append(new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    .format(new java.util.Date(preview.exportedAt))).append('\n');
+        }
+        sb.append(preview.summary);
+        new GlassDialog.Builder(ctx)
+                .title("导入备份")
+                .message(sb.toString())
+                .positive("导入", () -> App.io().execute(() -> {
+                    try {
+                        BackupStore.Result result = BackupStore.apply(ctx, json);
+                        App.onMain(() -> {
+                            Widgets.toastLong(ctx, "导入完成：新增 " + result.insert
+                                    + "，更新 " + result.update
+                                    + "，跳过 " + result.skip);
+                            if (ctx instanceof Activity) {
+                                ((Activity) ctx).recreate();
+                            }
+                        });
+                    } catch (Exception e) {
+                        App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
+                    }
+                }))
+                .negative("取消", null)
+                .show();
+    }
+
     private void showAbout() {
         Context ctx = getContext();
         String msg = "涛涛万象 v" + versionName();
@@ -327,6 +492,11 @@ public class MinePage extends PageView {
     private static String formatSize(long bytes) {
         if (bytes <= 0) return "0 KB";
         if (bytes < 1024 * 1024) return Math.max(1, bytes / 1024) + " KB";
-        return String.format(java.util.Locale.getDefault(), "%.1f MB", bytes / 1048576f);
+        if (bytes < 1024L * 1024 * 1024) {
+            return String.format(java.util.Locale.ROOT, "%.1f MB",
+                    bytes / 1048576f);
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f GB",
+                bytes / 1073741824f);
     }
 }

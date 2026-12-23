@@ -40,7 +40,7 @@ public class MusicDao {
     public long upsertTrack(MusicTrack t) {
         SQLiteDatabase db = db();
         long existing = -1;
-        Cursor c = db.rawQuery("SELECT id, liked_at, last_played_at, add_time"
+        Cursor c = db.rawQuery("SELECT id, liked_at, last_played_at, add_time, lyrics_uri"
                 + " FROM music_tracks WHERE source_key=?", new String[]{t.sourceKey});
         try {
             if (c.moveToFirst()) {
@@ -48,6 +48,8 @@ public class MusicDao {
                 if (t.likedAt == 0) t.likedAt = c.getLong(1);
                 if (t.lastPlayedAt == 0) t.lastPlayedAt = c.getLong(2);
                 if (t.addTime == 0) t.addTime = c.getLong(3);
+                if ((t.lyricsUri == null || t.lyricsUri.isEmpty())
+                        && c.getString(4) != null) t.lyricsUri = c.getString(4);
             }
         } finally {
             c.close();
@@ -81,7 +83,7 @@ public class MusicDao {
 
     private long upsertTrackInTx(SQLiteDatabase db, MusicTrack t) {
         long existing = -1;
-        Cursor c = db.rawQuery("SELECT id, liked_at, last_played_at, add_time"
+        Cursor c = db.rawQuery("SELECT id, liked_at, last_played_at, add_time, lyrics_uri"
                 + " FROM music_tracks WHERE source_key=?", new String[]{t.sourceKey});
         try {
             if (c.moveToFirst()) {
@@ -89,6 +91,8 @@ public class MusicDao {
                 if (t.likedAt == 0) t.likedAt = c.getLong(1);
                 if (t.lastPlayedAt == 0) t.lastPlayedAt = c.getLong(2);
                 if (t.addTime == 0) t.addTime = c.getLong(3);
+                if ((t.lyricsUri == null || t.lyricsUri.isEmpty())
+                        && c.getString(4) != null) t.lyricsUri = c.getString(4);
             }
         } finally {
             c.close();
@@ -117,10 +121,16 @@ public class MusicDao {
         v.put("album", t.album);
         v.put("duration_ms", t.durationMs);
         v.put("cover_url", t.coverUrl);
+        v.put("play_url", t.playUrl);
+        v.put("lyrics_url", t.lyricsUrl);
+        v.put("lyrics_uri", t.lyricsUri);
         v.put("liked_at", t.likedAt);
         v.put("last_played_at", t.lastPlayedAt);
         v.put("add_time", t.addTime);
         v.put("available", t.available ? 1 : 0);
+        v.put("rg_present", t.rgPresent ? 1 : 0);
+        v.put("rg_gain_db", t.rgGainDb);
+        v.put("rg_peak", t.rgPeak);
         return v;
     }
 
@@ -137,10 +147,27 @@ public class MusicDao {
         t.album = str(c, "album");
         t.durationMs = c.getLong(c.getColumnIndexOrThrow("duration_ms"));
         t.coverUrl = str(c, "cover_url");
+        t.playUrl = str(c, "play_url");
+        t.lyricsUrl = str(c, "lyrics_url");
+        t.lyricsUri = str(c, "lyrics_uri");
         t.likedAt = c.getLong(c.getColumnIndexOrThrow("liked_at"));
         t.lastPlayedAt = c.getLong(c.getColumnIndexOrThrow("last_played_at"));
         t.addTime = c.getLong(c.getColumnIndexOrThrow("add_time"));
         t.available = c.getInt(c.getColumnIndexOrThrow("available")) != 0;
+        int rgIdx = c.getColumnIndex("rg_present");
+        if (rgIdx >= 0) {
+            t.rgPresent = c.getInt(rgIdx) != 0;
+            t.rgGainDb = c.getDouble(c.getColumnIndexOrThrow("rg_gain_db"));
+            t.rgPeak = c.getDouble(c.getColumnIndexOrThrow("rg_peak"));
+        }
+        int countIdx = c.getColumnIndex("play_count");
+        if (countIdx >= 0) {
+            t.playCount = c.getInt(countIdx);
+        }
+        int offsetIdx = c.getColumnIndex("lyric_offset_ms");
+        if (offsetIdx >= 0) {
+            t.lyricOffsetMs = LyricOffset.clampMs(c.getInt(offsetIdx));
+        }
         return t;
     }
 
@@ -186,6 +213,12 @@ public class MusicDao {
         return out;
     }
 
+    public int clearRecentPlayed() {
+        ContentValues v = new ContentValues();
+        v.put("last_played_at", 0);
+        return db().update("music_tracks", v, "last_played_at>0", null);
+    }
+
     public MusicTrack trackById(long id) {
         Cursor c = db().rawQuery("SELECT * FROM music_tracks WHERE id=?",
                 new String[]{String.valueOf(id)});
@@ -212,9 +245,37 @@ public class MusicDao {
     }
 
     public void markPlayed(long trackId) {
+        db().execSQL("UPDATE music_tracks SET last_played_at=?,"
+                        + " play_count=COALESCE(play_count,0)+1 WHERE id=?",
+                new Object[]{System.currentTimeMillis(), trackId});
+    }
+
+    public List<MusicTrack> listMostPlayed(int limit) {
+        List<MusicTrack> out = new ArrayList<>();
+        Cursor c = db().rawQuery("SELECT * FROM music_tracks"
+                        + " WHERE play_count>0"
+                        + " ORDER BY play_count DESC, last_played_at DESC"
+                        + " LIMIT ?",
+                new String[]{String.valueOf(limit)});
+        try {
+            while (c.moveToNext()) out.add(readTrack(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public int clearPlayCounts() {
         ContentValues v = new ContentValues();
-        v.put("last_played_at", System.currentTimeMillis());
-        db().update("music_tracks", v, "id=?", new String[]{String.valueOf(trackId)});
+        v.put("play_count", 0);
+        return db().update("music_tracks", v, "play_count>0", null);
+    }
+
+    public void setLyricOffset(long trackId, int offsetMs) {
+        ContentValues v = new ContentValues();
+        v.put("lyric_offset_ms", LyricOffset.clampMs(offsetMs));
+        db().update("music_tracks", v, "id=?",
+                new String[]{String.valueOf(trackId)});
     }
 
     public void setAvailable(long trackId, boolean available) {
@@ -300,6 +361,48 @@ public class MusicDao {
         return out;
     }
 
+    public List<MusicTrack> playlistCoverTracks(long playlistId, int limit) {
+        List<MusicTrack> out = new ArrayList<>();
+        Cursor c = db().rawQuery("SELECT t.* FROM music_playlist_items i"
+                + " JOIN music_tracks t ON t.id=i.track_id"
+                + " WHERE i.playlist_id=? ORDER BY i.sort_order, i.track_id"
+                + " LIMIT ?",
+                new String[]{String.valueOf(playlistId),
+                        String.valueOf(Math.max(1, Math.min(24, limit)))});
+        try {
+            while (c.moveToNext()) out.add(readTrack(c));
+        } finally {
+            c.close();
+        }
+        return out;
+    }
+
+    public java.util.Map<Long, List<MusicTrack>> playlistCoverTracksAll(
+            int limitPer) {
+        List<Long> playlistIds = new ArrayList<>();
+        List<MusicTrack> tracks = new ArrayList<>();
+        int limit = Math.max(1, Math.min(24, limitPer));
+        Cursor c = db().rawQuery("SELECT i.playlist_id, t.*"
+                + " FROM music_playlist_items i"
+                + " JOIN music_tracks t ON t.id=i.track_id"
+                + " WHERE (SELECT COUNT(*) FROM music_playlist_items i2"
+                + " WHERE i2.playlist_id=i.playlist_id"
+                + " AND (i2.sort_order<i.sort_order"
+                + " OR (i2.sort_order=i.sort_order"
+                + " AND i2.track_id<i.track_id))) < " + limit
+                + " ORDER BY i.playlist_id, i.sort_order, i.track_id", null);
+        try {
+            int pidIndex = c.getColumnIndex("playlist_id");
+            while (c.moveToNext()) {
+                playlistIds.add(pidIndex >= 0 ? c.getLong(pidIndex) : 0L);
+                tracks.add(readTrack(c));
+            }
+        } finally {
+            c.close();
+        }
+        return MusicLogic.groupPlaylistCovers(playlistIds, tracks, limitPer);
+    }
+
     public void addToPlaylist(long playlistId, long trackId) {
         SQLiteDatabase db = db();
         int next = 0;
@@ -339,6 +442,66 @@ public class MusicDao {
             }
             touchPlaylist(db, playlistId);
             db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public int addTracksToPlaylist(long playlistId, List<Long> trackIds) {
+        SQLiteDatabase db = db();
+        int added = 0;
+        db.beginTransaction();
+        try {
+            int next = 0;
+            Cursor c = db.rawQuery("SELECT COALESCE(MAX(sort_order),-1)+1"
+                    + " FROM music_playlist_items WHERE playlist_id=?",
+                    new String[]{String.valueOf(playlistId)});
+            try {
+                if (c.moveToFirst()) next = c.getInt(0);
+            } finally {
+                c.close();
+            }
+            for (Long trackId : trackIds) {
+                ContentValues v = new ContentValues();
+                v.put("playlist_id", playlistId);
+                v.put("track_id", trackId);
+                v.put("sort_order", next);
+                long row = db.insertWithOnConflict("music_playlist_items", null, v,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+                if (row >= 0) {
+                    added++;
+                    next++;
+                }
+            }
+            touchPlaylist(db, playlistId);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return added;
+    }
+
+    public long createPlaylistWithTracks(String name, List<Long> trackIds) {
+        SQLiteDatabase db = db();
+        db.beginTransaction();
+        try {
+            long now = System.currentTimeMillis();
+            ContentValues v = new ContentValues();
+            v.put("name", name);
+            v.put("add_time", now);
+            v.put("update_time", now);
+            long playlistId = db.insert("music_playlists", null, v);
+            if (playlistId < 0) return -1;
+            for (int i = 0; i < trackIds.size(); i++) {
+                ContentValues item = new ContentValues();
+                item.put("playlist_id", playlistId);
+                item.put("track_id", trackIds.get(i));
+                item.put("sort_order", i);
+                db.insertWithOnConflict("music_playlist_items", null, item,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+            }
+            db.setTransactionSuccessful();
+            return playlistId;
         } finally {
             db.endTransaction();
         }
@@ -461,6 +624,9 @@ public class MusicDao {
                 if (!h.trim().isEmpty()) s.mediaHosts.add(h.trim());
             }
         }
+        s.protocolVersion = c.getInt(c.getColumnIndexOrThrow("protocol_version"));
+        if (s.protocolVersion < 1) s.protocolVersion = 1;
+        s.mapping = MusicMapping.fromJson(str(c, "mapping_json"));
         s.enabled = c.getInt(c.getColumnIndexOrThrow("enabled")) != 0;
         s.sortOrder = c.getInt(c.getColumnIndexOrThrow("sort_order"));
         s.configUrl = str(c, "config_url");
@@ -508,6 +674,8 @@ public class MusicDao {
                 v.put("search", s.search);
                 v.put("play", s.play);
                 v.put("media_hosts", joinHosts(s.mediaHosts));
+                v.put("protocol_version", s.protocolVersion);
+                v.put("mapping_json", s.mapping == null ? "" : s.mapping.toJson());
                 v.put("config_url", configUrl != null && !configUrl.isEmpty()
                         ? configUrl
                         : (existing == null ? "" : existing.configUrl));
@@ -586,6 +754,8 @@ public class MusicDao {
         v.put("search", s.search);
         v.put("play", s.play);
         v.put("media_hosts", joinHosts(s.mediaHosts));
+        v.put("protocol_version", s.protocolVersion);
+        v.put("mapping_json", s.mapping == null ? "" : s.mapping.toJson());
         db().update("music_sources", v, "id=?", new String[]{s.id});
     }
 }

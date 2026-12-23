@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "sources": [{
+    "id": "audius",
+    "name": "Audius",
+    "baseUrl": "https://api.audius.co",
+    "search": "/v1/tracks/search?query={query}&limit=20",
+    "mediaHosts": ["*"],
+    "mapping": {
+      "itemsPath": "data",
+      "id": "id",
+      "title": "title",
+      "artist": "user.name",
+      "duration": "duration",
+      "durationUnit": "s",
+      "coverUrl": "artwork.480x480",
+      "playUrl": "stream.url"
+    }
+  }]
+}

@@ -87,6 +87,12 @@ public final class SourceSwitchHelper {
 
     public static Result switchBook(Context ctx, Book book, List<Chapter> oldChapters,
                                     int oldIndex, SearchBook target) throws Exception {
+        return switchBook(ctx, book, oldChapters, oldIndex, target, null);
+    }
+
+    public static Result switchBook(Context ctx, Book book, List<Chapter> oldChapters,
+                                    int oldIndex, SearchBook target,
+                                    String anchor) throws Exception {
         if (book == null || target == null) {
             throw new Exception("换源参数无效");
         }
@@ -139,6 +145,9 @@ public final class SourceSwitchHelper {
         updated.totalChapters = newChapters.size();
         updated.lastChapterIndex = mapped;
         updated.lastReadOffset = 0;
+        if (anchor != null && !anchor.trim().isEmpty()) {
+            updated.lastReadAnchor = anchor;
+        }
 
         BookDao dao = new BookDao(ctx);
         ensurePersisted(dao.applySourceSwitch(updated, newChapters, mapped, 0));

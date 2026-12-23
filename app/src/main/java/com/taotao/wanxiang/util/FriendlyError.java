@@ -74,7 +74,8 @@ public final class FriendlyError {
         int cut = head.indexOf(": http");
         if (cut < 0) cut = head.indexOf("：http");
         if (cut > 0) head = head.substring(0, cut);
-        if (head.length() > 90) head = head.substring(0, 90) + "…";
+        if (hasJunk(head) || QUERY_PARAMS.matcher(head).find()) head = "";
+        head = TextTruncate.ellipsize(head, 90);
         if ("EMPTY".equals(kind)) {
             return head.isEmpty() ? "源站没返回数据，换个源试试" : head;
         }
@@ -127,6 +128,26 @@ public final class FriendlyError {
         if (httpCode.find()) {
             return "源站拒绝访问（HTTP " + httpCode.group(1) + "），换个源试试";
         }
+        if (name.contains("FileNotFound") || lower.contains("no such file")) {
+            return "文件不存在或已被移动";
+        }
+        if (name.contains("SecurityException") || lower.contains("permission denied")
+                || lower.contains("eacces")) {
+            return "没有访问权限";
+        }
+        if (lower.contains("no space") || lower.contains("enospc")) {
+            return "存储空间不足，请清理后重试";
+        }
+        if (name.contains("JSONException") || name.contains("JsonParse")
+                || lower.contains("malformed json")) {
+            return "数据格式异常，换个文件或源试试";
+        }
+        if (name.contains("ActivityNotFound")) {
+            return "这台设备没有可打开的应用";
+        }
+        if (name.contains("SQLite")) {
+            return "本地数据读写异常，请重试";
+        }
         if (t instanceof IOException) {
             return "网络请求失败，请重试";
         }
@@ -135,6 +156,17 @@ public final class FriendlyError {
 
     private static boolean hasJunk(String t) {
         if (t.contains("Exception") || t.contains("Error:")) {
+            return true;
+        }
+        String lower = t.toLowerCase(Locale.ROOT);
+        if (lower.contains("cookie:") || lower.contains("cookie=")
+                || lower.contains("authorization:")
+                || lower.contains("authorization=")
+                || lower.contains("bearer ")
+                || lower.contains("password=") || lower.contains("passwd=")
+                || lower.contains("secret=") || lower.contains("token=")
+                || lower.contains("access_token")
+                || lower.contains("refresh_token")) {
             return true;
         }
         return CLASS_NAME_LIKE.matcher(t).find()
@@ -165,7 +197,6 @@ public final class FriendlyError {
         if (QUERY_PARAMS.matcher(t).find() || STACK_LINE.matcher(t).find()) {
             return null;
         }
-        return t.length() > MAX_BUSINESS_LEN
-                ? t.substring(0, MAX_BUSINESS_LEN) + "…" : t;
+        return TextTruncate.ellipsize(t, MAX_BUSINESS_LEN);
     }
 }

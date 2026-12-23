@@ -243,6 +243,11 @@ public final class GlassDialog {
             }
 
             int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            android.app.Activity host = findActivity(ctx);
+            if (host != null && host.getWindow() != null
+                    && host.getWindow().getDecorView().getWidth() > 0) {
+                screenW = host.getWindow().getDecorView().getWidth();
+            }
             FrameLayout.LayoutParams plp;
             if (bottomSheet) {
                 plp = new FrameLayout.LayoutParams(

@@ -29,12 +29,14 @@ import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Icons;
 import com.taotao.wanxiang.ui.PageView;
+import com.taotao.wanxiang.ui.PaneLayout;
 import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -74,6 +76,11 @@ public class VideoHomePage extends PageView {
     private EditText searchInput;
     private LinearLayout favoriteSection;
     private LinearLayout favoriteRow;
+    private LinearLayout favoriteGroupRow;
+    private final List<WatchEntry> allFavorites = new ArrayList<>();
+    private java.util.Map<String, String> favoriteGroups =
+            new java.util.LinkedHashMap<>();
+    private String selectedFavoriteGroup = FavoriteGroups.ALL;
     private LinearLayout parentRow;
     private LinearLayout leafRow;
     private GridView grid;
@@ -81,6 +88,19 @@ public class VideoHomePage extends PageView {
     private FrameLayout stateView;
     private LinearLayout contentRoot;
     private int imeBottomPx;
+    private PaneLayout paneLayout;
+    private LinearLayout paneRoot;
+    private VideoPosterView panePoster;
+    private TextView paneEmpty;
+    private TextView paneTitle;
+    private TextView paneMeta;
+    private TextView paneContent;
+    private TextView panePlayBtn;
+    private TextView paneDetailBtn;
+    private String paneSiteKey = "";
+    private VodItem paneItem;
+    private boolean paneDetailLoaded;
+    private int paneGeneration;
 
     public VideoHomePage(Context context) {
         super(context);
@@ -91,7 +111,6 @@ public class VideoHomePage extends PageView {
     private void buildUi(Context ctx) {
         contentRoot = new LinearLayout(ctx);
         contentRoot.setOrientation(LinearLayout.VERTICAL);
-        addView(contentRoot, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -113,7 +132,9 @@ public class VideoHomePage extends PageView {
         header.addView(siteChip);
         View spacer = new View(ctx);
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        header.addView(iconButton(ctx, Icons.SEARCH, v -> toggleSearch(true)));
+        ImageView searchButton = Widgets.headerAction(ctx, Icons.SEARCH, "搜索");
+        searchButton.setOnClickListener(v -> toggleSearch(true));
+        header.addView(searchButton);
         contentRoot.addView(header);
 
         searchBar = new LinearLayout(ctx);
@@ -160,6 +181,8 @@ public class VideoHomePage extends PageView {
 
         favoriteSection = buildStripSection(ctx, "我的收藏");
         favoriteRow = stripRowOf(favoriteSection);
+        favoriteGroupRow = chipRow(ctx);
+        favoriteSection.addView(wrapScroll(ctx, favoriteGroupRow), 1);
         contentRoot.addView(favoriteSection);
 
         parentRow = chipRow(ctx);
@@ -187,7 +210,11 @@ public class VideoHomePage extends PageView {
             }
             VodItem item = items.get(position);
             VideoItemCache.put(currentSite.siteKey(), item);
-            openDetail(currentSite.siteKey(), item);
+            if (paneLayout != null && paneLayout.isTwoPane()) {
+                selectVideo(currentSite.siteKey(), item);
+            } else {
+                openDetail(currentSite.siteKey(), item);
+            }
         });
         grid.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override
@@ -227,6 +254,170 @@ public class VideoHomePage extends PageView {
                 applyContentPadding();
             }
             return insets;
+        });
+        paneLayout = new PaneLayout(ctx, contentRoot, buildDetailPane(ctx));
+        paneLayout.setOnTwoPaneChanged(() -> {
+            if (paneLayout.isTwoPane() && paneItem != null
+                    && !paneDetailLoaded) {
+                loadPaneDetail();
+            }
+        });
+        addView(paneLayout, new LayoutParams(LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT));
+        restorePaneSelection();
+    }
+
+    private View buildDetailPane(Context ctx) {
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setClipToPadding(false);
+        paneRoot = new LinearLayout(ctx);
+        paneRoot.setOrientation(LinearLayout.VERTICAL);
+        int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
+        paneRoot.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH,
+                Dimen.dp(ctx, Design.SPACE_SECTION));
+        scroll.addView(paneRoot, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        paneEmpty = Widgets.text(ctx, "选择一部影片", Design.TEXT_BODY,
+                Design.textSecondary, false);
+        paneEmpty.setGravity(Gravity.CENTER);
+        paneRoot.addView(paneEmpty);
+        panePoster = new VideoPosterView(ctx);
+        LinearLayout.LayoutParams posterLp = new LinearLayout.LayoutParams(
+                Dimen.dp(ctx, 180), Dimen.dp(ctx, 240));
+        posterLp.gravity = Gravity.CENTER_HORIZONTAL;
+        paneRoot.addView(panePoster, posterLp);
+        paneTitle = Widgets.text(ctx, "", Design.TEXT_HEADING,
+                Design.textPrimary, true);
+        paneTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneTitle, titleLp);
+        paneMeta = Widgets.text(ctx, "", Design.TEXT_SUB,
+                Design.textSecondary, false);
+        paneMeta.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
+        paneRoot.addView(paneMeta, metaLp);
+        paneContent = Widgets.text(ctx, "", Design.TEXT_BODY,
+                Design.textSecondary, false);
+        LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        contentLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneContent, contentLp);
+        panePlayBtn = Widgets.primaryButton(ctx, "播放");
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        playLp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
+        panePlayBtn.setLayoutParams(playLp);
+        panePlayBtn.setOnClickListener(v -> {
+            if (paneItem != null) openPlayer(paneSiteKey, paneItem.id);
+        });
+        paneRoot.addView(panePlayBtn);
+        paneDetailBtn = Widgets.ghostButton(ctx, "详情");
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        detailLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        paneDetailBtn.setLayoutParams(detailLp);
+        paneDetailBtn.setOnClickListener(v -> {
+            if (paneItem != null) openDetail(paneSiteKey, paneItem);
+        });
+        paneRoot.addView(paneDetailBtn);
+        refreshDetailPane();
+        return scroll;
+    }
+
+    private void selectVideo(String siteKey, VodItem item) {
+        if (siteKey == null || item == null) return;
+        paneSiteKey = siteKey;
+        paneItem = item;
+        paneDetailLoaded = false;
+        Prefs.putString(getContext(), "video_pane_site", siteKey);
+        Prefs.putString(getContext(), "video_pane_id", item.id);
+        Prefs.putString(getContext(), "video_pane_name", item.name);
+        Prefs.putString(getContext(), "video_pane_pic", item.pic);
+        refreshDetailPane();
+        loadPaneDetail();
+    }
+
+    private void restorePaneSelection() {
+        String siteKey = Prefs.getString(getContext(), "video_pane_site", "");
+        String vodId = Prefs.getString(getContext(), "video_pane_id", "");
+        if (siteKey == null || siteKey.isEmpty()
+                || vodId == null || vodId.isEmpty()) {
+            return;
+        }
+        VodItem item = new VodItem();
+        item.id = vodId;
+        item.name = Prefs.getString(getContext(), "video_pane_name", "");
+        item.pic = Prefs.getString(getContext(), "video_pane_pic", "");
+        paneSiteKey = siteKey;
+        paneItem = item;
+        paneDetailLoaded = false;
+        refreshDetailPane();
+    }
+
+    private void refreshDetailPane() {
+        if (paneRoot == null) return;
+        boolean has = paneItem != null;
+        paneEmpty.setVisibility(has ? GONE : VISIBLE);
+        panePoster.setVisibility(has ? VISIBLE : GONE);
+        paneTitle.setVisibility(has ? VISIBLE : GONE);
+        paneMeta.setVisibility(has ? VISIBLE : GONE);
+        paneContent.setVisibility(has ? VISIBLE : GONE);
+        panePlayBtn.setVisibility(has ? VISIBLE : GONE);
+        paneDetailBtn.setVisibility(has ? VISIBLE : GONE);
+        if (!has) return;
+        panePoster.setPoster(paneItem.pic, paneItem.name);
+        paneTitle.setText(paneItem.name == null ? "" : paneItem.name);
+        String meta = paneItem.metaLine();
+        if (paneItem.remarks != null && !paneItem.remarks.isEmpty()) {
+            meta = meta.isEmpty() ? paneItem.remarks
+                    : meta + " · " + paneItem.remarks;
+        }
+        paneMeta.setText(meta);
+        paneMeta.setVisibility(meta.isEmpty() ? GONE : VISIBLE);
+        StringBuilder body = new StringBuilder();
+        if (paneItem.actor != null && !paneItem.actor.trim().isEmpty()) {
+            body.append(paneItem.actor.trim());
+        }
+        if (paneItem.content != null && !paneItem.content.trim().isEmpty()) {
+            if (body.length() > 0) body.append("\n\n");
+            body.append(paneItem.content.trim());
+        }
+        paneContent.setText(body.toString());
+        paneContent.setVisibility(body.length() == 0 ? GONE : VISIBLE);
+    }
+
+    private void loadPaneDetail() {
+        if (paneItem == null || paneSiteKey.isEmpty()) return;
+        final int generation = ++paneGeneration;
+        final String siteKey = paneSiteKey;
+        final String vodId = paneItem.id;
+        App.io().execute(() -> {
+            VideoSite site = repository.dao().getSite(siteKey);
+            if (site == null) return;
+            try {
+                VodItem detail = repository.client().detail(site, vodId);
+                App.onMain(() -> {
+                    if (generation != paneGeneration || paneItem == null
+                            || !vodId.equals(paneItem.id)) {
+                        return;
+                    }
+                    paneItem = detail;
+                    paneDetailLoaded = true;
+                    VideoItemCache.put(siteKey, detail);
+                    refreshDetailPane();
+                });
+            } catch (Exception ignored) {
+            }
         });
     }
 
@@ -273,19 +464,6 @@ public class VideoHomePage extends PageView {
         return scroll;
     }
 
-    private View iconButton(Context ctx, int icon, View.OnClickListener listener) {
-        ImageView iv = new ImageView(ctx);
-        iv.setImageDrawable(Icons.of(ctx, icon, Design.textPrimary, 24));
-        iv.setContentDescription("搜索");
-        int size = Dimen.dp(ctx, 40);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        iv.setPadding(Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8), Dimen.dp(ctx, 8));
-        iv.setBackground(Widgets.glassPillBg(ctx));
-        iv.setClickable(true);
-        iv.setFocusable(true);
-        iv.setOnClickListener(listener);
-        return iv;
-    }
 
     @Override
     public void onShown() {
@@ -325,7 +503,14 @@ public class VideoHomePage extends PageView {
     }
 
     private void applyContentPadding() {
-        contentRoot.setPadding(0, topInset, 0, bottomSpace + imeBottomPx);
+        contentRoot.setPadding(0, topInset, 0, bottomSpace + imeBottomPx
+                + Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
+        if (paneRoot != null) {
+            paneRoot.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
+                    topInset + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE),
+                    bottomSpace + imeBottomPx);
+        }
     }
 
     private void reloadSites(List<VideoSite> fresh) {
@@ -429,7 +614,7 @@ public class VideoHomePage extends PageView {
                     adapter.notifyDataSetChanged();
                     hideState();
                     if (items.isEmpty()) {
-                        showEmpty("暂无内容", "");
+                        showEmpty("还没有内容", null);
                     }
                 });
             } catch (VideoException e) {
@@ -445,7 +630,7 @@ public class VideoHomePage extends PageView {
                     if (gen == loadGeneration && site == currentSite) {
                         loading = false;
                         showError(new VideoException(VideoException.Kind.NETWORK,
-                                e.getMessage() == null ? "加载失败" : e.getMessage()));
+                                UiCopy.fail("加载", e)));
                     }
                 });
             }
@@ -487,7 +672,7 @@ public class VideoHomePage extends PageView {
                     adapter.notifyDataSetChanged();
                     hideState();
                     if (items.isEmpty()) {
-                        showEmpty("暂无内容", "");
+                        showEmpty("还没有内容", null);
                     }
                 });
             } catch (VideoException e) {
@@ -498,7 +683,7 @@ public class VideoHomePage extends PageView {
                     loading = false;
                     if (append && !items.isEmpty()) {
                         Widgets.toast(getContext(),
-                                e.getMessage() == null ? "加载失败" : e.getMessage());
+                                UiCopy.fail("加载", e));
                     } else {
                         showError(e);
                     }
@@ -595,7 +780,7 @@ public class VideoHomePage extends PageView {
             return;
         }
         if (currentSite == null) {
-            Widgets.toast(getContext(), "暂无可用站点");
+            Widgets.toast(getContext(), "还没有可用站点");
             return;
         }
         if (!currentSite.searchable || currentSite.searchSupported == 0) {
@@ -640,7 +825,7 @@ public class VideoHomePage extends PageView {
                     adapter.notifyDataSetChanged();
                     hideState();
                     if (items.isEmpty()) {
-                        showEmpty("没有找到相关影片", "");
+                        showEmpty("没有找到相关影片", "换个关键词试试");
                     }
                 });
             } catch (VideoException e) {
@@ -658,7 +843,7 @@ public class VideoHomePage extends PageView {
                         toggleSearch(false);
                     } else if (append && !items.isEmpty()) {
                         Widgets.toast(getContext(),
-                                e.getMessage() == null ? "加载失败" : e.getMessage());
+                                UiCopy.fail("加载", e));
                     } else {
                         showError(e);
                     }
@@ -670,10 +855,129 @@ public class VideoHomePage extends PageView {
     private void refreshStrips() {
         App.io().execute(() -> {
             List<WatchEntry> favorites = repository.dao().listFavorites();
+            java.util.Map<String, String> groups = FavoriteGroups.parse(
+                    Prefs.getString(getContext(), FavoriteGroups.PREF_KEY, ""));
             App.onMain(() -> {
-                fillStrip(favoriteSection, favoriteRow, favorites, false);
+                allFavorites.clear();
+                allFavorites.addAll(favorites);
+                favoriteGroups = groups;
+                renderFavorites();
             });
         });
+    }
+
+    private void renderFavorites() {
+        List<String> names = FavoriteGroups.groupNames(favoriteGroups);
+        if (!FavoriteGroups.ALL.equals(selectedFavoriteGroup)
+                && !FavoriteGroups.UNGROUPED.equals(selectedFavoriteGroup)
+                && !names.contains(selectedFavoriteGroup)) {
+            selectedFavoriteGroup = FavoriteGroups.ALL;
+        }
+        favoriteGroupRow.removeAllViews();
+        boolean showGroups = !names.isEmpty() && !allFavorites.isEmpty();
+        favoriteGroupRow.setVisibility(showGroups ? VISIBLE : GONE);
+        if (showGroups) {
+            addChip(favoriteGroupRow, FavoriteGroups.ALL,
+                    FavoriteGroups.ALL.equals(selectedFavoriteGroup), v -> {
+                        selectedFavoriteGroup = FavoriteGroups.ALL;
+                        renderFavorites();
+                    });
+            for (String name : names) {
+                addChip(favoriteGroupRow, name, name.equals(selectedFavoriteGroup), v -> {
+                    selectedFavoriteGroup = name;
+                    renderFavorites();
+                });
+            }
+            boolean hasUngrouped = false;
+            for (WatchEntry e : allFavorites) {
+                if (FavoriteGroups.groupOf(favoriteGroups, e.siteKey, e.vodId).isEmpty()) {
+                    hasUngrouped = true;
+                    break;
+                }
+            }
+            if (hasUngrouped) {
+                addChip(favoriteGroupRow, FavoriteGroups.UNGROUPED,
+                        FavoriteGroups.UNGROUPED.equals(selectedFavoriteGroup), v -> {
+                            selectedFavoriteGroup = FavoriteGroups.UNGROUPED;
+                            renderFavorites();
+                        });
+            }
+        }
+        List<WatchEntry> shown = new ArrayList<>();
+        for (WatchEntry e : allFavorites) {
+            if (FavoriteGroups.matches(selectedFavoriteGroup,
+                    FavoriteGroups.groupOf(favoriteGroups, e.siteKey, e.vodId))) {
+                shown.add(e);
+            }
+        }
+        fillStrip(favoriteSection, favoriteRow, shown, false);
+        if (!allFavorites.isEmpty()) {
+            favoriteSection.setVisibility(VISIBLE);
+        }
+    }
+
+    private void showFavoriteGroupDialog(WatchEntry entry) {
+        Context ctx = getContext();
+        List<String> names = FavoriteGroups.groupNames(favoriteGroups);
+        List<String> items = new ArrayList<>();
+        items.add(FavoriteGroups.UNGROUPED);
+        items.addAll(names);
+        items.add("新建分组");
+        new GlassDialog.Builder(ctx)
+                .title("移入分组")
+                .items(items.toArray(new String[0]), which -> {
+                    if (which == items.size() - 1) {
+                        showNewFavoriteGroupDialog(entry);
+                    } else {
+                        assignFavoriteGroup(entry,
+                                which == 0 ? "" : names.get(which - 1));
+                    }
+                })
+                .show();
+    }
+
+    private void showNewFavoriteGroupDialog(WatchEntry entry) {
+        Context ctx = getContext();
+        EditText input = new EditText(ctx);
+        input.setHint("分组名");
+        input.setSingleLine(true);
+        input.setTextSize(Design.TEXT_BODY);
+        input.setTextColor(Design.textPrimary);
+        input.setHintTextColor(Design.textTertiary);
+        input.setBackground(Widgets.roundedBg(Design.surfaceAlt,
+                Design.RADIUS_BUTTON, ctx));
+        int pad = Dimen.dp(ctx, Design.SPACE_ITEM);
+        input.setPadding(pad, pad, pad, pad);
+        new GlassDialog.Builder(ctx)
+                .title("新建分组")
+                .content(input)
+                .negative("取消", null)
+                .positive("保存", () -> {
+                    String name = FavoriteGroups.cleanName(
+                            input.getText() == null ? "" : input.getText().toString());
+                    if (name.isEmpty()) {
+                        Widgets.toast(ctx, "分组名无效");
+                        return;
+                    }
+                    if (!FavoriteGroups.canAddGroup(favoriteGroups, name)) {
+                        Widgets.toast(ctx, "分组已达上限");
+                        return;
+                    }
+                    assignFavoriteGroup(entry, name);
+                })
+                .show();
+    }
+
+    private void assignFavoriteGroup(WatchEntry entry, String group) {
+        String key = FavoriteGroups.keyOf(entry.siteKey, entry.vodId);
+        if (group == null || group.isEmpty()) {
+            favoriteGroups.remove(key);
+        } else {
+            favoriteGroups.put(key, group);
+        }
+        Prefs.putString(getContext(), FavoriteGroups.PREF_KEY,
+                FavoriteGroups.encode(favoriteGroups));
+        renderFavorites();
     }
 
     private void fillStrip(LinearLayout section, LinearLayout row,
@@ -723,14 +1027,22 @@ public class VideoHomePage extends PageView {
             }
             card.setClickable(true);
             card.setFocusable(true);
+            if (!history) {
+                card.setOnLongClickListener(v -> {
+                    showFavoriteGroupDialog(entry);
+                    return true;
+                });
+            }
             card.setOnClickListener(v -> {
-                if (history) {
+                VodItem item = new VodItem();
+                item.id = entry.vodId;
+                item.name = entry.name;
+                item.pic = entry.pic;
+                if (paneLayout != null && paneLayout.isTwoPane()) {
+                    selectVideo(entry.siteKey, item);
+                } else if (history) {
                     openPlayer(entry.siteKey, entry.vodId);
                 } else {
-                    VodItem item = new VodItem();
-                    item.id = entry.vodId;
-                    item.name = entry.name;
-                    item.pic = entry.pic;
                     openDetail(entry.siteKey, item);
                 }
             });
@@ -848,7 +1160,7 @@ public class VideoHomePage extends PageView {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.addView(Widgets.emptyState(getContext(), Icons.TAB_VIDEO, "暂无可用站点", ""));
+        box.addView(Widgets.emptyState(getContext(), Icons.TAB_VIDEO, "还没有可用站点", null));
         TextView importBtn = Widgets.primaryButton(getContext(), "导入影视源");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -871,7 +1183,7 @@ public class VideoHomePage extends PageView {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.addView(Widgets.emptyState(getContext(), Icons.INFO, "加载失败", e.getMessage()));
+        box.addView(Widgets.emptyState(getContext(), Icons.INFO, "加载失败", com.taotao.wanxiang.util.FriendlyError.of(e)));
         TextView retry = Widgets.primaryButton(getContext(), "重试");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -939,7 +1251,9 @@ public class VideoHomePage extends PageView {
                 cell.addView(poster, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
-                name = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textPrimary, false);
+                name = Widgets.text(ctx, "", Design.TEXT_SUB, Design.textPrimary, true);
+                name.setIncludeFontPadding(false);
+                name.setLineSpacing(0f, 1.15f);
                 name.setMinLines(2);
                 name.setMaxLines(2);
                 name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -949,10 +1263,15 @@ public class VideoHomePage extends PageView {
                 nameLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
                 cell.addView(name, nameLp);
                 meta = Widgets.text(ctx, "", Design.TEXT_CAPTION, Design.textTertiary, false);
+                meta.setIncludeFontPadding(false);
                 meta.setMinLines(1);
                 meta.setSingleLine(true);
                 meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                cell.addView(meta);
+                LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                metaLp.topMargin = Dimen.dp(ctx, 3);
+                cell.addView(meta, metaLp);
             }
             poster.setPoster(item.pic, item.name);
             name.setText(item.name);

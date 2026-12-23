@@ -16,10 +16,18 @@ public class MusicTrack {
     public String album = "";
     public long durationMs;
     public String coverUrl = "";
+    public String playUrl = "";
+    public String lyricsUrl = "";
+    public String lyricsUri = "";
     public long likedAt;
     public long lastPlayedAt;
     public long addTime;
     public boolean available = true;
+    public boolean rgPresent;
+    public double rgGainDb;
+    public double rgPeak;
+    public int playCount;
+    public int lyricOffsetMs;
 
     public boolean isOnline() {
         return kind == KIND_ONLINE;
@@ -46,10 +54,18 @@ public class MusicTrack {
         t.album = album;
         t.durationMs = durationMs;
         t.coverUrl = coverUrl;
+        t.playUrl = playUrl;
+        t.lyricsUrl = lyricsUrl;
+        t.lyricsUri = lyricsUri;
         t.likedAt = likedAt;
         t.lastPlayedAt = lastPlayedAt;
         t.addTime = addTime;
         t.available = available;
+        t.rgPresent = rgPresent;
+        t.rgGainDb = rgGainDb;
+        t.rgPeak = rgPeak;
+        t.playCount = playCount;
+        t.lyricOffsetMs = lyricOffsetMs;
         return t;
     }
 }

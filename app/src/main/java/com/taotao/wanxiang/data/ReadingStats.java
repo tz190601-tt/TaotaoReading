@@ -276,6 +276,62 @@ public final class ReadingStats {
         return out;
     }
 
+    public static long lastWeekSeconds(List<Segment> segments, long today) {
+        long monday = mondayOf(today) - 7;
+        long sum = 0;
+        for (Map.Entry<Long, Long> e : readingSecondsByDay(segments).entrySet()) {
+            if (e.getKey() >= monday && e.getKey() <= monday + 6) {
+                sum += e.getValue();
+            }
+        }
+        return sum;
+    }
+
+    public static int weekDeltaPercent(long weekSeconds, long lastWeekSeconds) {
+        if (lastWeekSeconds <= 0) {
+            return weekSeconds > 0 ? Integer.MAX_VALUE : 0;
+        }
+        return (int) Math.round((weekSeconds - lastWeekSeconds) * 100.0 / lastWeekSeconds);
+    }
+
+    public static int activeDaysInWeek(List<Segment> segments, long today) {
+        long monday = mondayOf(today);
+        int days = 0;
+        for (Map.Entry<Long, Long> e : readingSecondsByDay(segments).entrySet()) {
+            if (e.getKey() >= monday && e.getKey() <= monday + 6
+                    && e.getValue() >= STREAK_MIN_SECONDS) {
+                days++;
+            }
+        }
+        return days;
+    }
+
+    public static long dailyAverageSeconds(List<Segment> segments, long today, int windowDays) {
+        int window = Math.max(1, Math.min(90, windowDays));
+        long sum = 0;
+        for (Map.Entry<Long, Long> e : readingSecondsByDay(segments).entrySet()) {
+            if (e.getKey() > today - window && e.getKey() <= today) {
+                sum += e.getValue();
+            }
+        }
+        return sum / window;
+    }
+
+    public static long etaSeconds(long bookSeconds, int chaptersRead, int chaptersTotal) {
+        if (bookSeconds < 600 || chaptersRead <= 0 || chaptersTotal <= chaptersRead) {
+            return -1;
+        }
+        double perChapter = (double) bookSeconds / chaptersRead;
+        return Math.round(perChapter * (chaptersTotal - chaptersRead));
+    }
+
+    public static int etaDays(long etaSeconds, long dailyAverageSeconds) {
+        if (etaSeconds <= 0 || dailyAverageSeconds < 60) {
+            return -1;
+        }
+        return Math.max(1, (int) Math.ceil((double) etaSeconds / dailyAverageSeconds));
+    }
+
     public static long bookSeconds(List<Segment> segments, String bookKey) {
         long sum = 0;
         if (segments == null || bookKey == null) {

@@ -47,6 +47,7 @@ public class RecordsActivity extends Activity {
     private final List<WatchEntry> watchItems = new ArrayList<>();
     private final Set<String> comicSourceUrls = new HashSet<>();
     private LinearLayout header;
+    private TextView clearAllBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -118,6 +119,21 @@ public class RecordsActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         titleLp.leftMargin = Dimen.dp(this, Design.SPACE_ITEM);
         header.addView(title, titleLp);
+        View headerSpacer = new View(this);
+        header.addView(headerSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        clearAllBtn = Widgets.ghostButton(this, "清空");
+        clearAllBtn.setVisibility(kind == KIND_WATCH ? View.VISIBLE : View.GONE);
+        clearAllBtn.setOnClickListener(v -> GlassDialog.confirmDanger(this, "清空播放记录",
+                "确定要清空全部播放记录吗？收藏不受影响。", "清空", () -> {
+                    App.io().execute(() -> {
+                        new VideoDao(this).clearHistory();
+                        App.onMain(() -> {
+                            Widgets.toast(this, "已清空播放记录");
+                            reload();
+                        });
+                    });
+                }));
+        header.addView(clearAllBtn);
         content.addView(header);
 
         FrameLayout body = new FrameLayout(this);
@@ -179,6 +195,9 @@ public class RecordsActivity extends Activity {
                     watchItems.clear();
                     watchItems.addAll(list);
                     adapter.notifyDataSetChanged();
+                    if (clearAllBtn != null) {
+                        clearAllBtn.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+                    }
                     emptyView.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
                     listView.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
                 });
@@ -195,7 +214,7 @@ public class RecordsActivity extends Activity {
                     try {
                         SourceDao.SourceRow row = sdao.getByUrl(b.sourceUrl);
                         if (row != null && row.rawJson != null
-                                && BookSource.parse(row.rawJson).isComic()) {
+                                && BookSource.isComicCached(row.url, row.rawJson)) {
                             comics.add(b.sourceUrl);
                         }
                     } catch (Exception ignored) {

@@ -132,7 +132,11 @@ public final class TxtImporter {
 
         BookDao dao = new BookDao(app);
         Book book = new Book();
-        book.name = stripExtension(displayName);
+        TxtMeta.Result meta = TxtMeta.parse(displayName,
+                text.length() > 4000 ? text.substring(0, 4000) : text);
+        book.name = meta.name;
+        book.author = meta.author;
+        book.intro = meta.intro;
         book.type = 0;
         book.localKind = Book.LOCAL_KIND_TXT;
         book.charset = decoded.charsetName;
@@ -227,15 +231,4 @@ public final class TxtImporter {
         }
     }
 
-    private static String stripExtension(String displayName) {
-        if (displayName == null || displayName.trim().length() == 0) {
-            return "未命名书籍";
-        }
-        String name = displayName.trim();
-        int dot = name.lastIndexOf('.');
-        if (dot > 0) {
-            name = name.substring(0, dot);
-        }
-        return name.length() == 0 ? "未命名书籍" : name;
-    }
 }

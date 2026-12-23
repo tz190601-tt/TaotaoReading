@@ -21,7 +21,10 @@ public class ProgressRingView extends View {
         strokePx = Dimen.dp(ctx, strokeDp);
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(strokePx);
-        trackPaint.setColor(Design.surfaceAlt);
+        trackPaint.setColor(android.graphics.Color.argb(Design.dark ? 0x55 : 0x40,
+                android.graphics.Color.red(Design.accent),
+                android.graphics.Color.green(Design.accent),
+                android.graphics.Color.blue(Design.accent)));
         progressPaint.setStyle(Paint.Style.STROKE);
         progressPaint.setStrokeWidth(strokePx);
         progressPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -42,6 +45,14 @@ public class ProgressRingView extends View {
         super.onDraw(canvas);
         float inset = strokePx / 2f + 1f;
         arcRect.set(inset, inset, getWidth() - inset, getHeight() - inset);
+        Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fillPaint.setStyle(Paint.Style.FILL);
+        fillPaint.setColor(android.graphics.Color.argb(Design.dark ? 0x22 : 0x18,
+                android.graphics.Color.red(Design.accent),
+                android.graphics.Color.green(Design.accent),
+                android.graphics.Color.blue(Design.accent)));
+        canvas.drawCircle(getWidth() / 2f, getHeight() / 2f,
+                Math.min(getWidth(), getHeight()) / 2f - inset, fillPaint);
         canvas.drawArc(arcRect, 0f, 360f, false, trackPaint);
         if (ratio > 0f) {
             canvas.drawArc(arcRect, -90f, 360f * ratio, false, progressPaint);

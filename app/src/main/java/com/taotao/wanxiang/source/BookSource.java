@@ -19,6 +19,59 @@ public class BookSource {
         return bookSourceType == 2;
     }
 
+    static final int COMIC_CACHE_MAX = 256;
+    private static final Map<String, long[]> COMIC_CACHE =
+            new LinkedHashMap<String, long[]>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, long[]> eldest) {
+                    return size() > COMIC_CACHE_MAX;
+                }
+            };
+    private static int comicParseCount;
+
+    public static boolean isComicCached(String url, String rawJson) {
+        if (rawJson == null || rawJson.trim().isEmpty()) return false;
+        String key = url == null ? "" : url.trim();
+        long fingerprint = ((long) rawJson.length() << 32)
+                ^ (rawJson.hashCode() & 0xFFFFFFFFL);
+        if (!key.isEmpty()) {
+            synchronized (COMIC_CACHE) {
+                long[] hit = COMIC_CACHE.get(key);
+                if (hit != null && hit[0] == fingerprint) {
+                    return hit[1] != 0;
+                }
+            }
+        }
+        boolean comic = parse(rawJson).isComic();
+        synchronized (COMIC_CACHE) {
+            comicParseCount++;
+            if (!key.isEmpty()) {
+                COMIC_CACHE.put(key, new long[]{fingerprint, comic ? 1 : 0});
+            }
+        }
+        return comic;
+    }
+
+    static int comicCacheSize() {
+        synchronized (COMIC_CACHE) {
+            return COMIC_CACHE.size();
+        }
+    }
+
+    static int comicParseCount() {
+        synchronized (COMIC_CACHE) {
+            return comicParseCount;
+        }
+    }
+
+    static void clearComicCacheForTest() {
+        synchronized (COMIC_CACHE) {
+            COMIC_CACHE.clear();
+            comicParseCount = 0;
+        }
+    }
+
     public String bookSourceGroup = "";
 
     public String bookSourceComment = "";

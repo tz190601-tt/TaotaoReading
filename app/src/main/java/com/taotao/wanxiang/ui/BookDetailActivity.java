@@ -301,7 +301,7 @@ public class BookDetailActivity extends Activity {
                 Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SECTION));
         root.addView(bottomBar, botLp);
 
-        setContentView(root);
+        WideContent.setContentView(this, root, 720);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
@@ -399,10 +399,15 @@ public class BookDetailActivity extends Activity {
             }
             final long f = found;
             final Book fb = foundBook;
+            java.util.List<ReadingStats.Segment> segments =
+                    f > 0 ? new ReadingStatsDao(this).loadAll() : null;
             final long readSeconds = f > 0
-                    ? ReadingStats.bookSeconds(new ReadingStatsDao(this).loadAll(),
-                            ReadingStats.bookKeyOf(f))
+                    ? ReadingStats.bookSeconds(segments, ReadingStats.bookKeyOf(f))
                     : 0;
+            final long dailyAvg = segments == null ? 0
+                    : ReadingStats.dailyAverageSeconds(segments,
+                            ReadingStats.epochDayOfMillis(System.currentTimeMillis(),
+                                    java.util.TimeZone.getDefault()), 14);
             App.onMain(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 shelfBookId = f;
@@ -414,17 +419,29 @@ public class BookDetailActivity extends Activity {
                 }
                 renderProgress();
                 refreshDownloadStatus();
-                renderReadTime(readSeconds);
+                renderReadTime(readSeconds, dailyAvg);
             });
         });
     }
 
-    private void renderReadTime(long seconds) {
+    private void renderReadTime(long seconds, long dailyAvgSeconds) {
         if (readTimeLine == null) {
             return;
         }
         if (seconds > 0) {
-            readTimeLine.setText("已读 " + ReadingStats.formatDuration(seconds));
+            String text = "已读 " + ReadingStats.formatDuration(seconds);
+            if (shelfBook != null) {
+                long eta = ReadingStats.etaSeconds(seconds,
+                        shelfBook.lastChapterIndex + 1, shelfBook.totalChapters);
+                if (eta > 0) {
+                    text += " · 预计还需 " + ReadingStats.formatDuration(eta);
+                    int days = ReadingStats.etaDays(eta, dailyAvgSeconds);
+                    if (days > 0) {
+                        text += "，约 " + days + " 天读完";
+                    }
+                }
+            }
+            readTimeLine.setText(text);
             readTimeLine.setVisibility(View.VISIBLE);
         } else {
             readTimeLine.setVisibility(View.GONE);
@@ -438,11 +455,16 @@ public class BookDetailActivity extends Activity {
         if (shelfBookId > 0) {
             final long id = shelfBookId;
             App.io().execute(() -> {
-                long seconds = ReadingStats.bookSeconds(
-                        new ReadingStatsDao(this).loadAll(), ReadingStats.bookKeyOf(id));
+                java.util.List<ReadingStats.Segment> segments =
+                        new ReadingStatsDao(this).loadAll();
+                long seconds = ReadingStats.bookSeconds(segments,
+                        ReadingStats.bookKeyOf(id));
+                long dailyAvg = ReadingStats.dailyAverageSeconds(segments,
+                        ReadingStats.epochDayOfMillis(System.currentTimeMillis(),
+                                java.util.TimeZone.getDefault()), 14);
                 App.onMain(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        renderReadTime(seconds);
+                        renderReadTime(seconds, dailyAvg);
                     }
                 });
             });

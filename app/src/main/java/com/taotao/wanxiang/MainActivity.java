@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -27,6 +28,7 @@ import com.taotao.wanxiang.ui.PageView;
 import com.taotao.wanxiang.video.VideoHomePage;
 import com.taotao.wanxiang.data.ReplaceDao;
 import com.taotao.wanxiang.data.ReplaceRule;
+import com.taotao.wanxiang.util.AdaptiveLayout;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
@@ -44,6 +46,10 @@ public class MainActivity extends Activity {
     public static final int REQ_IMPORT_VIDEO = 1003;
     public static final int REQ_MUSIC_FILES = 1004;
     public static final int REQ_MUSIC_TREE = 1005;
+    public static final int REQ_MUSIC_EXPORT = 1006;
+    public static final int REQ_MUSIC_PLAYLIST_IMPORT = 1007;
+    public static final int REQ_BACKUP_EXPORT = 1008;
+    public static final int REQ_BACKUP_IMPORT = 1009;
 
     private static final java.util.concurrent.atomic.AtomicBoolean RULES_SEEDING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -54,19 +60,48 @@ public class MainActivity extends Activity {
     private final String[] fogSeeds = new String[]{"万象", "书架", "影视", "音乐", "我的"};
     private int currentPage = -1;
     private int lastTopInset;
+    private int appliedTopInset = Integer.MIN_VALUE;
     private int lastBottomSpace;
     private GlassTabBar tabBar;
+    private String lastBottomSignature = "";
     private final com.taotao.wanxiang.music.MusicPlayer.Listener bottomSpaceListener =
-            () -> updateBottomSpace(Dimen.dp(this,
-                    GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_PAGE));
+            () -> {
+                String signature = MusicPlayer.state().hasQueue()
+                        + "|" + MusicPlayer.state().playing;
+                if (signature.equals(lastBottomSignature)) return;
+                lastBottomSignature = signature;
+                updateBottomSpace(Dimen.dp(this,
+                        GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM
+                                + Design.SPACE_PAGE));
+                refreshBadges();
+            };
     private BookshelfPage bookshelfPage;
     private VideoHomePage videoHomePage;
     private HomePage homePage;
     private MusicPage musicPage;
+    private MinePage minePage;
     private MiniPlayerBar miniPlayerBar;
     private int navBottomInset;
+    private int imeBottomInset;
 
     private String myThemeStamp = "";
+    private final View[] badgeViews = new View[PageKeys.ORDER.length];
+    private final android.os.Handler badgeHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable badgeRecheck;
+    private Runnable tabLongPress;
+    private float tabDownX;
+    private float tabDownY;
+    private int tabDownIndex = -1;
+    private boolean tabLongPressFired;
+    private boolean resumed;
+    private boolean shownBeforeResume;
+    private String lastBadgeSignature = "";
+    private String lastBadgeLayoutKey = "";
+    private final android.graphics.drawable.Drawable[] fogCache =
+            new android.graphics.drawable.Drawable[PageKeys.ORDER.length];
+    private final String[] fogCacheSeeds = new String[PageKeys.ORDER.length];
+    private boolean fogCacheDark;
 
     private static final String KEY_MIG_TITLE_RULES = "mig_replace_title_rules_v103";
 
@@ -249,6 +284,31 @@ public class MainActivity extends Activity {
         tabLp.bottomMargin = Dimen.dp(this, Design.SPACE_ITEM);
         tabLp.gravity = android.view.Gravity.BOTTOM;
         root.addView(tabBar, tabLp);
+        for (int i = 0; i < badgeViews.length; i++) {
+            View badge = new View(this);
+            android.graphics.drawable.GradientDrawable dot =
+                    new android.graphics.drawable.GradientDrawable();
+            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dot.setColor(Design.accent);
+            badge.setBackground(dot);
+            badge.setVisibility(View.GONE);
+            badge.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            badgeViews[i] = badge;
+            int dotSize = Dimen.dp(this, 8);
+            FrameLayout.LayoutParams badgeLp =
+                    new FrameLayout.LayoutParams(dotSize, dotSize);
+            badgeLp.gravity = android.view.Gravity.TOP
+                    | android.view.Gravity.LEFT;
+            root.addView(badge, badgeLp);
+        }
+        tabBar.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                          oldLeft, oldTop, oldRight,
+                                          oldBottom) -> layoutBadges());
+        root.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                        oldLeft, oldTop, oldRight,
+                                        oldBottom) ->
+                applyChromeWidth(right - left));
 
         tabBar.setup(contentTarget, Design.dark, true);
         int[] tabIcons = new int[]{Icons.TAB_HOME, Icons.TAB_SHELF, Icons.TAB_VIDEO,
@@ -267,14 +327,26 @@ public class MainActivity extends Activity {
 
         final int tabReserve = Dimen.dp(this, GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_PAGE);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top, bottom;
+            int top, bottom, ime = 0;
             if (Build.VERSION.SDK_INT >= 30) {
                 top = insets.getInsets(WindowInsets.Type.statusBars()).top;
                 bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
             } else {
 
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
+            }
+            imeBottomInset = ime;
+            boolean keyboardOpen = ime > bottom;
+            tabBar.setVisibility(keyboardOpen ? View.GONE : View.VISIBLE);
+            refreshBadges();
+            if (miniPlayerBar != null) {
+                if (keyboardOpen) {
+                    miniPlayerBar.setVisibility(View.GONE);
+                } else {
+                    miniPlayerBar.onStateChanged();
+                }
             }
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
             int wantBottom = Dimen.dp(this, Design.SPACE_ITEM) + bottom;
@@ -322,6 +394,44 @@ public class MainActivity extends Activity {
         MusicPlayer.ensureRestored(this);
     }
 
+    private void applyChromeWidth(int windowWidthPx) {
+        if (windowWidthPx <= 0 || tabBar == null) return;
+        int side = AdaptiveLayout.chromeSideMarginPx(windowWidthPx,
+                Dimen.dp(this, AdaptiveLayout.CHROME_MAX_WIDTH_DP),
+                Dimen.dp(this, Design.SPACE_PAGE));
+        FrameLayout.LayoutParams tabLp =
+                (FrameLayout.LayoutParams) tabBar.getLayoutParams();
+        if (tabLp.leftMargin != side || tabLp.rightMargin != side) {
+            tabLp.leftMargin = side;
+            tabLp.rightMargin = side;
+            tabBar.setLayoutParams(tabLp);
+        }
+        if (miniPlayerBar != null) {
+            FrameLayout.LayoutParams miniLp =
+                    (FrameLayout.LayoutParams) miniPlayerBar.getLayoutParams();
+            if (miniLp.leftMargin != side || miniLp.rightMargin != side) {
+                miniLp.leftMargin = side;
+                miniLp.rightMargin = side;
+                miniPlayerBar.setLayoutParams(miniLp);
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        android.view.View root = getWindow() == null ? null
+                : getWindow().getDecorView();
+        if (root != null) {
+            root.post(() -> {
+                applyChromeWidth(root.getWidth());
+                layoutBadges();
+                refreshBadges();
+            });
+        }
+    }
+
     private void setupEdgeToEdge() {
         Window w = getWindow();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -352,6 +462,7 @@ public class MainActivity extends Activity {
             pageSlots[index].setVisibility(View.VISIBLE);
             next.setVisibility(View.VISIBLE);
             next.setAlpha(1f);
+            if (!resumed) shownBeforeResume = true;
             next.onShown();
             return;
         }
@@ -377,7 +488,9 @@ public class MainActivity extends Activity {
         next.setAlpha(0f);
         next.animate().alpha(1f).setDuration(180).start();
         currentPage = index;
+        refreshBadges();
         if (tabBar != null && tabBar.getSelected() != index) tabBar.setSelected(index, true);
+        if (!resumed) shownBeforeResume = true;
         next.onShown();
     }
 
@@ -387,10 +500,22 @@ public class MainActivity extends Activity {
     }
 
     private void updateBottomSpace(int tabReserve) {
+        if (miniPlayerBar != null && imeBottomInset > navBottomInset) {
+            miniPlayerBar.setVisibility(View.GONE);
+        }
         int extra = miniPlayerBar != null
                 && miniPlayerBar.getVisibility() == View.VISIBLE
                 ? Dimen.dp(this, MiniPlayerBar.HEIGHT_DP + Design.SPACE_SM) : 0;
-        lastBottomSpace = tabReserve + navBottomInset + extra;
+        int newBottomSpace = imeBottomInset > navBottomInset
+                ? imeBottomInset + Dimen.dp(this, Design.SPACE_ITEM)
+                : tabReserve + navBottomInset + extra;
+        boolean unchanged = newBottomSpace == lastBottomSpace
+                && pages != null && currentPage >= 0
+                && pages[currentPage] != null;
+        lastBottomSpace = newBottomSpace;
+        if (unchanged && lastTopInset == appliedTopInset) return;
+        appliedTopInset = lastTopInset;
+        if (pages == null) return;
         for (PageView p : pages) {
             if (p != null) p.onInsetsChanged(lastTopInset, lastBottomSpace);
         }
@@ -418,7 +543,8 @@ public class MainActivity extends Activity {
                 page = musicPage;
                 break;
             case 4:
-                page = new MinePage(this);
+                minePage = new MinePage(this);
+                page = minePage;
                 break;
             default:
                 throw new IllegalArgumentException("Invalid page index: " + index);
@@ -436,6 +562,11 @@ public class MainActivity extends Activity {
         if (bookshelfPage != null) bookshelfPage.openSearch();
     }
 
+    public void showMusicPlaylist(long playlistId) {
+        showPageKey(PageKeys.MUSIC);
+        if (musicPage != null) musicPage.openPlaylist(playlistId);
+    }
+
     public void setPageFog(int index, String seed) {
         if (index < 0 || index >= fogSeeds.length) return;
         if (seed == null || seed.isEmpty()) return;
@@ -447,8 +578,20 @@ public class MainActivity extends Activity {
 
     private void applyFog(int index) {
         if (fogView == null || index < 0 || index >= fogSeeds.length) return;
-        fogView.setBackground(
-                com.taotao.wanxiang.ui.Widgets.fogBackground(this, fogSeeds[index]));
+        if (fogCacheDark != Design.dark) {
+            fogCacheDark = Design.dark;
+            java.util.Arrays.fill(fogCache, null);
+            java.util.Arrays.fill(fogCacheSeeds, null);
+        }
+        if (fogCache[index] == null
+                || !fogSeeds[index].equals(fogCacheSeeds[index])) {
+            fogCacheSeeds[index] = fogSeeds[index];
+            fogCache[index] = com.taotao.wanxiang.ui.Widgets.fogBackground(
+                    this, fogSeeds[index]);
+        }
+        if (fogView.getBackground() != fogCache[index]) {
+            fogView.setBackground(fogCache[index]);
+        }
     }
 
     @Override
@@ -491,7 +634,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-
+        resumed = false;
         com.taotao.wanxiang.data.SourceStatsStore.flushPending(this);
         Prefs.flush(this);
         super.onPause();
@@ -500,6 +643,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         showDbCorruptNoticeIfPending();
 
         if (!myThemeStamp.isEmpty()
@@ -507,37 +651,218 @@ public class MainActivity extends Activity {
             recreate();
             return;
         }
+        refreshBadges();
         if (pages != null && currentPage >= 0) {
             PageView current = ensurePage(currentPage);
             pageSlots[currentPage].setVisibility(View.VISIBLE);
             current.setVisibility(View.VISIBLE);
             current.setAlpha(1f);
-            current.onShown();
+            if (shownBeforeResume) {
+                shownBeforeResume = false;
+            } else {
+                current.onShown();
+            }
         }
     }
 
     @Override
     public void onBackPressed() {
-        if (currentPage == PageKeys.indexOf(PageKeys.BOOKS)
-                && bookshelfPage != null && bookshelfPage.isSearchOpen()) {
-            bookshelfPage.closeSearch();
+        if (imeBottomInset > navBottomInset) {
+            View focus = getCurrentFocus();
+            if (focus != null) focus.clearFocus();
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(
+                        getWindow().getDecorView().getWindowToken(), 0);
+            }
             return;
         }
-        if (currentPage == PageKeys.indexOf(PageKeys.HOME)
-                && homePage != null && homePage.isSearchOpen()) {
-            homePage.closeSearch();
-            return;
-        }
-        if (currentPage == PageKeys.indexOf(PageKeys.MUSIC)
-                && musicPage != null && musicPage.isSearchOpen()) {
-            musicPage.closeSearch();
+        if (pages != null && currentPage >= 0 && currentPage < pages.length
+                && pages[currentPage] != null
+                && pages[currentPage].handleBack()) {
             return;
         }
         super.onBackPressed();
     }
 
+    private void layoutBadges() {
+        if (tabBar == null) return;
+        int width = tabBar.getWidth();
+        if (width <= 0) return;
+        String layoutKey = tabBar.getLeft() + "|" + tabBar.getTop()
+                + "|" + width + "|" + tabBar.getHeight();
+        if (layoutKey.equals(lastBadgeLayoutKey)) return;
+        lastBadgeLayoutKey = layoutKey;
+        float pad = Dimen.dp(this, 6);
+        float itemWidth = (width - pad * 2) / badgeViews.length;
+        int dotSize = Dimen.dp(this, 8);
+        for (int i = 0; i < badgeViews.length; i++) {
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) badgeViews[i].getLayoutParams();
+            lp.leftMargin = Math.round(tabBar.getLeft() + pad
+                    + itemWidth * (i + 0.5f) + Dimen.dp(this, 7));
+            lp.topMargin = tabBar.getTop() + Dimen.dp(this, 7);
+            lp.width = dotSize;
+            lp.height = dotSize;
+            badgeViews[i].setLayoutParams(lp);
+        }
+    }
+
+    private void refreshBadges() {
+        if (badgeViews[0] == null) return;
+        boolean downloading = false;
+        try {
+            downloading = com.taotao.wanxiang.data.BookDownloader.get().isBusy()
+                    || com.taotao.wanxiang.data.BookDownloader.get()
+                            .queuedCount() > 0;
+        } catch (Exception ignored) {
+        }
+        boolean playing = MusicPlayer.state().playing;
+        String badgeSignature = downloading + "|" + playing + "|"
+                + (tabBar != null && tabBar.getVisibility() == View.VISIBLE);
+        if (!badgeSignature.equals(lastBadgeSignature)) {
+            lastBadgeSignature = badgeSignature;
+            for (int i = 0; i < badgeViews.length; i++) {
+                boolean show = (i == PageKeys.indexOf(PageKeys.BOOKS)
+                        && downloading)
+                        || (i == PageKeys.indexOf(PageKeys.MUSIC) && playing);
+                badgeViews[i].setVisibility(show && tabBar != null
+                        && tabBar.getVisibility() == View.VISIBLE
+                        ? View.VISIBLE : View.GONE);
+            }
+        }
+        layoutBadges();
+        if (badgeRecheck != null) badgeHandler.removeCallbacks(badgeRecheck);
+        if (downloading) {
+            badgeRecheck = this::refreshBadges;
+            badgeHandler.postDelayed(badgeRecheck, 2000);
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (tabBar != null && tabBar.getVisibility() == View.VISIBLE) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                int[] location = new int[2];
+                tabBar.getLocationOnScreen(location);
+                float x = event.getRawX() - location[0];
+                float y = event.getRawY() - location[1];
+                tabDownIndex = y >= 0 && y < tabBar.getHeight()
+                        ? com.taotao.wanxiang.ui.HomeLogic.tabIndexAt(x,
+                                tabBar.getWidth(), Dimen.dp(this, 6),
+                                PageKeys.ORDER.length)
+                        : -1;
+                tabDownX = event.getRawX();
+                tabDownY = event.getRawY();
+                tabLongPressFired = false;
+                if (tabLongPress != null) {
+                    badgeHandler.removeCallbacks(tabLongPress);
+                }
+                if (tabDownIndex >= 0) {
+                    final int index = tabDownIndex;
+                    tabLongPress = () -> {
+                        tabLongPressFired = true;
+                        tabBar.performHapticFeedback(
+                                android.view.HapticFeedbackConstants.LONG_PRESS);
+                        showTabMenu(index);
+                    };
+                    badgeHandler.postDelayed(tabLongPress, 450);
+                }
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float slop = android.view.ViewConfiguration.get(this)
+                        .getScaledTouchSlop();
+                if (Math.abs(event.getRawX() - tabDownX) > slop
+                        || Math.abs(event.getRawY() - tabDownY) > slop) {
+                    if (tabLongPress != null) {
+                        badgeHandler.removeCallbacks(tabLongPress);
+                    }
+                }
+            } else if (action == MotionEvent.ACTION_UP
+                    || action == MotionEvent.ACTION_CANCEL) {
+                if (tabLongPress != null) {
+                    badgeHandler.removeCallbacks(tabLongPress);
+                }
+                if (tabLongPressFired) {
+                    tabLongPressFired = false;
+                    MotionEvent cancel = MotionEvent.obtain(event);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void showTabMenu(int index) {
+        String title = PageKeys.TITLES[index];
+        if (index == PageKeys.indexOf(PageKeys.HOME)) {
+            com.taotao.wanxiang.ui.GlassDialog.menu(this, title,
+                    new String[]{"统一搜索", "编辑首页"}, which -> {
+                        showPage(index);
+                        ensurePage(index);
+                        if (homePage != null) {
+                            if (which == 0) homePage.focusSearch();
+                            else homePage.openEditMenu();
+                        }
+                    });
+        } else if (index == PageKeys.indexOf(PageKeys.BOOKS)) {
+            com.taotao.wanxiang.ui.GlassDialog.menu(this, title,
+                    new String[]{"书漫搜索", "阅读统计"}, which -> {
+                        if (which == 0) gotoDiscover();
+                        else startActivity(new Intent(this,
+                                com.taotao.wanxiang.ui.ReadingStatsActivity.class));
+                    });
+        } else if (index == PageKeys.indexOf(PageKeys.VIDEO)) {
+            com.taotao.wanxiang.ui.GlassDialog.menu(this, title,
+                    new String[]{"播放记录", "影视源管理"}, which -> {
+                        if (which == 0) {
+                            Intent intent = new Intent(this,
+                                    com.taotao.wanxiang.ui.RecordsActivity.class);
+                            intent.putExtra(
+                                    com.taotao.wanxiang.ui.RecordsActivity.EXTRA_KIND,
+                                    com.taotao.wanxiang.ui.RecordsActivity.KIND_WATCH);
+                            startActivity(intent);
+                        } else {
+                            startActivity(new Intent(this,
+                                    com.taotao.wanxiang.video.VideoSourcesActivity.class));
+                        }
+                    });
+        } else if (index == PageKeys.indexOf(PageKeys.MUSIC)) {
+            boolean hasQueue = MusicPlayer.state().hasQueue();
+            String[] items = hasQueue
+                    ? new String[]{"最近播放",
+                            MusicPlayer.state().playing ? "暂停" : "播放",
+                            "下一首"}
+                    : new String[]{"最近播放"};
+            com.taotao.wanxiang.ui.GlassDialog.menu(this, title, items,
+                    which -> {
+                        if (which == 0) {
+                            showPage(index);
+                            ensurePage(index);
+                            if (musicPage != null) musicPage.openRecent();
+                        } else if (which == 1) {
+                            MusicPlayer.toggle(this);
+                        } else {
+                            MusicPlayer.next(this);
+                        }
+                    });
+        } else {
+            com.taotao.wanxiang.ui.GlassDialog.menu(this, title,
+                    new String[]{"阅读统计", "主题"}, which ->
+                            startActivity(new Intent(this, which == 0
+                                    ? com.taotao.wanxiang.ui.ReadingStatsActivity.class
+                                    : com.taotao.wanxiang.ui.ThemeActivity.class)));
+        }
+    }
+
     @Override
     protected void onDestroy() {
+        badgeHandler.removeCallbacksAndMessages(null);
         com.taotao.wanxiang.music.MusicPlayer.removeListener(bottomSpaceListener);
         super.onDestroy();
     }
@@ -564,6 +889,18 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_MUSIC_TREE) {
             ensurePage(PageKeys.indexOf(PageKeys.MUSIC));
             if (musicPage != null) musicPage.handleTreeResult(data);
+        } else if (requestCode == REQ_MUSIC_EXPORT) {
+            ensurePage(PageKeys.indexOf(PageKeys.MUSIC));
+            if (musicPage != null) musicPage.handleExportResult(data);
+        } else if (requestCode == REQ_MUSIC_PLAYLIST_IMPORT) {
+            ensurePage(PageKeys.indexOf(PageKeys.MUSIC));
+            if (musicPage != null) musicPage.handlePlaylistImportResult(data);
+        } else if (requestCode == REQ_BACKUP_EXPORT) {
+            ensurePage(PageKeys.indexOf(PageKeys.MINE));
+            if (minePage != null) minePage.handleBackupExportResult(data.getData());
+        } else if (requestCode == REQ_BACKUP_IMPORT) {
+            ensurePage(PageKeys.indexOf(PageKeys.MINE));
+            if (minePage != null) minePage.handleBackupImportResult(data.getData());
         }
     }
 

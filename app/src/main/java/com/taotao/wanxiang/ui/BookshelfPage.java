@@ -12,12 +12,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.text.InputType;
+import android.widget.EditText;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.taotao.wanxiang.MainActivity;
+import com.taotao.wanxiang.data.BackupStore;
 import com.taotao.wanxiang.data.Book;
 import com.taotao.wanxiang.data.BookDao;
 import com.taotao.wanxiang.data.BookDownloader;
@@ -34,6 +38,7 @@ import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -48,7 +53,15 @@ public class BookshelfPage extends PageView {
     private final List<Book> books = new ArrayList<>();
     private final List<Book> displayBooks = new ArrayList<>();
     private int shelfFilter = 0;
+    private int shelfSort = ShelfLogic.SORT_RECENT_READ;
+    private String selectedGroup;
+    private ShelfLogic.Groups groups = new ShelfLogic.Groups();
     private TextView[] filterChips;
+    private TextView sortChip;
+    private LinearLayout filterBox;
+    private LinearLayout groupRow;
+    private final List<TextView> filterChipList = new ArrayList<>();
+    private final List<TextView> groupChipList = new ArrayList<>();
     private DiscoverPage searchPage;
     private LinearLayout shelfRoot;
     private TextView filterEmptyText;
@@ -66,10 +79,31 @@ public class BookshelfPage extends PageView {
     private boolean loading;
 
     private boolean pendingReload;
+    private PaneLayout paneLayout;
+    private LinearLayout paneRoot;
+    private CoverView paneCover;
+    private TextView paneEmpty;
+    private TextView paneTitle;
+    private TextView paneMeta;
+    private TextView paneIntro;
+    private TextView paneReadBtn;
+    private TextView paneInfoBtn;
+    private TextView paneMoreBtn;
+    private Book selectedBook;
+    private String paneSignature;
 
     public BookshelfPage(Context context) {
         super(context);
         bookDao = new BookDao(context);
+        groups = ShelfLogic.Groups.decode(
+                Prefs.getString(context, "shelf_groups", ""));
+        shelfFilter = Math.max(0, Math.min(4,
+                Prefs.getInt(context, "shelf_filter", 0)));
+        shelfSort = Math.max(0, Math.min(2,
+                Prefs.getInt(context, "shelf_sort", 0)));
+        String savedGroup = Prefs.getString(context, "shelf_group", "");
+        selectedGroup = savedGroup != null && groups.contains(savedGroup)
+                ? savedGroup : null;
         buildUi(context);
         reload();
     }
@@ -78,7 +112,6 @@ public class BookshelfPage extends PageView {
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         shelfRoot = root;
-        addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -95,7 +128,9 @@ public class BookshelfPage extends PageView {
         titles.addView(titleRow);
         header.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        header.addView(iconButton(ctx, Icons.IMPORT_FILE, v -> startImport()));
+        ImageView importButton = Widgets.headerAction(ctx, Icons.IMPORT_FILE, "导入本地书籍");
+        importButton.setOnClickListener(v -> startImport());
+        header.addView(importButton);
         root.addView(header);
 
         LinearLayout searchCapsule = new LinearLayout(ctx);
@@ -123,30 +158,31 @@ public class BookshelfPage extends PageView {
         capsuleLp.setMargins(padH, 0, padH, Dimen.dp(ctx, Design.SPACE_SM));
         root.addView(searchCapsule, capsuleLp);
 
-        LinearLayout segmentRow = new LinearLayout(ctx);
-        segmentRow.setOrientation(LinearLayout.HORIZONTAL);
-        segmentRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.SPACE_SM));
-        String[] segmentLabels = {"全部", "书本", "漫画"};
+        filterBox = new LinearLayout(ctx);
+        filterBox.setOrientation(LinearLayout.VERTICAL);
+        filterBox.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.SPACE_SM));
+        String[] segmentLabels = {"全部", "小说", "漫画", "本地", "未读完"};
         filterChips = new TextView[segmentLabels.length];
+        filterChipList.clear();
         for (int i = 0; i < segmentLabels.length; i++) {
             final int filter = i;
-            TextView chip = Widgets.text(ctx, segmentLabels[i], Design.TEXT_SUB,
-                    Design.textSecondary, false);
-            chip.setGravity(Gravity.CENTER);
-            chip.setSingleLine(true);
-            chip.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 6),
-                    Dimen.dp(ctx, 14), Dimen.dp(ctx, 6));
-            chip.setClickable(true);
-            chip.setFocusable(true);
-            chip.setOnClickListener(v -> setShelfFilter(filter));
+            TextView chip = makeChip(ctx, segmentLabels[i],
+                    v -> setShelfFilter(filter), null);
             filterChips[i] = chip;
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            if (i > 0) chipLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-            segmentRow.addView(chip, chipLp);
+            filterChipList.add(chip);
         }
-        root.addView(segmentRow);
+        sortChip = makeChip(ctx, sortLabel(), v -> showSortMenu(), null);
+        sortChip.setContentDescription("排序");
+        filterChipList.add(sortChip);
+        root.addView(filterBox);
+        layoutChips(filterBox, filterChipList);
         refreshFilterChips();
+
+        groupRow = new LinearLayout(ctx);
+        groupRow.setOrientation(LinearLayout.VERTICAL);
+        groupRow.setPadding(padH, 0, padH, Dimen.dp(ctx, Design.SPACE_SM));
+        root.addView(groupRow);
+        refreshGroupRow();
 
         FrameLayout body = new FrameLayout(ctx);
         root.addView(body, new LinearLayout.LayoutParams(
@@ -169,7 +205,11 @@ public class BookshelfPage extends PageView {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> {
             Book b = displayBooks.get(position);
-            openReader(b);
+            if (paneLayout != null && paneLayout.isTwoPane()) {
+                selectBook(b);
+            } else {
+                openReader(b);
+            }
         });
         grid.setOnItemLongClickListener((parent, view, position, id) -> {
             showBookMenu(displayBooks.get(position));
@@ -244,22 +284,152 @@ public class BookshelfPage extends PageView {
         stripLp.rightMargin = padH;
         stripLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
         body.addView(strip, stripLp);
+        paneLayout = new PaneLayout(ctx, root, buildDetailPane(ctx));
+        addView(paneLayout, new LayoutParams(LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT));
     }
 
-    private ImageView iconButton(Context ctx, int icon, OnClickListener l) {
-        ImageView iv = new ImageView(ctx);
-        iv.setImageDrawable(Icons.of(ctx, icon, Design.textPrimary, 22));
-        iv.setContentDescription("导入本地书籍");
-        iv.setBackground(Widgets.pressBg(ctx, Design.surfaceAlt, Design.RADIUS_PILL));
-        int p = Dimen.dp(ctx, 9);
-        iv.setPadding(p, p, p, p);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                Dimen.dp(ctx, 40), Dimen.dp(ctx, 40));
-        lp.leftMargin = Dimen.dp(ctx, Design.HEADER_TOP);
-        iv.setLayoutParams(lp);
-        iv.setOnClickListener(l);
-        return iv;
+    private View buildDetailPane(Context ctx) {
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setClipToPadding(false);
+        paneRoot = new LinearLayout(ctx);
+        paneRoot.setOrientation(LinearLayout.VERTICAL);
+        int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
+        paneRoot.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH,
+                Dimen.dp(ctx, Design.SPACE_SECTION));
+        scroll.addView(paneRoot, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        paneEmpty = Widgets.text(ctx, "选择一本书", Design.TEXT_BODY,
+                Design.textSecondary, false);
+        paneEmpty.setGravity(Gravity.CENTER);
+        paneRoot.addView(paneEmpty);
+        paneCover = new CoverView(ctx);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(
+                Dimen.dp(ctx, 150), Dimen.dp(ctx, 200));
+        coverLp.gravity = Gravity.CENTER_HORIZONTAL;
+        paneRoot.addView(paneCover, coverLp);
+        paneTitle = Widgets.text(ctx, "", Design.TEXT_HEADING,
+                Design.textPrimary, true);
+        paneTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneTitle, titleLp);
+        paneMeta = Widgets.text(ctx, "", Design.TEXT_SUB,
+                Design.textSecondary, false);
+        paneMeta.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
+        paneRoot.addView(paneMeta, metaLp);
+        paneIntro = Widgets.text(ctx, "", Design.TEXT_BODY,
+                Design.textSecondary, false);
+        LinearLayout.LayoutParams introLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        introLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneIntro, introLp);
+        paneReadBtn = Widgets.primaryButton(ctx, "继续阅读");
+        LinearLayout.LayoutParams readLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        readLp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
+        paneReadBtn.setLayoutParams(readLp);
+        paneReadBtn.setOnClickListener(v -> {
+            if (selectedBook != null) openReader(selectedBook);
+        });
+        paneRoot.addView(paneReadBtn);
+        paneInfoBtn = Widgets.ghostButton(ctx, "书籍信息");
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        infoLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        paneInfoBtn.setLayoutParams(infoLp);
+        paneInfoBtn.setOnClickListener(v -> {
+            if (selectedBook != null) showBookInfo(selectedBook);
+        });
+        paneRoot.addView(paneInfoBtn);
+        paneMoreBtn = Widgets.ghostButton(ctx, "更多");
+        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        moreLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        paneMoreBtn.setLayoutParams(moreLp);
+        paneMoreBtn.setOnClickListener(v -> {
+            if (selectedBook != null) showBookMenu(selectedBook);
+        });
+        paneRoot.addView(paneMoreBtn);
+        refreshDetailPane();
+        return scroll;
     }
+
+    private void selectBook(Book b) {
+        if (b == null) return;
+        selectedBook = b;
+        Prefs.putLong(getContext(), "shelf_pane_book", b.id);
+        refreshDetailPane();
+    }
+
+    private void refreshDetailPane() {
+        if (paneRoot == null) return;
+        Book b = selectedBook;
+        String signature = b == null ? "" : b.id + "|" + b.name + "|"
+                + b.author + "|" + b.lastChapterIndex + "|"
+                + b.totalChapters + "|" + b.coverUrl;
+        if (signature.equals(paneSignature)) return;
+        paneSignature = signature;
+        boolean has = b != null;
+        paneEmpty.setVisibility(has ? GONE : VISIBLE);
+        paneCover.setVisibility(has ? VISIBLE : GONE);
+        paneTitle.setVisibility(has ? VISIBLE : GONE);
+        paneMeta.setVisibility(has ? VISIBLE : GONE);
+        paneIntro.setVisibility(has ? VISIBLE : GONE);
+        paneReadBtn.setVisibility(has ? VISIBLE : GONE);
+        paneInfoBtn.setVisibility(has ? VISIBLE : GONE);
+        paneMoreBtn.setVisibility(has ? VISIBLE : GONE);
+        if (!has) return;
+        paneCover.setBook(b);
+        paneTitle.setText(b.name == null ? "" : b.name);
+        String progress = ComicLabels.shelfProgress(isComicBook(b),
+                b.lastChapterIndex, b.totalChapters);
+        String meta = b.author == null ? "" : b.author;
+        if (!progress.isEmpty()) {
+            meta = meta.isEmpty() ? progress : meta + " · " + progress;
+        }
+        paneMeta.setText(meta);
+        paneMeta.setVisibility(meta.isEmpty() ? GONE : VISIBLE);
+        String intro = b.intro != null && !b.intro.trim().isEmpty()
+                ? b.intro.trim()
+                : (b.lastChapterTitle == null ? "" : b.lastChapterTitle);
+        paneIntro.setText(intro);
+        paneIntro.setVisibility(intro.isEmpty() ? GONE : VISIBLE);
+    }
+
+    private void restorePaneSelection() {
+        if (selectedBook != null) {
+            boolean alive = false;
+            for (Book b : books) {
+                if (b.id == selectedBook.id) {
+                    selectedBook = b;
+                    alive = true;
+                    break;
+                }
+            }
+            if (!alive) selectedBook = null;
+        }
+        if (selectedBook == null && !books.isEmpty()) {
+            long saved = Prefs.getLong(getContext(), "shelf_pane_book", 0);
+            long[] ids = new long[books.size()];
+            for (int i = 0; i < books.size(); i++) ids[i] = books.get(i).id;
+            int index = AdaptiveLayout.restoredIndex(saved, ids);
+            if (index >= 0) selectedBook = books.get(index);
+        }
+        refreshDetailPane();
+    }
+
 
     public boolean isSearchOpen() {
         return searchPage != null && searchPage.getVisibility() == VISIBLE;
@@ -275,7 +445,7 @@ public class BookshelfPage extends PageView {
                     LayoutParams.MATCH_PARENT));
             searchPage.onInsetsChanged(topInset, bottomSpace);
         }
-        shelfRoot.setVisibility(GONE);
+        if (paneLayout != null) paneLayout.setVisibility(GONE);
         searchPage.setVisibility(VISIBLE);
         searchPage.onShown();
         searchPage.focusSearch();
@@ -283,15 +453,268 @@ public class BookshelfPage extends PageView {
 
     public void closeSearch() {
         if (searchPage != null) searchPage.setVisibility(GONE);
-        shelfRoot.setVisibility(VISIBLE);
+        if (paneLayout != null) paneLayout.setVisibility(VISIBLE);
         reload();
+    }
+
+    @Override
+    public boolean handleBack() {
+        if (!isSearchOpen()) return false;
+        closeSearch();
+        return true;
+    }
+
+    private TextView makeChip(Context ctx, String label,
+                              OnClickListener click,
+                              OnLongClickListener longClick) {
+        TextView chip = Widgets.text(ctx, label, Design.TEXT_SUB,
+                Design.textSecondary, false);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        chip.setMaxWidth(Dimen.dp(ctx, 160));
+        chip.setMinHeight(Dimen.dp(ctx, Design.CHIP_MIN_HEIGHT));
+        chip.setPadding(Dimen.dp(ctx, 12), Dimen.dp(ctx, 7),
+                Dimen.dp(ctx, 12), Dimen.dp(ctx, 7));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        if (click != null) chip.setOnClickListener(click);
+        if (longClick != null) chip.setOnLongClickListener(longClick);
+        return chip;
+    }
+
+    private void layoutChips(LinearLayout box, List<TextView> chips) {
+        if (box == null) return;
+        Context ctx = getContext();
+        int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
+        int masterWidth = shelfRoot != null && shelfRoot.getWidth() > 0
+                ? shelfRoot.getWidth()
+                : ctx.getResources().getDisplayMetrics().widthPixels;
+        int available = Math.max(Dimen.dp(ctx, 160), masterWidth - padH * 2);
+        box.removeAllViews();
+        LinearLayout row = null;
+        int used = 0;
+        for (TextView chip : chips) {
+            if (chip.getParent() instanceof ViewGroup) {
+                ((ViewGroup) chip.getParent()).removeView(chip);
+            }
+            int w = Dimen.dp(ctx, Math.min(160,
+                    26 + chip.getText().length() * 13));
+            int gap = row == null || row.getChildCount() == 0
+                    ? 0 : Dimen.dp(ctx, Design.SPACE_SM);
+            if (row == null || used + gap + w > available) {
+                row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                if (box.getChildCount() > 0) {
+                    rowLp.topMargin = Dimen.dp(ctx, 6);
+                }
+                box.addView(row, rowLp);
+                used = 0;
+                gap = 0;
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.leftMargin = gap;
+            row.addView(chip, lp);
+            used += gap + w;
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w != oldw && w > 0) {
+            post(() -> {
+                layoutChips(filterBox, filterChipList);
+                layoutChips(groupRow, groupChipList);
+            });
+        }
+    }
+
+    private String sortLabel() {
+        if (shelfSort == ShelfLogic.SORT_RECENT_UPDATE) return "最近更新";
+        if (shelfSort == ShelfLogic.SORT_TITLE) return "书名";
+        return "最近阅读";
+    }
+
+    private void showSortMenu() {
+        new GlassDialog.Builder(getContext())
+                .title("排序")
+                .singleChoice(new String[]{"最近阅读", "最近更新", "书名"},
+                        shelfSort, which -> {
+                            shelfSort = which;
+                            Prefs.putInt(getContext(), "shelf_sort", shelfSort);
+                            if (sortChip != null) sortChip.setText(sortLabel());
+                            refreshFilterChips();
+                            applyFilter();
+                        })
+                .bottomSheet(true)
+                .show();
     }
 
     private void setShelfFilter(int filter) {
         if (shelfFilter == filter) return;
         shelfFilter = filter;
+        Prefs.putInt(getContext(), "shelf_filter", shelfFilter);
         refreshFilterChips();
         applyFilter();
+    }
+
+    private void setSelectedGroup(String group) {
+        selectedGroup = group;
+        Prefs.putString(getContext(), "shelf_group",
+                group == null ? "" : group);
+        refreshGroupRow();
+        applyFilter();
+    }
+
+    private void saveGroups() {
+        Prefs.putString(getContext(), "shelf_groups", groups.encode());
+    }
+
+    private void refreshGroupRow() {
+        if (groupRow == null) return;
+        Context ctx = getContext();
+        groupChipList.clear();
+        TextView all = makeChip(ctx, "全部分组", v -> setSelectedGroup(null), null);
+        Widgets.styleFilterChip(all, selectedGroup == null);
+        groupChipList.add(all);
+        for (String name : groups.names()) {
+            final String groupName = name;
+            TextView chip = makeChip(ctx, groupName,
+                    v -> setSelectedGroup(groupName),
+                    v -> {
+                        showGroupMenu(groupName);
+                        return true;
+                    });
+            Widgets.styleFilterChip(chip, groupName.equals(selectedGroup));
+            groupChipList.add(chip);
+        }
+        TextView create = makeChip(ctx, "新建分组",
+                v -> showGroupNameDialog("新建分组", "", name -> {
+                    if (groups.create(name)) {
+                        saveGroups();
+                        setSelectedGroup(ShelfLogic.Groups.normalizeName(name));
+                    } else {
+                        Widgets.toast(ctx, "分组名不可用");
+                    }
+                }), null);
+        Widgets.styleFilterChip(create, false);
+        groupChipList.add(create);
+        layoutChips(groupRow, groupChipList);
+    }
+
+    private void showGroupMenu(String groupName) {
+        Context ctx = getContext();
+        new GlassDialog.Builder(ctx)
+                .title(groupName)
+                .items(new String[]{"重命名分组", "删除分组"}, which -> {
+                    if (which == 0) {
+                        showGroupNameDialog("重命名分组", groupName, name -> {
+                            String normalized =
+                                    ShelfLogic.Groups.normalizeName(name);
+                            if (groups.rename(groupName, name)) {
+                                saveGroups();
+                                if (groupName.equals(selectedGroup)) {
+                                    selectedGroup = normalized;
+                                    Prefs.putString(ctx, "shelf_group",
+                                            normalized == null ? "" : normalized);
+                                }
+                                refreshGroupRow();
+                                applyFilter();
+                            } else {
+                                Widgets.toast(ctx, "分组名不可用");
+                            }
+                        });
+                    } else {
+                        GlassDialog.confirmDanger(ctx, "删除分组",
+                                "删除分组「" + groupName + "」？书会保留在书架。",
+                                "删除", () -> {
+                                    if (groups.delete(groupName)) {
+                                        saveGroups();
+                                        if (groupName.equals(selectedGroup)) {
+                                            setSelectedGroup(null);
+                                        } else {
+                                            refreshGroupRow();
+                                            applyFilter();
+                                        }
+                                    }
+                                });
+                    }
+                })
+                .dangerItem(1)
+                .bottomSheet(true)
+                .show();
+    }
+
+    private void showGroupNameDialog(String title, String initial,
+                                     java.util.function.Consumer<String> done) {
+        Context ctx = getContext();
+        EditText input = new EditText(ctx);
+        input.setHint("分组名");
+        input.setText(initial == null ? "" : initial);
+        input.setSelection(input.getText().length());
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setTextSize(Design.TEXT_BODY);
+        input.setTextColor(Design.textPrimary);
+        input.setHintTextColor(Design.textTertiary);
+        input.setBackground(Widgets.roundedBg(
+                Design.surfaceAlt, Design.RADIUS_BUTTON, ctx));
+        int padH = Dimen.dp(ctx, Design.SPACE_ITEM);
+        int padV = Dimen.dp(ctx, Design.HEADER_TOP);
+        input.setPadding(padH, padV, padH, padV);
+        new GlassDialog.Builder(ctx)
+                .title(title)
+                .content(input)
+                .negative("取消", null)
+                .positive("保存", () -> done.accept(
+                        input.getText() == null ? "" : input.getText().toString()))
+                .show();
+    }
+
+    private void showMoveToGroup(Book b) {
+        Context ctx = getContext();
+        List<String> names = groups.names();
+        String[] items = new String[names.size() + 2];
+        items[0] = "未分组";
+        for (int i = 0; i < names.size(); i++) items[i + 1] = names.get(i);
+        items[items.length - 1] = "新建分组";
+        String current = groups.groupOf(b.id);
+        int checked = current == null ? 0 : names.indexOf(current) + 1;
+        new GlassDialog.Builder(ctx)
+                .title("移入分组")
+                .singleChoice(items, checked, which -> {
+                    if (which == 0) {
+                        groups.assign(b.id, null);
+                        saveGroups();
+                        applyFilter();
+                    } else if (which <= names.size()) {
+                        groups.assign(b.id, names.get(which - 1));
+                        saveGroups();
+                        applyFilter();
+                    } else {
+                        showGroupNameDialog("新建分组", "", name -> {
+                            if (groups.create(name)) {
+                                String normalized =
+                                        ShelfLogic.Groups.normalizeName(name);
+                                groups.assign(b.id, normalized);
+                                saveGroups();
+                                refreshGroupRow();
+                                applyFilter();
+                            } else {
+                                Widgets.toast(ctx, "分组名不可用");
+                            }
+                        });
+                    }
+                })
+                .bottomSheet(true)
+                .show();
     }
 
     private void refreshFilterChips() {
@@ -299,22 +722,24 @@ public class BookshelfPage extends PageView {
         for (int i = 0; i < filterChips.length; i++) {
             Widgets.styleFilterChip(filterChips[i], shelfFilter == i);
         }
+        if (sortChip != null) Widgets.styleFilterChip(sortChip, false);
     }
 
     private void applyFilter() {
-        displayBooks.clear();
+        java.util.Set<Long> comicIds = new java.util.HashSet<>();
         for (Book b : books) {
-            boolean comic = isComicBook(b);
-            if (shelfFilter == 1 && comic) continue;
-            if (shelfFilter == 2 && !comic) continue;
-            displayBooks.add(b);
+            if (isComicBook(b)) comicIds.add(b.id);
         }
+        displayBooks.clear();
+        displayBooks.addAll(ShelfLogic.apply(books, comicIds, shelfFilter,
+                selectedGroup, groups, shelfSort));
         adapter.notifyDataSetChanged();
         boolean shelfEmpty = books.isEmpty();
         boolean filterEmpty = !shelfEmpty && displayBooks.isEmpty();
         emptyView.setVisibility(shelfEmpty ? VISIBLE : GONE);
         filterEmptyText.setVisibility(filterEmpty ? VISIBLE : GONE);
         grid.setVisibility(shelfEmpty || filterEmpty ? GONE : VISIBLE);
+        restorePaneSelection();
     }
 
     @Override
@@ -328,6 +753,11 @@ public class BookshelfPage extends PageView {
         }
         if (grid != null) {
             grid.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), 96),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
+        }
+        if (paneRoot != null) {
+            paneRoot.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
     }
@@ -363,7 +793,7 @@ public class BookshelfPage extends PageView {
                     try {
                         com.taotao.wanxiang.data.SourceDao.SourceRow row = sdao.getByUrl(b.sourceUrl);
                         if (row != null && row.rawJson != null
-                                && com.taotao.wanxiang.source.BookSource.parse(row.rawJson).isComic()) {
+                                && com.taotao.wanxiang.source.BookSource.isComicCached(b.sourceUrl, row.rawJson)) {
                             comics.add(b.sourceUrl);
                         }
                     } catch (Exception ignored) {
@@ -392,6 +822,14 @@ public class BookshelfPage extends PageView {
                     comicSourceUrls = comicSet;
                     books.clear();
                     books.addAll(list);
+                    java.util.Set<Long> existingIds = new java.util.HashSet<>();
+                    for (Book b : list) existingIds.add(b.id);
+                    if (groups.pruneMissing(existingIds)) saveGroups();
+                    if (selectedGroup != null && !groups.contains(selectedGroup)) {
+                        selectedGroup = null;
+                        Prefs.putString(getContext(), "shelf_group", "");
+                    }
+                    refreshGroupRow();
                     if (!list.isEmpty() && getContext() instanceof MainActivity) {
                         ((MainActivity) getContext()).setPageFog(1, list.get(0).name);
                     }
@@ -413,16 +851,17 @@ public class BookshelfPage extends PageView {
 
     private void showBookMenu(Book b) {
         Context ctx = getContext();
-        String[] items = {"开始阅读", "书籍信息", "删除书籍"};
+        String[] items = {"开始阅读", "书籍信息", "移入分组", "删除书籍"};
 
         new GlassDialog.Builder(ctx)
                 .title(b.name)
                 .items(items, which -> {
                     if (which == 0) openReader(b);
                     else if (which == 1) showBookInfo(b);
-                    else if (which == 2) confirmDelete(b);
+                    else if (which == 2) showMoveToGroup(b);
+                    else if (which == 3) confirmDelete(b);
                 })
-                .dangerItem(2)
+                .dangerItem(3)
                 .bottomSheet(true)
                 .show();
     }
@@ -466,15 +905,52 @@ public class BookshelfPage extends PageView {
         GlassDialog.confirmDanger(ctx, "删除书籍",
                 "确定要删除《" + safe(b.name) + "》吗？本地文件、阅读进度与离线下载会一并删除。",
                 "删除", () -> {
+                    final String groupName = groups.groupOf(b.id);
                     Runnable remove = () -> {
+                        BackupStore.Snapshot snap = BackupStore.snapshot(ctx,
+                                "books", "id=?",
+                                new String[]{String.valueOf(b.id)});
+                        BackupStore.snapshotInto(ctx, snap, "chapters",
+                                "book_id=?", new String[]{String.valueOf(b.id)});
+                        BackupStore.snapshotInto(ctx, snap, "bookmarks",
+                                "book_id=?", new String[]{String.valueOf(b.id)});
+                        if (b.localPath != null) {
+                            BackupStore.moveToTrash(ctx, snap, b.localPath);
+                        }
+                        if (b.coverUrl != null && b.coverUrl.startsWith("file://")) {
+                            BackupStore.moveToTrash(ctx, snap,
+                                    b.coverUrl.substring("file://".length()));
+                        }
                         final boolean removed = bookDao.delete(b.id);
                         App.onMain(() -> {
-                            Widgets.toast(ctx, removed ? "已删除" : "删除失败，请稍后重试");
-                            if (removed) {
-                                reload();
+                            if (!removed) {
+                                App.io().execute(
+                                        () -> BackupStore.restore(ctx, snap));
+                                Widgets.toast(ctx, "删除失败，请稍后重试");
+                                return;
                             }
+                            groups.removeBook(b.id);
+                            saveGroups();
+                            reload();
+                            UndoBar.show(ctx, "已删除《" + safe(b.name) + "》",
+                                    () -> App.io().execute(() -> {
+                                        boolean restored =
+                                                BackupStore.restore(ctx, snap);
+                                        App.onMain(() -> {
+                                            if (restored && groupName != null) {
+                                                groups.assign(b.id, groupName);
+                                                saveGroups();
+                                            }
+                                            Widgets.toast(ctx, restored
+                                                    ? "已恢复" : "恢复失败");
+                                            reload();
+                                        });
+                                    }),
+                                    () -> App.io().execute(
+                                            () -> BackupStore.purge(snap)));
                         });
                     };
+                    BookDownloader.get().removeQueued(b.id);
                     if (BookDownloader.get().isDownloading(b.id)) {
                         BookDownloader.get().cancelAndThen(remove);
                     } else {
@@ -519,8 +995,7 @@ public class BookshelfPage extends PageView {
                     reload();
                 });
             } catch (Exception e) {
-                String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
-                App.onMain(() -> Widgets.toastLong(ctx, "导入失败：" + msg));
+                App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
             }
         });
     }
@@ -628,11 +1103,11 @@ public class BookshelfPage extends PageView {
             Book b = displayBooks.get(position);
             boolean comic = isComicBook(b);
             cover.setBook(b);
-            badge.setText(comic ? "漫画" : "书本");
+            badge.setText("漫画");
             badge.setBackground(Widgets.roundedBg(
-                    comic ? Design.accent : Design.accentSoft, Design.RADIUS_PILL, ctx));
-            badge.setTextColor(comic ? 0xFFFFFFFF : Design.accent);
-            badge.setVisibility(VISIBLE);
+                    Design.accent, Design.RADIUS_PILL, ctx));
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setVisibility(comic ? VISIBLE : GONE);
             name.setText(b.name == null ? "" : b.name);
 
             String subText = ComicLabels.shelfProgress(comic, b.lastChapterIndex, b.totalChapters);

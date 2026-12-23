@@ -10,15 +10,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.taotao.wanxiang.util.SearchText;
+
 public final class HomeLogic {
 
     public static final int TYPE_BOOK = 0;
     public static final int TYPE_VIDEO = 1;
     public static final int TYPE_MUSIC = 2;
+    public static final int TYPE_PLAYLIST = 3;
 
     public static final String SECTION_CONTINUE = "continue";
+    public static final String SECTION_RECENT = "recent";
     public static final String SECTION_FAVORITES = "favorites";
-    public static final String[] DEFAULT_SECTIONS = {SECTION_CONTINUE, SECTION_FAVORITES};
+    public static final String[] DEFAULT_SECTIONS =
+            {SECTION_CONTINUE, SECTION_RECENT, SECTION_FAVORITES};
+    public static final int MAX_SEARCH_HISTORY = 10;
+    public static final int MAX_SEARCH_QUERY_LEN = 60;
 
     private HomeLogic() {}
 
@@ -33,6 +40,120 @@ public final class HomeLogic {
         public String siteKey = "";
         public String vodId = "";
         public long trackId;
+        public long playlistId;
+        public boolean finished;
+        public String sourceKey = "";
+        public String uri = "";
+        public int kind;
+        public java.util.List<com.taotao.wanxiang.music.MusicTrack> coverTracks;
+    }
+
+    public static boolean isBookFinished(int totalChapters, int lastChapterIndex) {
+        return totalChapters > 0 && lastChapterIndex >= totalChapters - 1;
+    }
+
+    public static boolean isVideoFinished(long positionMs, long durationMs) {
+        return durationMs > 60000L && positionMs >= durationMs - 30000L
+                && positionMs >= durationMs - durationMs / 20L;
+    }
+
+    public static final int MAX_HIDDEN_ITEMS = 200;
+
+    public static Map<String, Long> parseHiddenItems(String csv) {
+        Map<String, Long> out = new HashMap<>();
+        for (String part : parseCsv(csv)) {
+            if (out.size() >= MAX_HIDDEN_ITEMS) break;
+            int at = part.lastIndexOf('|');
+            String key = part;
+            long hiddenAt = Long.MAX_VALUE;
+            if (at > 0) {
+                try {
+                    key = part.substring(0, at);
+                    hiddenAt = Long.parseLong(part.substring(at + 1));
+                } catch (NumberFormatException ignored) {
+                    key = part;
+                    hiddenAt = Long.MAX_VALUE;
+                }
+            }
+            if (key.startsWith("b64:")) {
+                try {
+                    key = new String(java.util.Base64.getUrlDecoder()
+                            .decode(key.substring(4)),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                } catch (Exception ignored) {
+                    continue;
+                }
+            }
+            out.put(key, hiddenAt);
+        }
+        return out;
+    }
+
+    public static String joinHiddenItems(Map<String, Long> hidden) {
+        List<Map.Entry<String, Long>> entries =
+                new ArrayList<>(hidden.entrySet());
+        Collections.sort(entries, new Comparator<Map.Entry<String, Long>>() {
+            @Override
+            public int compare(Map.Entry<String, Long> a,
+                               Map.Entry<String, Long> b) {
+                long av = a.getValue() == null ? Long.MAX_VALUE : a.getValue();
+                long bv = b.getValue() == null ? Long.MAX_VALUE : b.getValue();
+                return Long.compare(bv, av);
+            }
+        });
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Long> e : entries) {
+            if (parts.size() >= MAX_HIDDEN_ITEMS) break;
+            String encoded = "b64:" + java.util.Base64.getUrlEncoder()
+                    .withoutPadding().encodeToString(e.getKey()
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (e.getValue() != null && e.getValue() != Long.MAX_VALUE) {
+                parts.add(encoded + "|" + e.getValue());
+            } else {
+                parts.add(encoded);
+            }
+        }
+        Collections.sort(parts);
+        return joinCsv(parts);
+    }
+
+    public static boolean isHidden(Item item, Map<String, Long> hidden) {
+        if (item == null || hidden == null) return false;
+        Long hiddenAt = hidden.get(item.key);
+        return hiddenAt != null && item.time <= hiddenAt;
+    }
+
+    public static List<Item> continueVisible(List<Item> items,
+                                             Map<String, Long> hidden, int cap) {
+        List<Item> visible = new ArrayList<>();
+        for (Item item : items) {
+            if (item == null || item.finished || isHidden(item, hidden)) continue;
+            visible.add(item);
+        }
+        return dedupeContinue(visible, cap);
+    }
+
+    public static int queueRestoreIndex(List<Long> queueTrackIds,
+                                        int currentIndex, long trackId) {
+        if (queueTrackIds == null || queueTrackIds.isEmpty() || trackId <= 0) {
+            return -1;
+        }
+        if (currentIndex >= 0 && currentIndex < queueTrackIds.size()
+                && queueTrackIds.get(currentIndex) != null
+                && queueTrackIds.get(currentIndex) == trackId) {
+            return currentIndex;
+        }
+        for (int i = 0; i < queueTrackIds.size(); i++) {
+            Long id = queueTrackIds.get(i);
+            if (id != null && id == trackId) return i;
+        }
+        return -1;
+    }
+
+    public static boolean typeMatches(int itemType, int typeFilter) {
+        if (typeFilter < 0) return true;
+        if (itemType == typeFilter) return true;
+        return typeFilter == TYPE_MUSIC && itemType == TYPE_PLAYLIST;
     }
 
     public static List<Item> dedupeContinue(List<Item> items, int cap) {
@@ -70,9 +191,9 @@ public final class HomeLogic {
 
     public static int searchRank(Item item, String query) {
         if (query == null || query.trim().isEmpty()) return 0;
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        String title = item.title == null ? "" : item.title.toLowerCase(Locale.ROOT);
-        String sub = item.subtitle == null ? "" : item.subtitle.toLowerCase(Locale.ROOT);
+        String q = SearchText.normalize(query);
+        String title = SearchText.normalize(item.title);
+        String sub = SearchText.normalize(item.subtitle);
         if (title.equals(q)) return 0;
         if (title.startsWith(q)) return 1;
         if (title.contains(q)) return 2;
@@ -83,7 +204,7 @@ public final class HomeLogic {
     public static List<Item> filterSearch(List<Item> items, String query, int typeFilter) {
         List<Item> out = new ArrayList<>();
         for (Item item : items) {
-            if (typeFilter >= 0 && item.type != typeFilter) continue;
+            if (!typeMatches(item.type, typeFilter)) continue;
             if (searchRank(item, query) >= 0) out.add(item);
         }
         Collections.sort(out, new Comparator<Item>() {
@@ -95,14 +216,14 @@ public final class HomeLogic {
                 return Long.compare(b.time, a.time);
             }
         });
+        if (out.size() > 100) {
+            return new ArrayList<>(out.subList(0, 100));
+        }
         return out;
     }
 
     public static List<String> visibleSections(String orderCsv, String hiddenCsv) {
-        List<String> order = parseCsv(orderCsv);
-        for (String section : DEFAULT_SECTIONS) {
-            if (!order.contains(section)) order.add(section);
-        }
+        List<String> order = withMissingDefaults(parseCsv(orderCsv));
         Set<String> hidden = new HashSet<>(parseCsv(hiddenCsv));
         List<String> out = new ArrayList<>();
         for (String section : order) {
@@ -115,23 +236,53 @@ public final class HomeLogic {
     }
 
     public static List<String> allSectionsInOrder(String orderCsv) {
-        List<String> order = parseCsv(orderCsv);
+        return withMissingDefaults(parseCsv(orderCsv));
+    }
+
+    private static List<String> withMissingDefaults(List<String> order) {
         List<String> out = new ArrayList<>();
         for (String section : order) {
             if (isSection(section) && !out.contains(section)) out.add(section);
         }
-        for (String section : DEFAULT_SECTIONS) {
-            if (!out.contains(section)) out.add(section);
+        for (int i = 0; i < DEFAULT_SECTIONS.length; i++) {
+            String section = DEFAULT_SECTIONS[i];
+            if (out.contains(section)) continue;
+            int insertAt = out.size();
+            boolean placed = false;
+            for (int j = i - 1; j >= 0; j--) {
+                int at = out.indexOf(DEFAULT_SECTIONS[j]);
+                if (at >= 0) {
+                    insertAt = at + 1;
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed) {
+                for (int j = i + 1; j < DEFAULT_SECTIONS.length; j++) {
+                    int at = out.indexOf(DEFAULT_SECTIONS[j]);
+                    if (at >= 0) {
+                        insertAt = at;
+                        break;
+                    }
+                }
+            }
+            out.add(insertAt, section);
         }
         return out;
     }
 
+    public static boolean canHideSection(List<String> visible, String section) {
+        return visible != null && visible.size() > 1 && visible.contains(section);
+    }
+
     public static boolean isSection(String section) {
-        return SECTION_CONTINUE.equals(section) || SECTION_FAVORITES.equals(section);
+        return SECTION_CONTINUE.equals(section) || SECTION_RECENT.equals(section)
+                || SECTION_FAVORITES.equals(section);
     }
 
     public static String sectionTitle(String section) {
         if (SECTION_CONTINUE.equals(section)) return "继续";
+        if (SECTION_RECENT.equals(section)) return "最近播放";
         if (SECTION_FAVORITES.equals(section)) return "我的收藏";
         return section;
     }
@@ -164,5 +315,118 @@ public final class HomeLogic {
         String value = out.remove(index);
         out.add(target, value);
         return out;
+    }
+
+    public static String cleanSearchQuery(String query) {
+        if (query == null) return "";
+        String cleaned = query.trim().replaceAll("\\s+", " ");
+        if (cleaned.length() > MAX_SEARCH_QUERY_LEN) {
+            cleaned = cleaned.substring(0, MAX_SEARCH_QUERY_LEN).trim();
+        }
+        return cleaned;
+    }
+
+    public static List<String> parseSearchHistory(String stored) {
+        List<String> out = new ArrayList<>();
+        if (stored == null) return out;
+        for (String part : stored.split(",")) {
+            String value = part.trim();
+            if (value.startsWith("b64:")) {
+                try {
+                    value = new String(java.util.Base64.getUrlDecoder()
+                            .decode(value.substring(4)),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                } catch (Exception ignored) {
+                    continue;
+                }
+            }
+            value = cleanSearchQuery(value);
+            if (value.isEmpty()) continue;
+            boolean duplicate = false;
+            for (String existing : out) {
+                if (existing.equalsIgnoreCase(value)) duplicate = true;
+            }
+            if (!duplicate) out.add(value);
+            if (out.size() >= MAX_SEARCH_HISTORY) break;
+        }
+        return out;
+    }
+
+    public static String joinSearchHistory(List<String> history) {
+        List<String> parts = new ArrayList<>();
+        if (history != null) {
+            for (String value : history) {
+                String cleaned = cleanSearchQuery(value);
+                if (cleaned.isEmpty()) continue;
+                parts.add("b64:" + java.util.Base64.getUrlEncoder()
+                        .withoutPadding().encodeToString(cleaned
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                if (parts.size() >= MAX_SEARCH_HISTORY) break;
+            }
+        }
+        return joinCsv(parts);
+    }
+
+    public static List<String> addSearchHistory(List<String> history, String query) {
+        List<String> out = new ArrayList<>();
+        String cleaned = cleanSearchQuery(query);
+        if (!cleaned.isEmpty()) out.add(cleaned);
+        if (history != null) {
+            for (String value : history) {
+                String item = cleanSearchQuery(value);
+                if (item.isEmpty() || item.equalsIgnoreCase(cleaned)) continue;
+                boolean duplicate = false;
+                for (String existing : out) {
+                    if (existing.equalsIgnoreCase(item)) duplicate = true;
+                }
+                if (!duplicate) out.add(item);
+                if (out.size() >= MAX_SEARCH_HISTORY) break;
+            }
+        }
+        return out;
+    }
+
+    public static List<String> removeSearchHistory(List<String> history,
+                                                   String query) {
+        List<String> out = new ArrayList<>();
+        String cleaned = cleanSearchQuery(query);
+        if (history != null) {
+            for (String value : history) {
+                String item = cleanSearchQuery(value);
+                if (!item.isEmpty() && !item.equalsIgnoreCase(cleaned)) {
+                    out.add(item);
+                }
+            }
+        }
+        return out;
+    }
+
+    public static List<Item> recentExcluding(List<Item> recent,
+                                             List<Item> continueItems, int cap) {
+        Set<Long> shown = new HashSet<>();
+        if (continueItems != null) {
+            for (Item item : continueItems) {
+                if (item != null && item.type == TYPE_MUSIC && item.trackId > 0) {
+                    shown.add(item.trackId);
+                }
+            }
+        }
+        List<Item> out = new ArrayList<>();
+        if (recent != null) {
+            for (Item item : recent) {
+                if (item == null || shown.contains(item.trackId)) continue;
+                out.add(item);
+                if (cap > 0 && out.size() >= cap) break;
+            }
+        }
+        return out;
+    }
+
+    public static int tabIndexAt(float x, float width, float pad, int count) {
+        if (count <= 0 || width <= pad * 2 || x < pad || x >= width - pad) {
+            return -1;
+        }
+        int index = (int) ((x - pad) / ((width - pad * 2) / count));
+        return Math.max(0, Math.min(count - 1, index));
     }
 }

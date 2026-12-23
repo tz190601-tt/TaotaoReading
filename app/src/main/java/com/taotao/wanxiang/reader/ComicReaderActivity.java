@@ -54,6 +54,7 @@ public class ComicReaderActivity extends Activity {
     private static final int MODE_SCROLL = 0;
 
     private static final int MODE_PAGE = 1;
+    private static final int MODE_DUAL = 2;
     private static final String PREF_MODE = "comic_reader_mode";
 
     private long bookId;
@@ -69,6 +70,8 @@ public class ComicReaderActivity extends Activity {
     private volatile int loadSeq;
 
     private Object imageOwner = new Object();
+    private final Object preloadOwner = new Object();
+    private volatile int preloadedChapter = -1;
 
     private final ProgressCoalescer progressSaver =
             new ProgressCoalescer(r -> App.io().execute(r));
@@ -89,8 +92,9 @@ public class ComicReaderActivity extends Activity {
     private BlurTarget blurTarget;
     private ScrollView scrollView;
     private LinearLayout pageList;
-    private FrameLayout pageBox;
+    private LinearLayout pageBox;
     private ImageView pageImage;
+    private ImageView pageImage2;
     private TextView pageIndicator;
     private GlassBar topBar;
     private GlassBar bottomBar;
@@ -144,10 +148,16 @@ public class ComicReaderActivity extends Activity {
             return;
         }
         readingTracker = new ReadingTimeTracker(this, bookId, book.name, ReadingStats.TYPE_COMIC);
-        mode = Prefs.getInt(this, PREF_MODE, MODE_SCROLL);
+        mode = ComicPageMode.sanitize(Prefs.getInt(this, PREF_MODE, MODE_SCROLL), dualAllowed());
         buildUi();
         hideSystemBars();
         loadBook();
+    }
+
+    private boolean dualAllowed() {
+        android.content.res.Configuration cfg = getResources().getConfiguration();
+        return cfg.screenWidthDp >= ComicPageMode.DUAL_MIN_WIDTH_DP
+                || cfg.smallestScreenWidthDp >= ComicPageMode.DUAL_MIN_WIDTH_DP;
     }
 
     private int dp(float v) {
@@ -216,11 +226,16 @@ public class ComicReaderActivity extends Activity {
         });
         blurTarget.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
 
-        pageBox = new FrameLayout(this);
+        pageBox = new LinearLayout(this);
+        pageBox.setOrientation(LinearLayout.HORIZONTAL);
         pageBox.setBackgroundColor(Color.BLACK);
         pageImage = new ImageView(this);
         pageImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        pageBox.addView(pageImage, new FrameLayout.LayoutParams(-1, -1));
+        pageBox.addView(pageImage, new LinearLayout.LayoutParams(0, -1, 1f));
+        pageImage2 = new ImageView(this);
+        pageImage2.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pageImage2.setVisibility(View.GONE);
+        pageBox.addView(pageImage2, new LinearLayout.LayoutParams(0, -1, 1f));
         final android.view.GestureDetector pageGesture = new android.view.GestureDetector(this,
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
@@ -301,7 +316,7 @@ public class ComicReaderActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView prevB = btn("上一话");
         TextView tocB = btn("目录");
-        modeBtn = btn(mode == MODE_SCROLL ? "竖读" : "分页");
+        modeBtn = btn(ComicPageMode.label(mode));
         TextView nextB = btn("下一话");
         prevB.setOnClickListener(v -> prevChapter());
         nextB.setOnClickListener(v -> nextChapter());
@@ -573,6 +588,7 @@ public class ComicReaderActivity extends Activity {
         book = r.book;
         chapters = r.chapters;
         chapterIndex = r.chapterIndex;
+        preloadedChapter = -1;
         healTriedForChapter = true;
         chapterFromDownload = false;
         if (chapterTv != null && chapterIndex >= 0 && chapterIndex < chapters.size()) {
@@ -666,8 +682,11 @@ public class ComicReaderActivity extends Activity {
                 Math.max(0, pageUrls.size() - 1)) : 0;
         buildPageViews();
         applyModeVisibility();
-        if (mode == MODE_PAGE) {
+        if (mode != MODE_SCROLL) {
             restorePending = false;
+            if (mode == MODE_DUAL) {
+                currentPage = ComicPageMode.pairStart(currentPage);
+            }
             showPagedImage(currentPage);
         } else {
 
@@ -846,9 +865,12 @@ public class ComicReaderActivity extends Activity {
 
     private void applyModeVisibility() {
         scrollView.setVisibility(mode == MODE_SCROLL ? View.VISIBLE : View.GONE);
-        pageBox.setVisibility(mode == MODE_PAGE ? View.VISIBLE : View.GONE);
+        pageBox.setVisibility(mode == MODE_SCROLL ? View.GONE : View.VISIBLE);
+        if (pageImage2 != null) {
+            pageImage2.setVisibility(mode == MODE_DUAL ? View.VISIBLE : View.GONE);
+        }
         if (modeBtn != null) {
-            modeBtn.setText(mode == MODE_SCROLL ? "竖读" : "分页");
+            modeBtn.setText(ComicPageMode.label(mode));
         }
     }
 
@@ -857,11 +879,14 @@ public class ComicReaderActivity extends Activity {
         if (mode == MODE_SCROLL) {
             currentPage = computeCurrentPage(scrollView.getScrollY());
         }
-        mode = mode == MODE_SCROLL ? MODE_PAGE : MODE_SCROLL;
+        mode = ComicPageMode.next(mode, dualAllowed());
+        if (mode == MODE_DUAL) {
+            currentPage = ComicPageMode.pairStart(currentPage);
+        }
         Prefs.putInt(this, PREF_MODE, mode);
         restorePending = false;
         applyModeVisibility();
-        if (mode == MODE_PAGE) {
+        if (mode != MODE_SCROLL) {
             showPagedImage(currentPage);
         } else {
             ensureSlotWindow(currentPage);
@@ -872,7 +897,7 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void turnPage(int delta) {
-        int target = currentPage + delta;
+        int target = currentPage + delta * ComicPageMode.step(mode);
         if (target < 0) {
             if (chapterIndex > 0) {
                 Widgets.toast(this, "已是本话第一页");
@@ -898,9 +923,20 @@ public class ComicReaderActivity extends Activity {
         if (page < 0 || page >= pageUrls.size()) {
             return;
         }
+        loadPagedInto(pageImage, page);
+        if (mode == MODE_DUAL) {
+            if (page + 1 < pageUrls.size()) {
+                loadPagedInto(pageImage2, page + 1);
+            } else {
+                pageImage2.setImageBitmap(null);
+            }
+        }
+    }
+
+    private void loadPagedInto(final ImageView target, final int page) {
         final String url = pageUrls.get(page);
         final int seq = loadSeq;
-        pageImage.setImageBitmap(null);
+        target.setImageBitmap(null);
         ComicImageLoader.load(this, url, contentWidth(), imageOwner, new ComicImageLoader.Callback() {
 
             private boolean stale() {
@@ -914,8 +950,10 @@ public class ComicReaderActivity extends Activity {
                     return;
                 }
                 pagedFailedPages.remove(page);
-                if (page == currentPage && mode == MODE_PAGE) {
-                    pageImage.setImageBitmap(bitmap);
+                if (mode != MODE_SCROLL
+                        && (page == currentPage
+                        || (mode == MODE_DUAL && page == currentPage + 1))) {
+                    target.setImageBitmap(bitmap);
                 }
             }
 
@@ -931,7 +969,7 @@ public class ComicReaderActivity extends Activity {
                     triggerImageHeal();
                     return;
                 }
-                if (page == currentPage && mode == MODE_PAGE) {
+                if (page == currentPage && mode != MODE_SCROLL) {
                     Widgets.toast(ComicReaderActivity.this, "本页加载失败");
                 }
             }
@@ -996,7 +1034,51 @@ public class ComicReaderActivity extends Activity {
         restorePending = false;
     }
 
+    private void maybePreloadNextChapter() {
+        if (!ComicPreloadPolicy.shouldPreloadNext(currentPage, pageUrls.size(),
+                chapterIndex, chapters.size(), preloadedChapter)) {
+            return;
+        }
+        final int nextIdx = chapterIndex + 1;
+        preloadedChapter = nextIdx;
+        final Book bookSnap = book;
+        final List<Chapter> chaptersSnap = chapters;
+        if (bookSnap == null || nextIdx >= chaptersSnap.size()) return;
+        final Chapter next = chaptersSnap.get(nextIdx);
+        App.io().execute(() -> {
+            try {
+                String dlText = downloadedStore.get(bookId, nextIdx);
+                String listText = dlText != null && !dlText.isEmpty() ? dlText
+                        : (next.url == null ? null : contentCache.get(
+                        ContentCache.key(ContentCache.scope(
+                                "comic", bookId, bookSnap.sourceUrl), next.url)));
+                List<String> urls = ComicPages.splitImages(listText);
+                if (urls.isEmpty()) {
+                    SourceDao.SourceRow row = bookSnap.sourceUrl == null
+                            ? null : new SourceDao(ComicReaderActivity.this)
+                            .getByUrl(bookSnap.sourceUrl);
+                    if (row == null || row.rawJson == null) return;
+                    BookSource src = BookSource.parse(row.rawJson);
+                    urls = SourceEngine.fetchComicImages(
+                            src, bookSnap.bookUrl, next.url);
+                    if (next.url != null && urls != null && !urls.isEmpty()) {
+                        contentCache.put(ContentCache.key(ContentCache.scope(
+                                "comic", bookId, bookSnap.sourceUrl), next.url),
+                                ComicPages.joinImages(urls));
+                    }
+                }
+                String first = ComicPreloadPolicy.firstImageOnly(urls);
+                if (first != null && !destroyed) {
+                    ComicImageLoader.prefetch(
+                            ComicReaderActivity.this, first, preloadOwner);
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private void prefetchAround(int page) {
+        maybePreloadNextChapter();
         for (int i = page + 1; i <= page + 3 && i < pageUrls.size(); i++) {
             ComicImageLoader.prefetch(this, pageUrls.get(i), imageOwner);
         }
@@ -1007,8 +1089,8 @@ public class ComicReaderActivity extends Activity {
 
     private void updateIndicator() {
         if (pageIndicator != null) {
-            pageIndicator.setText(pageUrls.isEmpty()
-                    ? "" : (currentPage + 1) + " / " + pageUrls.size());
+            pageIndicator.setText(ComicPageMode.indicator(mode, currentPage,
+                    pageUrls.size()));
         }
     }
 
@@ -1122,8 +1204,8 @@ public class ComicReaderActivity extends Activity {
             slot.loaded = false;
             slot.loadRequested = false;
         }
-        if (mode == MODE_PAGE) {
-            showPagedImage(page);
+        if (mode != MODE_SCROLL) {
+            showPagedImage(mode == MODE_DUAL ? ComicPageMode.pairStart(page) : page);
         } else {
             ensureSlotWindow(page);
             scrollView.post(() -> scrollToPage(page, keepRatio));
@@ -1157,6 +1239,7 @@ public class ComicReaderActivity extends Activity {
         saveProgress();
         progressSaver.flush();
         ComicImageLoader.cancelOwner(imageOwner);
+        ComicImageLoader.cancelOwner(preloadOwner);
 
         if (tocDialog != null) {
             try { tocDialog.dismiss(); } catch (Exception ignored) {}

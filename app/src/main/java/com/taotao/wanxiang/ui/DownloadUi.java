@@ -40,7 +40,7 @@ public final class DownloadUi {
                     com.taotao.wanxiang.data.SourceDao.SourceRow row =
                             new com.taotao.wanxiang.data.SourceDao(act).getByUrl(book.sourceUrl);
                     if (row != null && row.rawJson != null) {
-                        comic = com.taotao.wanxiang.source.BookSource.parse(row.rawJson).isComic();
+                        comic = com.taotao.wanxiang.source.BookSource.isComicCached(row.url, row.rawJson);
                     }
                 }
             } catch (Exception ignored) {
@@ -58,6 +58,21 @@ public final class DownloadUi {
                                      final boolean comic) {
         final String unit = comic ? "话" : "章";
         if (act.isFinishing() || act.isDestroyed()) return;
+        int queuedPos = BookDownloader.get().queuePosition(book.id);
+        if (queuedPos > 0) {
+            GlassDialog.Builder qb = new GlassDialog.Builder(act)
+                    .title("下载整本")
+                    .message("《" + safeName(book) + "》已在下载队列中（第 " + queuedPos + " 位），前面的下载完成后自动开始。")
+                    .negative("关闭", null)
+                    .positiveDanger("移出队列", () -> {
+                        BookDownloader.get().removeQueued(book.id);
+                        Widgets.toast(act, "已移出下载队列");
+                        if (onChanged != null) onChanged.run();
+                    });
+            applyColors(qb, colorsOrNull);
+            qb.show();
+            return;
+        }
         if (BookDownloader.get().isDownloading(book.id)) {
             int done = meta == null ? 0 : meta.done;
             int total = meta == null ? 0 : meta.total;
@@ -120,7 +135,8 @@ public final class DownloadUi {
                 .title("下载整本")
                 .content(box)
                 .cancelable(false)
-                .negative("取消下载", () -> BookDownloader.get().cancel());
+                .positive("暂停", () -> BookDownloader.get().pause())
+                .negative("取消下载", () -> BookDownloader.get().cancelBook(book.id));
         applyColors(b, colorsOrNull);
         final GlassDialog.Handle dialog = b.build();
         dialog.show();
@@ -176,6 +192,8 @@ public final class DownloadUi {
                 if (onChanged != null) onChanged.run();
                 if (r.error != null) {
                     Widgets.toast(act, r.error);
+                } else if (r.paused) {
+                    Widgets.toast(act, "已暂停，已保存 " + r.done + " " + unit + "，再次下载可继续");
                 } else if (r.cancelled) {
                     Widgets.toast(act, "已取消下载，已保存 " + r.done + " " + unit + "，下次可继续");
                 } else if (r.failed == null || r.failed.isEmpty()) {
@@ -188,13 +206,20 @@ public final class DownloadUi {
                     GlassDialog.Builder ib = new GlassDialog.Builder(act)
                             .title("下载完成（部分失败）")
                             .message(msg)
-                            .positive("知道了", null);
+                            .negative("知道了", null)
+                            .positive("重试失败" + unit, () ->
+                                    startDownload(act, book, store, onChanged, colorsOrNull, unit));
                     applyColors(ib, colorsOrNull);
                     ib.show();
                 }
             }
         };
-        BookDownloader.get().start(act, book, listenerRef[0]);
+        int queuedAt = BookDownloader.get().start(act, book, listenerRef[0]);
+        if (queuedAt > 0) {
+            unregisterLifecycle.run();
+            if (dialog.isShowing()) dialog.dismiss();
+            Widgets.toast(act, "已加入下载队列（第 " + queuedAt + " 位）");
+        }
     }
 
     private static String crossSummary(BookDownloader.Result r) {

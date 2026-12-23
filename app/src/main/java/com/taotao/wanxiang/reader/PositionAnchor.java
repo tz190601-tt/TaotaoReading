@@ -28,22 +28,48 @@ public final class PositionAnchor {
             return 0;
         }
         int clamped = Math.max(0, Math.min(offset, text.length()));
+        int found = resolveAnchor(text, clamped, anchor);
+        return found >= 0 ? found : clamped;
+    }
+
+    public static double fractionOf(String text, int offset) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        int clamped = Math.max(0, Math.min(offset, text.length()));
+        return clamped / (double) text.length();
+    }
+
+    public static int resolveWithFraction(String text, String anchor,
+                                          double fraction) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        double f = Double.isNaN(fraction) ? 0
+                : Math.max(0, Math.min(1, fraction));
+        int hint = (int) Math.round(f * text.length());
+        int found = resolveAnchor(text, hint, anchor);
+        return found >= 0 ? found : hint;
+    }
+
+    private static int resolveAnchor(String text, int nearOffset,
+                                     String anchor) {
         String normAnchor = normalize(anchor);
         if (normAnchor.length() < MIN_ANCHOR_LENGTH) {
-            return clamped;
+            return -1;
         }
         Normalized norm = normalizeWithMap(text);
-        int found = findNearest(norm.text, normAnchor, normIndexOf(norm, clamped));
+        int found = findNearest(norm.text, normAnchor,
+                normIndexOf(norm, nearOffset));
         if (found < 0) {
-            String shorter = normAnchor.substring(0, Math.min(normAnchor.length(), 24));
+            String shorter = normAnchor.substring(0,
+                    Math.min(normAnchor.length(), 24));
             if (shorter.length() >= MIN_ANCHOR_LENGTH) {
-                found = findNearest(norm.text, shorter, normIndexOf(norm, clamped));
+                found = findNearest(norm.text, shorter,
+                        normIndexOf(norm, nearOffset));
             }
         }
-        if (found < 0) {
-            return clamped;
-        }
-        return norm.map[found];
+        return found < 0 ? -1 : norm.map[found];
     }
 
     private static int findNearest(String haystack, String needle, int nearIndex) {

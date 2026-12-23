@@ -24,6 +24,7 @@ import com.taotao.wanxiang.MainActivity;
 import com.taotao.wanxiang.data.Book;
 import com.taotao.wanxiang.data.BookDao;
 import com.taotao.wanxiang.data.Chapter;
+import com.taotao.wanxiang.data.DownloadedStore;
 import com.taotao.wanxiang.glass.GlassHelper;
 import com.taotao.wanxiang.glass.GlassTabBar;
 import com.taotao.wanxiang.glass.blur.BlurTarget;
@@ -54,6 +55,12 @@ public class ChapterOverviewActivity extends Activity {
     private int currentChapter;
     private Book book;
     private final List<Card> cards = new ArrayList<Card>();
+    private final List<Card> displayCards = new ArrayList<Card>();
+    private int overviewFilter = ChapterOverview.FILTER_ALL;
+    private TextView[] overviewChips;
+    private java.util.Set<Integer> downloadedIndexes =
+            new java.util.HashSet<Integer>();
+    private boolean loadFinished;
     private CardAdapter adapter;
     private ProgressBar loadingBar;
     private TextView emptyText;
@@ -174,6 +181,36 @@ public class ChapterOverviewActivity extends Activity {
         titleRow.addView(metaCol, metaLp);
         root.addView(titleRow);
 
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        filterRow.setPadding(pad, Dimen.dp(this, Design.SPACE_SM), pad, 0);
+        String[] filterLabels = {"全部", "未读", "已下载"};
+        overviewChips = new TextView[filterLabels.length];
+        for (int i = 0; i < filterLabels.length; i++) {
+            final int filter = i;
+            TextView chip = Widgets.text(this, filterLabels[i], Design.TEXT_SUB,
+                    Design.textSecondary, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(Dimen.dp(this, 14), Dimen.dp(this, 6),
+                    Dimen.dp(this, 14), Dimen.dp(this, 6));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    setOverviewFilter(filter);
+                }
+            });
+            overviewChips[i] = chip;
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) chipLp.leftMargin = Dimen.dp(this, Design.SPACE_SM);
+            filterRow.addView(chip, chipLp);
+        }
+        root.addView(filterRow);
+        refreshOverviewChips();
+
         loadingBar = new ProgressBar(this);
         root.addView(loadingBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -236,7 +273,7 @@ public class ChapterOverviewActivity extends Activity {
                 }
             }
         });
-        setContentView(frame);
+        com.taotao.wanxiang.ui.WideContent.setContentView(this, frame, 840);
 
         loadCards();
     }
@@ -256,8 +293,12 @@ public class ChapterOverviewActivity extends Activity {
                         @Override public void run() {
                             if (!alive) return;
                             loadingBar.setVisibility(View.GONE);
+                            loadFinished = true;
                             if (built.isEmpty()) {
+                                emptyText.setText("没有可速览的章节");
                                 emptyText.setVisibility(View.VISIBLE);
+                            } else {
+                                refreshDisplay();
                             }
                         }
                     });
@@ -266,6 +307,7 @@ public class ChapterOverviewActivity extends Activity {
                         @Override public void run() {
                             if (!alive) return;
                             loadingBar.setVisibility(View.GONE);
+                            loadFinished = true;
                             emptyText.setText("速览生成失败");
                             emptyText.setVisibility(View.VISIBLE);
                         }
@@ -283,6 +325,14 @@ public class ChapterOverviewActivity extends Activity {
             return out;
         }
         totalChapters = chapters.size();
+        if (book.type == 0) {
+            java.util.Set<Integer> all = new java.util.HashSet<Integer>();
+            for (int i = 0; i < chapters.size(); i++) all.add(i);
+            downloadedIndexes = all;
+        } else {
+            downloadedIndexes = new DownloadedStore(this)
+                    .downloadedIndexes(bookId);
+        }
         List<String> titles = new ArrayList<String>();
         for (Chapter ch : chapters) {
             titles.add(ch.title == null ? "" : ch.title);
@@ -337,9 +387,44 @@ public class ChapterOverviewActivity extends Activity {
             @Override public void run() {
                 if (!alive) return;
                 cards.addAll(batch);
-                adapter.notifyDataSetChanged();
+                refreshDisplay();
             }
         });
+    }
+
+    private void setOverviewFilter(int filter) {
+        if (overviewFilter == filter) return;
+        overviewFilter = filter;
+        refreshOverviewChips();
+        refreshDisplay();
+    }
+
+    private void refreshOverviewChips() {
+        if (overviewChips == null) return;
+        for (int i = 0; i < overviewChips.length; i++) {
+            Widgets.styleFilterChip(overviewChips[i], overviewFilter == i);
+        }
+    }
+
+    private void refreshDisplay() {
+        int current = currentChapter >= 0 ? currentChapter
+                : (book == null ? -1 : book.lastChapterIndex);
+        displayCards.clear();
+        for (Card card : cards) {
+            if (ChapterOverview.matchesFilter(card.index, current,
+                    downloadedIndexes, overviewFilter)) {
+                displayCards.add(card);
+            }
+        }
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (emptyText != null && loadFinished && !cards.isEmpty()) {
+            boolean empty = displayCards.isEmpty();
+            emptyText.setText("这一类还没有章节");
+            emptyText.setVisibility(empty ? View.VISIBLE : View.GONE);
+            if (listView != null) {
+                listView.setVisibility(empty ? View.GONE : View.VISIBLE);
+            }
+        }
     }
 
     private String fingerprint(File bookFile, int chapterCount) {
@@ -568,19 +653,19 @@ public class ChapterOverviewActivity extends Activity {
     private final class CardAdapter extends BaseAdapter {
 
         @Override public int getCount() {
-            return cards.size();
+            return displayCards.size();
         }
 
         @Override public Object getItem(int position) {
-            return cards.get(position);
+            return displayCards.get(position);
         }
 
         @Override public long getItemId(int position) {
-            return cards.get(position).index;
+            return displayCards.get(position).index;
         }
 
         @Override public View getView(int position, View convertView, ViewGroup parent) {
-            Card card = cards.get(position);
+            Card card = displayCards.get(position);
             LinearLayout root;
             Holder h;
             if (convertView instanceof LinearLayout

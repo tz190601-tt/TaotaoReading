@@ -96,7 +96,7 @@ public class VideoRepository {
             resp = Http.requestStrict(enforced, "GET", null, null, "UTF-8", 15000);
         } catch (IOException e) {
             throw new VideoException(VideoException.Kind.NETWORK,
-                    e.getMessage() == null ? "拉取配置失败" : e.getMessage(), e);
+                    com.taotao.wanxiang.util.FriendlyError.of(e), e);
         }
         if (resp.code != 200) {
             throw new VideoException(VideoException.Kind.HTTP, "HTTP " + resp.code,

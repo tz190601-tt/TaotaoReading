@@ -25,6 +25,7 @@ public final class LineProber {
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String[]> OK_VALUES =
             new ConcurrentHashMap<>();
+    static final int MAX_CACHE_ENTRIES = 256;
 
     private LineProber() {
     }
@@ -269,6 +270,7 @@ public final class LineProber {
     }
 
     public static boolean cachedOk(String key, long nowMs) {
+        if (key == null) return false;
         Long expiry = OK_CACHE.get(key);
         if (expiry == null) {
             return false;
@@ -287,11 +289,46 @@ public final class LineProber {
 
     public static void markOk(String key, long nowMs, String url, String referer,
                               String userAgent) {
+        if (key == null) return;
+        pruneCache(nowMs);
         OK_CACHE.put(key, nowMs + CACHE_TTL_MS);
         OK_VALUES.put(key, new String[]{
                 url == null ? "" : url,
                 referer == null ? "" : referer,
                 userAgent == null ? "" : userAgent});
+    }
+
+    private static void pruneCache(long nowMs) {
+        if (OK_CACHE.size() < MAX_CACHE_ENTRIES) return;
+        for (Map.Entry<String, Long> e : OK_CACHE.entrySet()) {
+            if (e.getValue() == null || nowMs >= e.getValue()) {
+                OK_CACHE.remove(e.getKey(), e.getValue());
+                OK_VALUES.remove(e.getKey());
+            }
+        }
+        while (OK_CACHE.size() >= MAX_CACHE_ENTRIES) {
+            String oldestKey = null;
+            long oldestExpiry = Long.MAX_VALUE;
+            for (Map.Entry<String, Long> e : OK_CACHE.entrySet()) {
+                long expiry = e.getValue() == null ? 0 : e.getValue();
+                if (expiry < oldestExpiry) {
+                    oldestExpiry = expiry;
+                    oldestKey = e.getKey();
+                }
+            }
+            if (oldestKey == null) break;
+            OK_CACHE.remove(oldestKey);
+            OK_VALUES.remove(oldestKey);
+        }
+    }
+
+    static int cacheSize() {
+        return OK_CACHE.size();
+    }
+
+    static void clearCacheForTest() {
+        OK_CACHE.clear();
+        OK_VALUES.clear();
     }
 
     public static String[] cachedValue(String key, long nowMs) {

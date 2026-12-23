@@ -43,7 +43,32 @@ public final class ChapterOverview {
         Collections.addAll(STOP_BIGRAMS, stops);
     }
 
+    public static final int FILTER_ALL = 0;
+    public static final int FILTER_UNREAD = 1;
+    public static final int FILTER_DOWNLOADED = 2;
+
     private ChapterOverview() {
+    }
+
+    public static boolean matchesFilter(int index, int currentChapter,
+                                        Set<Integer> downloaded, int filter) {
+        if (index < 0) return false;
+        if (filter == FILTER_UNREAD) {
+            return currentChapter < 0 || index > currentChapter;
+        }
+        if (filter == FILTER_DOWNLOADED) {
+            return downloaded != null && downloaded.contains(index);
+        }
+        return true;
+    }
+
+    public static List<Integer> filterIndexes(int total, int currentChapter,
+                                              Set<Integer> downloaded, int filter) {
+        List<Integer> out = new ArrayList<Integer>();
+        for (int i = 0; i < total; i++) {
+            if (matchesFilter(i, currentChapter, downloaded, filter)) out.add(i);
+        }
+        return out;
     }
 
     public static int estimateMinutes(int charCount) {

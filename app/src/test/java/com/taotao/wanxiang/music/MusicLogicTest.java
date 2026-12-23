@@ -67,6 +67,16 @@ public class MusicLogicTest {
         MusicTrack b = new MusicTrack(); b.sourceKey = "x"; b.title = "B";
         tracks.add(a); tracks.add(b);
         check("dedupe key", MusicLogic.dedupeBySourceKey(tracks).size() == 1);
+        check("average color", MusicLogic.averageColor(
+                new int[]{0xFF000000, 0xFFFFFFFF, 0x00FF0000}) == 0xFF7F7F7F);
+        check("average empty", MusicLogic.averageColor(new int[0]) == 0
+                && MusicLogic.averageColor(null) == 0);
+        check("blend color", MusicLogic.blendColor(0xFF000000, 0xFFFFFFFF, 0.5f)
+                == 0xFF808080);
+        check("backdrop fallback", MusicLogic.backdropColor(0xFF101010, 0, true)
+                == 0xFF101010);
+        int backdrop = MusicLogic.backdropColor(0xFF000000, 0xFFFF0000, true);
+        check("backdrop tinted", ((backdrop >> 16) & 0xFF) > (backdrop & 0xFF));
         System.out.println("MusicLogicTest failed=" + failed);
         if (failed > 0) System.exit(1);
     }

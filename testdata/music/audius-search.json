@@ -1,0 +1,9 @@
+{"data":[
+ {"id":"D7KyD","title":"示例曲目","duration":187,"user":{"name":"示例歌手"},
+  "artwork":{"150x150":"https://node1.example.net/content/abc/150x150.jpg",
+             "480x480":"https://node1.example.net/content/abc/480x480.jpg"},
+  "stream":{"url":"https://node2.example.net/v1/tracks/D7KyD/stream"}},
+ {"id":"x9","title":"无封面曲目","duration":"95.5","user":{"name":"另一位"},
+  "stream":{"url":"http://node2.example.net/insecure.mp3"}},
+ {"title":"缺 id 应跳过","duration":10,"user":{"name":"无名"}}
+]}

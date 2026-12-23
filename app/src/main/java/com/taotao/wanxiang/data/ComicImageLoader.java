@@ -49,6 +49,7 @@ public final class ComicImageLoader {
     private static final String DOWNLOAD_DIR_NAME = "comic_downloads";
 
     static final int QUEUE_CAPACITY = 96;
+    static final int MAX_WAITERS = 128;
 
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(
             6, 6, 0L, TimeUnit.MILLISECONDS,
@@ -95,11 +96,16 @@ public final class ComicImageLoader {
                                             final T failureValue) {
         final Flight<T> flight;
         boolean leader;
+        boolean overflow = false;
         synchronized (FLIGHTS) {
             Flight<?> existing = FLIGHTS.get(key);
             if (existing != null) {
                 flight = (Flight<T>) existing;
-                flight.waiters.add(new Waiter<T>(owner, done));
+                if (flight.waiters.size() < MAX_WAITERS) {
+                    flight.waiters.add(new Waiter<T>(owner, done));
+                } else {
+                    overflow = true;
+                }
                 leader = false;
             } else {
                 flight = new Flight<T>();
@@ -108,7 +114,14 @@ public final class ComicImageLoader {
                 leader = true;
             }
         }
-        if (!leader) return;
+        if (!leader) {
+            if (overflow && done != null
+                    && (owner == null
+                            || !CANCELLED_OWNERS.contains(owner))) {
+                done.onDone(failureValue);
+            }
+            return;
+        }
         Runnable task = new Runnable() {
             @Override public void run() {
                 synchronized (FLIGHTS) { flight.started = true; }
@@ -239,6 +252,7 @@ public final class ComicImageLoader {
 
     public static void loadSize(final Context ctx, final String url, Object owner,
                                 final SizeCallback cb) {
+        if (cb == null) return;
         if (url == null || url.isEmpty()) {
             cb.onSize(url, 0, 0);
             return;
@@ -261,6 +275,7 @@ public final class ComicImageLoader {
 
     public static void load(final Context ctx, final String url, final int targetW,
                             Object owner, final Callback cb) {
+        if (cb == null) return;
         if (url == null || url.isEmpty()) {
             cb.onFailed(url);
             return;

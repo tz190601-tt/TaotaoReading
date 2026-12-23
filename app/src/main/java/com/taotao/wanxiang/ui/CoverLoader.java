@@ -19,11 +19,13 @@ public final class CoverLoader {
                 }
             };
 
-    private static final java.util.Set<String> IN_FLIGHT =
-            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private static final java.util.Map<String, java.util.List<Callback>> IN_FLIGHT =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Map<String, Long> FAILED_AT =
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final long NEGATIVE_CACHE_MS = 60_000L;
+    static final int MAX_WAITING_CALLBACKS = 64;
+    static final int MAX_FAILED_ENTRIES = 512;
 
     private CoverLoader() {}
 
@@ -32,67 +34,93 @@ public final class CoverLoader {
     }
 
     public static void load(String url, Callback cb) {
-        if (url == null || url.isEmpty()) return;
+        loadInternal(url, false, cb);
+    }
+
+    public static void loadHttpsGuarded(String url, Callback cb) {
+        loadInternal(url, true, cb);
+    }
+
+    private static void loadInternal(String url, boolean guarded, Callback cb) {
+        if (url == null || url.isEmpty() || cb == null) return;
         Bitmap hit = CACHE.get(url);
         if (hit != null) {
             cb.onLoaded(url, hit);
             return;
         }
-        Long failedAt = FAILED_AT.get(url);
+        String flightKey = (guarded ? "g:" : "p:") + url;
+        Long failedAt = FAILED_AT.get(flightKey);
         if (failedAt != null && System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_MS) {
             return;
         }
-        if (!IN_FLIGHT.add(url)) {
+        java.util.List<Callback> waiting = new java.util.ArrayList<>();
+        waiting.add(cb);
+        java.util.List<Callback> existing = IN_FLIGHT.putIfAbsent(flightKey, waiting);
+        if (existing != null) {
+            synchronized (existing) {
+                if (IN_FLIGHT.get(flightKey) == existing) {
+                    if (existing.size() < MAX_WAITING_CALLBACKS
+                            && !existing.contains(cb)) {
+                        existing.add(cb);
+                    }
+                    return;
+                }
+            }
+            loadInternal(url, guarded, cb);
             return;
         }
         App.io().execute(() -> {
+            Bitmap bmp = null;
             try {
-                Bitmap bmp = downloadBitmap(url);
-                if (bmp != null) {
-                    CACHE.put(url, bmp);
-                    FAILED_AT.remove(url);
-                    App.onMain(() -> cb.onLoaded(url, bmp));
-                } else {
-                    FAILED_AT.put(url, System.currentTimeMillis());
-                }
+                bmp = guarded ? downloadBitmapGuarded(url) : downloadBitmap(url);
             } catch (OutOfMemoryError oom) {
-                FAILED_AT.put(url, System.currentTimeMillis());
-            } finally {
-                IN_FLIGHT.remove(url);
+                bmp = null;
+            }
+            java.util.List<Callback> callbacks;
+            synchronized (waiting) {
+                callbacks = IN_FLIGHT.remove(flightKey);
+            }
+            if (bmp != null) {
+                CACHE.put(url, bmp);
+                FAILED_AT.remove(flightKey);
+                final Bitmap result = bmp;
+                if (callbacks != null) {
+                    java.util.List<Callback> copy;
+                    synchronized (callbacks) {
+                        copy = new java.util.ArrayList<>(callbacks);
+                    }
+                    App.onMain(() -> {
+                        for (Callback callback : copy) {
+                            callback.onLoaded(url, result);
+                        }
+                    });
+                }
+            } else {
+                long now = System.currentTimeMillis();
+                pruneFailed(now);
+                FAILED_AT.put(flightKey, now);
             }
         });
     }
 
-    public static void loadHttpsGuarded(String url, Callback cb) {
-        if (url == null || url.isEmpty()) return;
-        Bitmap hit = CACHE.get(url);
-        if (hit != null) {
-            cb.onLoaded(url, hit);
-            return;
-        }
-        Long failedAt = FAILED_AT.get(url);
-        if (failedAt != null && System.currentTimeMillis() - failedAt < NEGATIVE_CACHE_MS) {
-            return;
-        }
-        if (!IN_FLIGHT.add(url)) {
-            return;
-        }
-        App.io().execute(() -> {
-            try {
-                Bitmap bmp = downloadBitmapGuarded(url);
-                if (bmp != null) {
-                    CACHE.put(url, bmp);
-                    FAILED_AT.remove(url);
-                    App.onMain(() -> cb.onLoaded(url, bmp));
-                } else {
-                    FAILED_AT.put(url, System.currentTimeMillis());
+    private static void pruneFailed(long now) {
+        if (FAILED_AT.size() < MAX_FAILED_ENTRIES) return;
+        FAILED_AT.entrySet().removeIf(
+                e -> e.getValue() == null
+                        || now - e.getValue() >= NEGATIVE_CACHE_MS);
+        while (FAILED_AT.size() >= MAX_FAILED_ENTRIES) {
+            String oldestKey = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (java.util.Map.Entry<String, Long> e : FAILED_AT.entrySet()) {
+                long at = e.getValue() == null ? 0 : e.getValue();
+                if (at < oldestAt) {
+                    oldestAt = at;
+                    oldestKey = e.getKey();
                 }
-            } catch (OutOfMemoryError oom) {
-                FAILED_AT.put(url, System.currentTimeMillis());
-            } finally {
-                IN_FLIGHT.remove(url);
             }
-        });
+            if (oldestKey == null) break;
+            FAILED_AT.remove(oldestKey);
+        }
     }
 
     private static Bitmap downloadBitmapGuarded(String rawUrl) {

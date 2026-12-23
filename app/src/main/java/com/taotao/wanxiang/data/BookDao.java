@@ -137,6 +137,8 @@ public class BookDao {
                             new String[]{String.valueOf(bookId)});
                     d.delete("downloads", "book_id=?",
                             new String[]{String.valueOf(bookId)});
+                    d.delete("bookmarks", "book_id=?",
+                            new String[]{String.valueOf(bookId)});
                     int bookRows = d.delete("books", "id=?",
                             new String[]{String.valueOf(bookId)});
                     d.setTransactionSuccessful();

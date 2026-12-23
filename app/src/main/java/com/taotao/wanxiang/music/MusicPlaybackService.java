@@ -13,24 +13,31 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.AudioManager;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
+import android.media.browse.MediaBrowser;
 import android.media.MediaMetadataRetriever;
+import android.media.audiofx.Equalizer;
+import android.service.media.MediaBrowserService;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
-import android.os.IBinder;
 import android.os.Looper;
+import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 
@@ -38,6 +45,8 @@ import com.taotao.wanxiang.MainActivity;
 import com.taotao.wanxiang.ui.PageKeys;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.GuardedFetch;
+import com.taotao.wanxiang.util.Prefs;
+import com.taotao.wanxiang.util.UiCopy;
 import com.taotao.wanxiang.video.GuardedHttpDataSource;
 
 import java.util.ArrayList;
@@ -45,7 +54,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class MusicPlaybackService extends Service {
+public class MusicPlaybackService extends MediaBrowserService {
 
     public static final String ACTION_PLAY_QUEUE = "com.taotao.wanxiang.music.PLAY_QUEUE";
     public static final String ACTION_TOGGLE = "com.taotao.wanxiang.music.TOGGLE";
@@ -61,6 +70,11 @@ public class MusicPlaybackService extends Service {
     public static final String ACTION_PAUSE_SOURCE = "com.taotao.wanxiang.music.PAUSE_SOURCE";
     public static final String ACTION_INSERT_NEXT = "com.taotao.wanxiang.music.INSERT_NEXT";
     public static final String ACTION_APPEND = "com.taotao.wanxiang.music.APPEND";
+    public static final String ACTION_APPLY_FX = "com.taotao.wanxiang.music.APPLY_FX";
+    public static final String ACTION_PLAY_MEDIA_ID = "com.taotao.wanxiang.music.PLAY_MEDIA_ID";
+    public static final String ACTION_QUEUE_MOVE = "com.taotao.wanxiang.music.QUEUE_MOVE";
+    public static final String ACTION_QUEUE_REMOVE = "com.taotao.wanxiang.music.QUEUE_REMOVE";
+    public static final String ACTION_QUEUE_TO_NEXT = "com.taotao.wanxiang.music.QUEUE_TO_NEXT";
 
     public static final String EXTRA_TRACK_IDS = "track_ids";
     public static final String EXTRA_INDEX = "index";
@@ -69,11 +83,48 @@ public class MusicPlaybackService extends Service {
     public static final String EXTRA_SLEEP_MINUTES = "sleep_minutes";
     public static final String EXTRA_TRACK_ID = "track_id";
     public static final String EXTRA_SOURCE_ID = "source_id";
+    public static final String EXTRA_MEDIA_ID = "media_id";
+    public static final String EXTRA_DELTA = "delta";
+    public static final String EXTRA_CMD_TOKEN = "cmd_token";
+
+    private static String cachedCommandToken;
+
+    public static synchronized String commandToken(Context ctx) {
+        if (cachedCommandToken != null) return cachedCommandToken;
+        String token = Prefs.getString(ctx, "music_cmd_token", "");
+        if (token == null || token.isEmpty()) {
+            token = java.util.UUID.randomUUID().toString();
+            Prefs.putString(ctx, "music_cmd_token", token);
+        }
+        cachedCommandToken = token;
+        return token;
+    }
 
     private static final String CHANNEL_ID = "music_playback";
     private static final int NOTIFICATION_ID = 4201;
 
     private ExoPlayer player;
+    private ExoPlayer altPlayer;
+    private Equalizer equalizer;
+    private Equalizer altEqualizer;
+    private float mainGain = 1f;
+    private float altGain = 1f;
+    private float fadeGainOut = 1f;
+    private ExoPlayer fadingOutPlayer;
+    private final PlaybackFx.CrossfadeMachine crossfade =
+            new PlaybackFx.CrossfadeMachine();
+    private MusicTrack preloadTrack;
+    private String preloadLyricsUrl = "";
+    private long preloadGeneration;
+    private long queueGeneration;
+    private long prepareGeneration;
+    private long fadeLastTickElapsed;
+    private int crossfadeSec;
+    private float speedRate = 1f;
+    private float pitchRate = 1f;
+    private boolean replayGainEnabled = true;
+    private boolean eqEnabled;
+    private int eqPreset = -1;
     private MediaSession session;
     private MusicDao dao;
     private final MusicLogic.QueueState queue = new MusicLogic.QueueState();
@@ -91,21 +142,29 @@ public class MusicPlaybackService extends Service {
     private boolean sleepAtTrackEnd;
     private Bitmap coverBitmap;
     private String coverKey = "";
+    private long lastQueueSignature = Long.MIN_VALUE;
+    private long lastStateQueueSignature = Long.MIN_VALUE;
+    private String lastMetadataSignature;
+    private String lastPlaybackSignature;
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            syncState();
             if (sleepAtElapsed > 0) {
                 long remaining = sleepAtElapsed - SystemClock.elapsedRealtime();
-                MusicPlayer.state().sleepRemainingMs = Math.max(0, remaining);
                 if (remaining <= 0) {
                     sleepAtElapsed = -1;
                     MusicPlayer.state().sleepRemainingMs = -1;
                     pauseInternal(true);
+                } else {
+                    MusicPlayer.state().sleepRemainingMs = remaining;
                 }
             }
-            handler.postDelayed(this, 1000);
+            syncState();
+            MusicPlayer.State state = MusicPlayer.state();
+            handler.postDelayed(this, MusicLogic.tickDelayMs(
+                    state.playing, state.buffering,
+                    sleepAtElapsed > 0 || sleepAtTrackEnd));
         }
     };
 
@@ -114,6 +173,49 @@ public class MusicPlaybackService extends Service {
         public void run() {
             if (player != null && player.isPlaying()) saveState();
             handler.postDelayed(this, 10000);
+        }
+    };
+
+    private final Runnable fadeRamp = new Runnable() {
+        @Override
+        public void run() {
+            if (crossfade.state != PlaybackFx.CrossfadeMachine.FADING) return;
+            long now = SystemClock.elapsedRealtime();
+            long delta = Math.max(0, now - fadeLastTickElapsed);
+            fadeLastTickElapsed = now;
+            boolean done = crossfade.advanceFade(delta);
+            applyVolumes();
+            if (done) {
+                finishFade();
+            } else {
+                handler.postDelayed(this, 50);
+            }
+        }
+    };
+
+    private final Runnable crossfadeCheck = new Runnable() {
+        @Override
+        public void run() {
+            maybeCrossfade();
+            long delay = crossfadeSec > 0 ? 1000 : 5000;
+            if (crossfadeSec > 0 && player != null && player.isPlaying()
+                    && !userPaused && player.getDuration() > 0) {
+                long remaining = player.getDuration()
+                        - player.getCurrentPosition();
+                if (remaining <= (crossfadeSec + 25L) * 1000L) delay = 200;
+            }
+            handler.postDelayed(this, delay);
+        }
+    };
+
+    private final AudioOwnership.Listener ownershipListener = newOwner -> {
+        if (newOwner != AudioOwnership.OWNER_MUSIC) {
+            handler.post(() -> {
+                if (!destroyed && (player != null && player.isPlaying()
+                        || crossfade.isFading())) {
+                    pauseInternal(false);
+                }
+            });
         }
     };
 
@@ -131,31 +233,14 @@ public class MusicPlaybackService extends Service {
         super.onCreate();
         dao = new MusicDao(this);
         createChannel();
-        player = new ExoPlayer.Builder(this).build();
-        player.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build(), true);
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_ENDED) {
-                    onTrackEnded();
-                }
-                syncState();
-            }
-
-            @Override
-            public void onIsPlayingChanged(boolean isPlaying) {
-                syncState();
-                updateNotification();
-            }
-
-            @Override
-            public void onPlayerError(PlaybackException error) {
-                onPlaybackError();
-            }
-        });
+        readFxSettings();
+        player = createPlayer(true);
+        altPlayer = createPlayer(false);
+        equalizer = createEqualizer(player);
+        altEqualizer = createEqualizer(altPlayer);
+        probeEqualizer();
+        applyFxToPlayers(true);
+        AudioOwnership.addListener(ownershipListener);
         session = new MediaSession(this, "TaotaoWanxiangMusic");
         session.setCallback(new MediaSession.Callback() {
             @Override
@@ -187,20 +272,305 @@ public class MusicPlaybackService extends Service {
             public void onStop() {
                 stopAndClearInternal();
             }
+
+            @Override
+            public void onSkipToQueueItem(long id) {
+                if (id >= 0 && id < queueTracks.size()) {
+                    jumpInternal((int) id);
+                }
+            }
+
+            @Override
+            public void onPlayFromMediaId(String mediaId, Bundle extras) {
+                playFromMediaIdInternal(mediaId);
+            }
+
+            @Override
+            public void onPrepareFromMediaId(String mediaId, Bundle extras) {
+                playFromMediaIdInternal(mediaId);
+            }
+
+            @Override
+            public void onPlayFromSearch(String query, Bundle extras) {
+                playFromSearchInternal(query);
+            }
+
+            @Override
+            public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                return handleMediaButton(mediaButtonIntent);
+            }
         });
+        setSessionToken(session.getSessionToken());
         session.setActive(true);
         registerReceiver(noisyReceiver,
                 new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
         handler.post(tick);
         handler.postDelayed(saveTick, 10000);
+        handler.postDelayed(crossfadeCheck, 1000);
         restoreSnapshot();
+    }
+
+
+    private AudioAttributes musicAttributes() {
+        return new AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build();
+    }
+
+    private ExoPlayer createPlayer(boolean handleFocus) {
+        ExoPlayer created = new ExoPlayer.Builder(this).build();
+        created.setAudioAttributes(musicAttributes(), handleFocus);
+        try {
+            AudioManager manager = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (manager != null) {
+                int sessionId = manager.generateAudioSessionId();
+                if (sessionId > 0) created.setAudioSessionId(sessionId);
+            }
+        } catch (Exception ignored) {
+        }
+        created.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                handlePlayerState(created, state);
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (created == player) {
+                    syncState();
+                    updateNotification();
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                onPlayerFailed(created);
+            }
+        });
+        return created;
+    }
+
+    private Equalizer createEqualizer(ExoPlayer target) {
+        try {
+            int sessionId = target.getAudioSessionId();
+            if (sessionId <= 0) return null;
+            Equalizer created = new Equalizer(0, sessionId);
+            created.setEnabled(false);
+            return created;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void probeEqualizer() {
+        MusicPlayer.State state = MusicPlayer.state();
+        if (equalizer == null) {
+            state.eqSupported = false;
+            state.eqBandFreqHz = new int[0];
+            state.eqBandLevelsMb = new int[0];
+            state.eqPresets = new String[0];
+            return;
+        }
+        try {
+            int bands = equalizer.getNumberOfBands();
+            if (bands <= 0) throw new IllegalStateException("no bands");
+            int[] freq = new int[bands];
+            int[] levels = new int[bands];
+            for (int i = 0; i < bands; i++) {
+                freq[i] = equalizer.getCenterFreq((short) i) / 1000;
+                levels[i] = equalizer.getBandLevel((short) i);
+            }
+            short[] range = equalizer.getBandLevelRange();
+            int presets = equalizer.getNumberOfPresets();
+            String[] names = new String[Math.max(0, presets)];
+            for (int i = 0; i < names.length; i++) {
+                String name = equalizer.getPresetName((short) i);
+                names[i] = name == null || name.isEmpty() ? "预设" : name;
+            }
+            state.eqSupported = true;
+            state.eqBandFreqHz = freq;
+            state.eqBandLevelsMb = levels;
+            state.eqMinMb = range != null && range.length > 0 ? range[0] : -1500;
+            state.eqMaxMb = range != null && range.length > 1 ? range[1] : 1500;
+            state.eqPresets = names;
+        } catch (Exception e) {
+            state.eqSupported = false;
+            state.eqBandFreqHz = new int[0];
+            state.eqBandLevelsMb = new int[0];
+            state.eqPresets = new String[0];
+        }
+    }
+
+    private void readFxSettings() {
+        crossfadeSec = PlaybackFx.clampCrossfadeSec(
+                Prefs.getInt(this, PlaybackFx.PREF_CROSSFADE_SEC, 0));
+        speedRate = PlaybackFx.rateFromX100(
+                Prefs.getInt(this, PlaybackFx.PREF_SPEED_X100, 100));
+        pitchRate = PlaybackFx.rateFromX100(
+                Prefs.getInt(this, PlaybackFx.PREF_PITCH_X100, 100));
+        replayGainEnabled = Prefs.getBool(this, PlaybackFx.PREF_RG_ENABLED, true);
+        eqEnabled = Prefs.getBool(this, PlaybackFx.PREF_EQ_ENABLED, false);
+        eqPreset = Prefs.getInt(this, PlaybackFx.PREF_EQ_PRESET, -1);
+    }
+
+    private float gainFor(MusicTrack track) {
+        if (track == null) return 1f;
+        return PlaybackFx.gainLinear(replayGainEnabled, track.rgPresent,
+                track.rgGainDb, track.rgPeak);
+    }
+
+    private void applyFxSettings() {
+        int previousCrossfade = crossfadeSec;
+        readFxSettings();
+        if (crossfadeSec == 0 && previousCrossfade != 0) {
+            if (crossfade.isFading()) finishFade();
+            else cancelCrossfade();
+        }
+        mainGain = gainFor(currentTrack());
+        if (preloadTrack != null) altGain = gainFor(preloadTrack);
+        applyFxToPlayers(true);
+        applyVolumes();
+        syncState();
+    }
+
+    private void applyFxToPlayers(boolean savePresetLevels) {
+        PlaybackParameters params = new PlaybackParameters(speedRate, pitchRate);
+        if (player != null) player.setPlaybackParameters(params);
+        if (altPlayer != null) altPlayer.setPlaybackParameters(params);
+        applyEqualizer(equalizer, savePresetLevels);
+        applyEqualizer(altEqualizer, false);
+    }
+
+    private void applyEqualizer(Equalizer target, boolean savePresetLevels) {
+        if (target == null) return;
+        try {
+            if (!eqEnabled) {
+                target.setEnabled(false);
+                return;
+            }
+            int bands = target.getNumberOfBands();
+            if (eqPreset >= 0 && eqPreset < target.getNumberOfPresets()) {
+                target.usePreset((short) eqPreset);
+            } else {
+                int[] levels = parseEqBands(bands);
+                short[] range = target.getBandLevelRange();
+                int min = range != null && range.length > 0 ? range[0] : -1500;
+                int max = range != null && range.length > 1 ? range[1] : 1500;
+                for (int i = 0; i < bands; i++) {
+                    int level = Math.max(min, Math.min(max, levels[i]));
+                    target.setBandLevel((short) i, (short) level);
+                }
+            }
+            target.setEnabled(true);
+            if (savePresetLevels) {
+                int[] levels = new int[bands];
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < bands; i++) {
+                    levels[i] = target.getBandLevel((short) i);
+                    if (i > 0) sb.append(',');
+                    sb.append(levels[i]);
+                }
+                MusicPlayer.state().eqBandLevelsMb = levels;
+                Prefs.putString(this, PlaybackFx.PREF_EQ_BANDS, sb.toString());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int[] parseEqBands(int bands) {
+        int[] levels = new int[bands];
+        String raw = Prefs.getString(this, PlaybackFx.PREF_EQ_BANDS, "");
+        if (raw == null || raw.isEmpty()) return levels;
+        String[] parts = raw.split(",");
+        for (int i = 0; i < Math.min(bands, parts.length); i++) {
+            try {
+                levels[i] = Integer.parseInt(parts[i].trim());
+            } catch (Exception ignored) {
+            }
+        }
+        return levels;
+    }
+
+    private void applyVolumes() {
+        if (player == null) return;
+        if (crossfade.isFading() && fadingOutPlayer != null) {
+            long elapsed = crossfade.fadeElapsedMs;
+            long duration = crossfade.fadeDurationMs;
+            player.setVolume(mainGain
+                    * PlaybackFx.fadeInFactor(elapsed, duration));
+            fadingOutPlayer.setVolume(fadeGainOut
+                    * PlaybackFx.fadeOutFactor(elapsed, duration));
+        } else {
+            player.setVolume(mainGain);
+        }
+    }
+
+    private void handlePlayerState(ExoPlayer owner, int state) {
+        if (owner == fadingOutPlayer && crossfade.isFading()) {
+            if (state == Player.STATE_ENDED) {
+                crossfade.onOutgoingEnded();
+                finishFade();
+            }
+            return;
+        }
+        if (owner == altPlayer && !crossfade.isFading()) {
+            if (state == Player.STATE_READY
+                    && crossfade.state
+                            == PlaybackFx.CrossfadeMachine.PRELOADING) {
+                crossfade.onPreloadReady(crossfade.targetIndex,
+                        crossfade.targetTrackId);
+            }
+            return;
+        }
+        if (owner == player) {
+            if (state == Player.STATE_ENDED && !crossfade.isFading()) {
+                onTrackEnded();
+            } else if (state == Player.STATE_ENDED && crossfade.isFading()) {
+                finishFade();
+                onTrackEnded();
+            }
+            syncState();
+        }
+    }
+
+    private void onPlayerFailed(ExoPlayer owner) {
+        if (owner == fadingOutPlayer && crossfade.isFading()) {
+            crossfade.onOutgoingEnded();
+            finishFade();
+            return;
+        }
+        if (owner == player && crossfade.isFading()) {
+            abortFadeIncomingError();
+            return;
+        }
+        if (owner == altPlayer
+                && (crossfade.state == PlaybackFx.CrossfadeMachine.PRELOADING
+                        || crossfade.state
+                                == PlaybackFx.CrossfadeMachine.READY)) {
+            preloadFailed();
+            return;
+        }
+        if (owner == player) onPlaybackError();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (action == null) return START_STICKY;
-        if (!ACTION_RESTORE.equals(action)) ensureForeground();
+        if (action.startsWith("com.taotao.wanxiang.music.")
+                && !commandToken(this).equals(
+                        intent.getStringExtra(EXTRA_CMD_TOKEN))) {
+            if (!foregroundStarted) {
+                ensureForeground();
+                stopForeground(true);
+                foregroundStarted = false;
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_RESTORE.equals(action)
+                && !ACTION_APPLY_FX.equals(action)) ensureForeground();
         switch (action) {
             case ACTION_PLAY_QUEUE: {
                 long[] ids = intent.getLongArrayExtra(EXTRA_TRACK_IDS);
@@ -208,7 +578,8 @@ public class MusicPlaybackService extends Service {
                 if (ids != null && ids.length > 0) {
                     List<Long> list = new ArrayList<>();
                     for (long id : ids) list.add(id);
-                    setQueueAndPlay(list, index);
+                    setQueueAndPlay(list, index,
+                            intent.getLongExtra(EXTRA_POSITION, 0));
                 }
                 break;
             }
@@ -232,6 +603,7 @@ public class MusicPlaybackService extends Service {
                 jumpInternal(intent.getIntExtra(EXTRA_INDEX, -1));
                 break;
             case ACTION_SET_MODE: {
+                cancelCrossfade();
                 int mode = intent.getIntExtra(EXTRA_MODE, MusicLogic.MODE_SEQUENCE);
                 queue.setMode(mode, new Random());
                 saveState();
@@ -246,11 +618,16 @@ public class MusicPlaybackService extends Service {
                 } else if (minutes == -1) {
                     sleepAtTrackEnd = true;
                     sleepAtElapsed = -1;
+                    MusicPlayer.state().sleepRemainingMs = -1;
                 } else {
                     sleepAtElapsed = -1;
                     sleepAtTrackEnd = false;
                     MusicPlayer.state().sleepRemainingMs = -1;
                 }
+                if (minutes > 0) {
+                    MusicPlayer.state().sleepRemainingMs = minutes * 60000L;
+                }
+                MusicPlayer.state().sleepAtTrackEnd = sleepAtTrackEnd;
                 syncState();
                 break;
             }
@@ -260,8 +637,21 @@ public class MusicPlaybackService extends Service {
             case ACTION_APPEND:
                 insertTrack(intent.getLongExtra(EXTRA_TRACK_ID, -1), false);
                 break;
+            case ACTION_QUEUE_MOVE:
+                editQueue(intent.getIntExtra(EXTRA_INDEX, -1),
+                        intent.getIntExtra(EXTRA_DELTA, 0), 0);
+                break;
+            case ACTION_QUEUE_REMOVE:
+                editQueue(intent.getIntExtra(EXTRA_INDEX, -1), 0, 1);
+                break;
+            case ACTION_QUEUE_TO_NEXT:
+                editQueue(intent.getIntExtra(EXTRA_INDEX, -1), 0, 2);
+                break;
             case ACTION_PAUSE_EXTERNAL:
                 pauseInternal(false);
+                break;
+            case ACTION_APPLY_FX:
+                applyFxSettings();
                 break;
             case ACTION_PAUSE_SOURCE: {
                 MusicTrack cur = currentTrack();
@@ -272,6 +662,9 @@ public class MusicPlaybackService extends Service {
                 }
                 break;
             }
+            case ACTION_PLAY_MEDIA_ID:
+                playFromMediaIdInternal(intent.getStringExtra(EXTRA_MEDIA_ID));
+                break;
             case ACTION_RESTORE:
                 if (!restored) restoreSnapshot();
                 syncState();
@@ -283,16 +676,14 @@ public class MusicPlaybackService extends Service {
     }
 
     @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
-
-    @Override
     public void onDestroy() {
         destroyed = true;
         saveState();
         handler.removeCallbacks(tick);
         handler.removeCallbacks(saveTick);
+        handler.removeCallbacks(crossfadeCheck);
+        handler.removeCallbacks(fadeRamp);
+        AudioOwnership.removeListener(ownershipListener);
         try {
             unregisterReceiver(noisyReceiver);
         } catch (Exception ignored) {
@@ -301,6 +692,9 @@ public class MusicPlaybackService extends Service {
             session.setActive(false);
             session.release();
         }
+        if (equalizer != null) equalizer.release();
+        if (altEqualizer != null) altEqualizer.release();
+        if (altPlayer != null && altPlayer != player) altPlayer.release();
         if (player != null) player.release();
         MusicPlayer.State state = MusicPlayer.state();
         state.current = null;
@@ -350,6 +744,12 @@ public class MusicPlaybackService extends Service {
     }
 
     private void setQueueAndPlay(List<Long> trackIds, int startIndex) {
+        setQueueAndPlay(trackIds, startIndex, 0);
+    }
+
+    private void setQueueAndPlay(List<Long> trackIds, int startIndex,
+                                 long positionMs) {
+        final long gen = ++queueGeneration;
         App.io().execute(() -> {
             List<MusicTrack> tracks = new ArrayList<>();
             List<Long> ids = new ArrayList<>();
@@ -364,7 +764,7 @@ public class MusicPlaybackService extends Service {
             if (tracks.isEmpty()) return;
             final int startAt = index;
             App.onMain(() -> {
-                if (destroyed) return;
+                if (destroyed || gen != queueGeneration) return;
                 int keepMode = queue.mode;
                 queueTracks.clear();
                 queueTracks.addAll(tracks);
@@ -375,8 +775,8 @@ public class MusicPlaybackService extends Service {
                 skipStreak = 0;
                 ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
                 userPaused = false;
-                prepareCurrent(0, true);
-                saveState(0);
+                prepareCurrent(Math.max(0, positionMs), true);
+                saveState(Math.max(0, positionMs));
                 syncState();
             });
         });
@@ -385,6 +785,7 @@ public class MusicPlaybackService extends Service {
     private void insertTrack(long trackId, boolean next) {
         if (trackId <= 0) return;
         if (queueTracks.isEmpty()) {
+            queueGeneration++;
             List<Long> ids = new ArrayList<>();
             ids.add(trackId);
             setQueueAndPlay(ids, 0);
@@ -395,12 +796,78 @@ public class MusicPlaybackService extends Service {
             if (track == null) return;
             App.onMain(() -> {
                 if (destroyed) return;
+                if (queueTracks.isEmpty()) {
+                    List<Long> ids = new ArrayList<>();
+                    ids.add(trackId);
+                    setQueueAndPlay(ids, 0);
+                    return;
+                }
+                if (crossfade.isFading()) finishFade();
+                else cancelCrossfade();
                 int at = next ? queue.insertNext(trackId) : queue.append(trackId);
+                if (at < 0 || at > queueTracks.size()) return;
                 queueTracks.add(at, track);
                 saveState();
                 syncState();
             });
         });
+    }
+
+    private void editQueue(int index, int delta, int op) {
+        if (index < 0 || index >= queueTracks.size()) return;
+        if (crossfade.isFading()) finishFade();
+        if (index >= queueTracks.size()) return;
+        boolean wasPlaying = player != null && player.isPlaying();
+        boolean changed;
+        int removed = -1;
+        if (op == 1) {
+            removed = queue.removeAt(index);
+            changed = removed >= 0;
+            if (changed) queueTracks.remove(index);
+        } else if (op == 2) {
+            int before = queue.currentIndex;
+            changed = queue.moveToNext(index);
+            if (changed) {
+                int target = index < before ? before : before + 1;
+                MusicTrack moved = queueTracks.remove(index);
+                queueTracks.add(target, moved);
+            }
+        } else {
+            changed = queue.move(index, delta);
+            if (changed) {
+                MusicTrack moved = queueTracks.remove(index);
+                queueTracks.add(index + delta, moved);
+            }
+        }
+        if (!changed) return;
+        if (!crossfade.isFading()) cancelCrossfade();
+        if (removed == 1) {
+            resolveRetry = 0;
+            skipStreak = 0;
+            if (queueTracks.isEmpty()) {
+                if (player != null) {
+                    player.stop();
+                    player.clearMediaItems();
+                }
+                userPaused = true;
+                MusicPlayer.State state = MusicPlayer.state();
+                state.current = null;
+                state.playing = false;
+                state.positionMs = 0;
+                state.durationMs = 0;
+                final long gen = saveGeneration.incrementAndGet();
+                App.io().execute(() -> dao.clearQueue(gen));
+                syncState();
+                updateNotification();
+                return;
+            }
+            prepareCurrent(0, wasPlaying && !userPaused);
+            saveState(0);
+        } else {
+            saveState();
+        }
+        syncState();
+        updateNotification();
     }
 
     private MusicTrack currentTrack() {
@@ -409,6 +876,8 @@ public class MusicPlaybackService extends Service {
     }
 
     private void prepareCurrent(long positionMs, boolean autoplay) {
+        prepareGeneration++;
+        cancelCrossfade();
         MusicTrack track = currentTrack();
         if (track == null) return;
         MusicPlayer.state().error = "";
@@ -424,6 +893,7 @@ public class MusicPlaybackService extends Service {
 
     private void resolveAndPrepare(MusicTrack track, long positionMs, boolean autoplay) {
         final long gen = ownershipGeneration;
+        final long prepGen = prepareGeneration;
         final long trackId = track.id;
         MusicPlayer.state().buffering = true;
         syncState();
@@ -434,13 +904,13 @@ public class MusicPlaybackService extends Service {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
                 MusicSourceParser.PlayResult result =
-                        MusicProvider.resolve(source, track.trackId);
+                        MusicProvider.resolve(source, track, resolveRetry > 0);
                 MusicSource fresh = dao.sourceById(track.sourceId);
                 if (fresh == null || !fresh.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
                 App.onMain(() -> {
-                    if (destroyed) return;
+                    if (destroyed || prepGen != prepareGeneration) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
                     if (autoplay && !AudioOwnership.isCurrent(
@@ -453,11 +923,11 @@ public class MusicPlaybackService extends Service {
                 });
             } catch (Exception e) {
                 App.onMain(() -> {
-                    if (destroyed) return;
+                    if (destroyed || prepGen != prepareGeneration) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
                     MusicPlayer.state().buffering = false;
-                    MusicPlayer.state().error = "播放失败：" + e.getMessage();
+                    MusicPlayer.state().error = UiCopy.fail("播放", e);
                     App.io().execute(() -> dao.setAvailable(trackId, false));
                     syncState();
                     updateNotification();
@@ -485,10 +955,14 @@ public class MusicPlaybackService extends Service {
                 source == null ? null
                         : u -> MusicLogic.hostAllowed(u, source.baseUrl,
                                 source.mediaHosts));
-        DataSource.Factory factory = new DefaultDataSource.Factory(this, guarded);
-        MediaItem item = MediaItem.fromUri(Uri.parse(uri));
+        DataSource.Factory factory = dataSourceFactory(track, guarded, source);
+        MediaItem item = mediaItemFor(track, uri);
+        mainGain = gainFor(track);
         player.setMediaSource(new ProgressiveMediaSource.Factory(factory)
                 .createMediaSource(item));
+        player.setPlaybackParameters(
+                new PlaybackParameters(speedRate, pitchRate));
+        player.setVolume(mainGain);
         player.prepare();
         if (positionMs > 0) player.seekTo(positionMs);
         player.setPlayWhenReady(autoplay);
@@ -500,12 +974,55 @@ public class MusicPlaybackService extends Service {
         updateNotification();
     }
 
+
+    private DataSource.Factory dataSourceFactory(MusicTrack track,
+                                                 DataSource.Factory guarded,
+                                                 MusicSource source) {
+        if (source == null || track == null || !track.isOnline()) {
+            return new DefaultDataSource.Factory(this, guarded);
+        }
+        try {
+            return new CacheDataSource.Factory()
+                    .setCache(MusicCache.get(this))
+                    .setUpstreamDataSourceFactory(guarded)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        } catch (Exception e) {
+            return new DefaultDataSource.Factory(this, guarded);
+        }
+    }
+
+    private static MediaItem mediaItemFor(MusicTrack track, String uri) {
+        MediaItem.Builder builder = new MediaItem.Builder()
+                .setUri(Uri.parse(uri));
+        if (track != null && track.isOnline()
+                && track.sourceKey != null && !track.sourceKey.isEmpty()) {
+            builder.setCustomCacheKey(track.sourceKey);
+        }
+        return builder.build();
+    }
+
     private void playInternal() {
         MusicTrack track = currentTrack();
         if (track == null) return;
         resolveRetry = 0;
         ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
         userPaused = false;
+        if (crossfade.state
+                == PlaybackFx.CrossfadeMachine.FADING_PAUSED) {
+            crossfade.onResume();
+            if (fadingOutPlayer != null) {
+                fadingOutPlayer.setPlayWhenReady(true);
+                fadingOutPlayer.play();
+            }
+            player.setPlayWhenReady(true);
+            player.play();
+            fadeLastTickElapsed = SystemClock.elapsedRealtime();
+            handler.removeCallbacks(fadeRamp);
+            handler.postDelayed(fadeRamp, 50);
+            syncState();
+            updateNotification();
+            return;
+        }
         if (player.getPlaybackState() == Player.STATE_IDLE
                 || player.getPlaybackState() == Player.STATE_ENDED) {
             prepareCurrent(player.getCurrentPosition(), true);
@@ -519,6 +1036,16 @@ public class MusicPlaybackService extends Service {
 
     private void pauseInternal(boolean byUser) {
         if (byUser) userPaused = true;
+        if (crossfade.isFading()) {
+            crossfade.onPause();
+            handler.removeCallbacks(fadeRamp);
+            if (fadingOutPlayer != null) {
+                fadingOutPlayer.setPlayWhenReady(false);
+                fadingOutPlayer.pause();
+            }
+        } else if (crossfade.isBusy()) {
+            cancelCrossfade();
+        }
         if (player != null) {
             player.setPlayWhenReady(false);
             player.pause();
@@ -529,6 +1056,7 @@ public class MusicPlaybackService extends Service {
     }
 
     private void nextInternal(boolean auto) {
+        if (!auto) cancelCrossfade();
         if (queue.moveNext(auto)) {
             resolveRetry = 0;
             ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
@@ -542,6 +1070,7 @@ public class MusicPlaybackService extends Service {
     }
 
     private void previousInternal() {
+        cancelCrossfade();
         long pos = player == null ? 0 : player.getCurrentPosition();
         if (pos > 3000) {
             seekInternal(0);
@@ -559,6 +1088,7 @@ public class MusicPlaybackService extends Service {
 
     private void jumpInternal(int index) {
         if (index < 0 || index >= queueTracks.size()) return;
+        cancelCrossfade();
         queue.jumpTo(index);
         resolveRetry = 0;
         ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
@@ -570,6 +1100,11 @@ public class MusicPlaybackService extends Service {
 
     private void seekInternal(long positionMs) {
         if (player == null) return;
+        if (crossfade.isFading()) finishFade();
+        else if (crossfade.isBusy()
+                || crossfade.state == PlaybackFx.CrossfadeMachine.FAILED) {
+            cancelCrossfade();
+        }
         long duration = player.getDuration();
         if (duration <= 0) return;
         player.seekTo(Math.max(0, Math.min(positionMs, duration)));
@@ -578,6 +1113,13 @@ public class MusicPlaybackService extends Service {
     }
 
     private void stopAndClearInternal() {
+        queueGeneration++;
+        prepareGeneration++;
+        cancelCrossfade();
+        if (altPlayer != null && altPlayer != player) {
+            altPlayer.stop();
+            altPlayer.clearMediaItems();
+        }
         if (player != null) {
             player.stop();
             player.clearMediaItems();
@@ -594,6 +1136,7 @@ public class MusicPlaybackService extends Service {
         state.positionMs = 0;
         state.durationMs = 0;
         state.sleepRemainingMs = -1;
+        state.sleepAtTrackEnd = false;
         AudioOwnership.release(AudioOwnership.OWNER_MUSIC);
         final long gen = saveGeneration.incrementAndGet();
         App.io().execute(() -> dao.clearQueue(gen));
@@ -606,6 +1149,7 @@ public class MusicPlaybackService extends Service {
     private void onTrackEnded() {
         if (sleepAtTrackEnd) {
             sleepAtTrackEnd = false;
+            MusicPlayer.state().sleepAtTrackEnd = false;
             pauseInternal(true);
             return;
         }
@@ -637,6 +1181,272 @@ public class MusicPlaybackService extends Service {
         syncState();
     }
 
+
+    private void maybeCrossfade() {
+        if (destroyed || crossfade.isFading()) return;
+        MusicTrack track = currentTrack();
+        if (track == null || player == null || !player.isPlaying()
+                || userPaused) {
+            return;
+        }
+        long duration = player.getDuration();
+        if (duration <= 0) return;
+        long remaining = (long) ((duration - player.getCurrentPosition())
+                / speedRate);
+        if (remaining < 0) return;
+        int nextIndex = queue.nextIndex(true);
+        if (!PlaybackFx.canCrossfade(queue.mode, crossfadeSec,
+                sleepAtTrackEnd, nextIndex, queue.currentIndex)) {
+            if (crossfade.isBusy()) cancelCrossfade();
+            return;
+        }
+        if (crossfade.state == PlaybackFx.CrossfadeMachine.PRELOADING
+                || crossfade.state == PlaybackFx.CrossfadeMachine.READY) {
+            if (crossfade.targetIndex != nextIndex
+                    || nextIndex >= queueTracks.size()
+                    || crossfade.targetTrackId
+                            != queueTracks.get(nextIndex).id) {
+                cancelCrossfade();
+                return;
+            }
+        }
+        if (crossfade.state == PlaybackFx.CrossfadeMachine.IDLE
+                && PlaybackFx.shouldPreload(remaining, crossfadeSec,
+                        true, false)
+                && nextIndex < queueTracks.size()) {
+            MusicTrack next = queueTracks.get(nextIndex);
+            if (crossfade.beginPreload(nextIndex, next.id)) {
+                preloadTrack = next;
+                preloadLyricsUrl = "";
+                resolvePreload(false);
+            }
+            return;
+        }
+        if (crossfade.state == PlaybackFx.CrossfadeMachine.READY
+                && PlaybackFx.shouldStartFade(remaining, crossfadeSec,
+                        true, false, true)) {
+            startFade(remaining);
+        }
+    }
+
+    private void resolvePreload(boolean forceRefresh) {
+        MusicTrack track = preloadTrack;
+        if (track == null) return;
+        final long gen = ++preloadGeneration;
+        final long trackId = track.id;
+        if (!track.isOnline()) {
+            prepareAlt(track, track.uri, null);
+            return;
+        }
+        App.io().execute(() -> {
+            try {
+                MusicSource source = dao.sourceById(track.sourceId);
+                if (source == null || !source.enabled) {
+                    throw new IllegalStateException("音乐源已禁用或删除");
+                }
+                MusicSourceParser.PlayResult result =
+                        MusicProvider.resolve(source, track, forceRefresh);
+                MusicSource fresh = dao.sourceById(track.sourceId);
+                if (fresh == null || !fresh.enabled) {
+                    throw new IllegalStateException("音乐源已禁用或删除");
+                }
+                App.onMain(() -> {
+                    if (destroyed || gen != preloadGeneration) return;
+                    if (crossfade.state
+                                    != PlaybackFx.CrossfadeMachine.PRELOADING
+                            || crossfade.targetTrackId != trackId
+                            || preloadTrack == null
+                            || preloadTrack.id != trackId) return;
+                    preloadLyricsUrl = result.lyricsUrl;
+                    prepareAlt(preloadTrack, result.url, fresh);
+                });
+            } catch (Exception e) {
+                App.onMain(() -> {
+                    if (destroyed || gen != preloadGeneration) return;
+                    if (crossfade.state
+                                    != PlaybackFx.CrossfadeMachine.PRELOADING
+                            || crossfade.targetTrackId != trackId) return;
+                    preloadFailed();
+                });
+            }
+        });
+    }
+
+    private void prepareAlt(MusicTrack track, String uri, MusicSource source) {
+        if (uri == null || uri.isEmpty() || altPlayer == null) {
+            preloadFailed();
+            return;
+        }
+        altGain = gainFor(track);
+        DataSource.Factory guarded = new GuardedHttpDataSource.Factory(null,
+                source == null ? null
+                        : u -> MusicLogic.hostAllowed(u, source.baseUrl,
+                                source.mediaHosts));
+        DataSource.Factory factory = dataSourceFactory(track, guarded, source);
+        MediaItem item = mediaItemFor(track, uri);
+        altPlayer.stop();
+        altPlayer.clearMediaItems();
+        altPlayer.setMediaSource(new ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(item));
+        altPlayer.setPlaybackParameters(
+                new PlaybackParameters(speedRate, pitchRate));
+        altPlayer.setVolume(0f);
+        altPlayer.prepare();
+        altPlayer.seekTo(0);
+        altPlayer.setPlayWhenReady(false);
+        if (altPlayer.getPlaybackState() == Player.STATE_READY) {
+            crossfade.onPreloadReady(crossfade.targetIndex,
+                    crossfade.targetTrackId);
+        }
+    }
+
+    private void preloadFailed() {
+        if (crossfade.onPreloadFailed()) {
+            resolvePreload(true);
+            return;
+        }
+        preloadGeneration++;
+        if (altPlayer != null) {
+            altPlayer.stop();
+            altPlayer.clearMediaItems();
+        }
+    }
+
+    private void startFade(long remainingMs) {
+        int nextIndex = queue.nextIndex(true);
+        if (nextIndex != crossfade.targetIndex
+                || preloadTrack == null
+                || preloadTrack.id != crossfade.targetTrackId) {
+            cancelCrossfade();
+            return;
+        }
+        long durationMs = Math.min(crossfadeSec * 1000L,
+                Math.max(1L, remainingMs));
+        if (!crossfade.beginFade(durationMs)) return;
+        if (!queue.moveNext(true)) {
+            crossfade.reset();
+            cancelCrossfade();
+            return;
+        }
+        resolveRetry = 0;
+        skipStreak = 0;
+        fadingOutPlayer = player;
+        fadeGainOut = mainGain;
+        ExoPlayer swapPlayer = player;
+        player = altPlayer;
+        altPlayer = swapPlayer;
+        Equalizer swapEq = equalizer;
+        equalizer = altEqualizer;
+        altEqualizer = swapEq;
+        float swapGain = mainGain;
+        mainGain = altGain;
+        altGain = swapGain;
+        ownershipGeneration = AudioOwnership.claim(
+                AudioOwnership.OWNER_MUSIC);
+        userPaused = false;
+        fadingOutPlayer.setAudioAttributes(musicAttributes(), false);
+        player.setAudioAttributes(musicAttributes(), true);
+        player.setVolume(0f);
+        player.setPlayWhenReady(true);
+        player.play();
+        MusicTrack incoming = currentTrack();
+        MusicPlayer.state().error = "";
+        MusicPlayer.state().lyricsUrl = preloadLyricsUrl;
+        preloadTrack = null;
+        preloadLyricsUrl = "";
+        if (incoming != null) {
+            final long incomingId = incoming.id;
+            App.io().execute(() -> dao.markPlayed(incomingId));
+            loadCover(incoming);
+        }
+        fadeLastTickElapsed = SystemClock.elapsedRealtime();
+        handler.removeCallbacks(fadeRamp);
+        handler.postDelayed(fadeRamp, 50);
+        saveState(0);
+        syncState();
+        updateNotification();
+    }
+
+    private void finishFade() {
+        handler.removeCallbacks(fadeRamp);
+        if (crossfade.isFading()) crossfade.reset();
+        if (fadingOutPlayer != null) {
+            fadingOutPlayer.setPlayWhenReady(false);
+            fadingOutPlayer.pause();
+            fadingOutPlayer.stop();
+            fadingOutPlayer.clearMediaItems();
+            fadingOutPlayer = null;
+        }
+        preloadTrack = null;
+        preloadLyricsUrl = "";
+        if (player != null) player.setVolume(mainGain);
+        syncState();
+        updateNotification();
+    }
+
+    private void abortFadeIncomingError() {
+        handler.removeCallbacks(fadeRamp);
+        ExoPlayer incoming = player;
+        ExoPlayer outgoing = fadingOutPlayer;
+        crossfade.onIncomingError();
+        fadingOutPlayer = null;
+        preloadTrack = null;
+        preloadLyricsUrl = "";
+        if (incoming != null) {
+            incoming.setPlayWhenReady(false);
+            incoming.pause();
+            incoming.stop();
+            incoming.clearMediaItems();
+        }
+        if (outgoing == null
+                || outgoing.getPlaybackState() == Player.STATE_ENDED) {
+            if (player != null) player.setVolume(mainGain);
+            onPlaybackError();
+            return;
+        }
+        player = outgoing;
+        altPlayer = incoming;
+        Equalizer swapEq = equalizer;
+        equalizer = altEqualizer;
+        altEqualizer = swapEq;
+        float swapGain = mainGain;
+        mainGain = fadeGainOut;
+        altGain = swapGain;
+        queue.movePrevious();
+        if (altPlayer != null) {
+            altPlayer.setAudioAttributes(musicAttributes(), false);
+        }
+        player.setAudioAttributes(musicAttributes(), true);
+        player.setVolume(mainGain);
+        player.setPlayWhenReady(!userPaused);
+        if (!userPaused) player.play();
+        MusicTrack restored = currentTrack();
+        if (restored != null) loadCover(restored);
+        syncState();
+        updateNotification();
+    }
+
+    private void cancelCrossfade() {
+        handler.removeCallbacks(fadeRamp);
+        preloadGeneration++;
+        if (crossfade.isFading() && fadingOutPlayer != null) {
+            fadingOutPlayer.setPlayWhenReady(false);
+            fadingOutPlayer.pause();
+            fadingOutPlayer.stop();
+            fadingOutPlayer.clearMediaItems();
+            fadingOutPlayer = null;
+            if (player != null) player.setVolume(mainGain);
+        } else if (altPlayer != null
+                && altPlayer != fadingOutPlayer) {
+            altPlayer.setPlayWhenReady(false);
+            altPlayer.stop();
+            altPlayer.clearMediaItems();
+        }
+        crossfade.reset();
+        preloadTrack = null;
+        preloadLyricsUrl = "";
+    }
+
     private void saveState() {
         saveState(-1);
     }
@@ -659,7 +1469,14 @@ public class MusicPlaybackService extends Service {
         state.queueIndex = queue.currentIndex;
         state.queueSize = queueTracks.size();
         state.mode = queue.mode;
-        state.queueTracks = new ArrayList<>(queueTracks);
+        long queueSignature = queueTracks.size();
+        for (MusicTrack t : queueTracks) {
+            queueSignature = queueSignature * 31 + (t == null ? 0 : t.id);
+        }
+        if (queueSignature != lastStateQueueSignature) {
+            lastStateQueueSignature = queueSignature;
+            state.queueTracks = new ArrayList<>(queueTracks);
+        }
         if (player != null) {
             state.playing = player.isPlaying();
             state.buffering = player.getPlaybackState() == Player.STATE_BUFFERING;
@@ -675,14 +1492,38 @@ public class MusicPlaybackService extends Service {
     private void updateSession() {
         if (session == null) return;
         MusicTrack track = currentTrack();
-        if (track != null) {
+        String metadataSignature = track == null ? ""
+                : track.id + "|" + MusicPlayer.state().durationMs + "|"
+                + coverKey + "|" + (coverBitmap == null ? 0
+                        : System.identityHashCode(coverBitmap)) + "|"
+                + (track.coverUrl == null ? "" : track.coverUrl) + "|"
+                + track.displayTitle() + "|" + track.displayArtist() + "|"
+                + (track.album == null ? "" : track.album);
+        if (track != null && !metadataSignature.equals(lastMetadataSignature)) {
+            lastMetadataSignature = metadataSignature;
             MediaMetadata.Builder builder = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_MEDIA_ID,
+                            MusicLogic.mediaIdForTrack(
+                                    MusicLogic.MEDIA_LIBRARY, track.id))
                     .putString(MediaMetadata.METADATA_KEY_TITLE, track.displayTitle())
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE,
+                            track.displayTitle())
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, track.displayArtist())
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST,
+                            track.displayArtist())
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE,
+                            track.displayArtist())
                     .putString(MediaMetadata.METADATA_KEY_ALBUM,
                             track.album == null ? "" : track.album)
                     .putLong(MediaMetadata.METADATA_KEY_DURATION,
                             MusicPlayer.state().durationMs);
+            if (track.coverUrl != null
+                    && track.coverUrl.startsWith("https://")) {
+                builder.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                        track.coverUrl);
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+                        track.coverUrl);
+            }
             if (coverBitmap != null) {
                 builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap);
             }
@@ -692,13 +1533,52 @@ public class MusicPlaybackService extends Service {
                 ? PlaybackState.STATE_PLAYING
                 : (MusicPlayer.state().buffering
                         ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED);
+        String playbackSignature = playbackState + "|"
+                + (MusicPlayer.state().playing
+                        ? MusicPlayer.state().positionMs / 1000L
+                        : MusicPlayer.state().positionMs)
+                + "|" + queue.currentIndex + "|" + speedRate;
+        syncSessionQueue();
+        if (playbackSignature.equals(lastPlaybackSignature)) return;
+        lastPlaybackSignature = playbackSignature;
         session.setPlaybackState(new PlaybackState.Builder()
-                .setState(playbackState, MusicPlayer.state().positionMs, 1f)
+                .setState(playbackState, MusicPlayer.state().positionMs,
+                        MusicPlayer.state().playing ? speedRate : 0f)
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                        | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT
                         | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
+                .setActiveQueueItemId(queue.currentIndex)
                 .build());
+    }
+
+
+    private void syncSessionQueue() {
+        long key = queueTracks.size();
+        for (MusicTrack t : queueTracks) key = key * 31 + t.id;
+        if (key == lastQueueSignature) return;
+        lastQueueSignature = key;
+        if (queueTracks.isEmpty()) {
+            session.setQueue(null);
+            session.setQueueTitle(null);
+            return;
+        }
+        List<MediaSession.QueueItem> items = new ArrayList<>();
+        for (int i = 0; i < queueTracks.size(); i++) {
+            MusicTrack t = queueTracks.get(i);
+            MediaDescription description = new MediaDescription.Builder()
+                    .setMediaId(MusicLogic.mediaIdForTrack(
+                            MusicLogic.MEDIA_LIBRARY, t.id))
+                    .setTitle(t.displayTitle())
+                    .setSubtitle(t.displayArtist())
+                    .setDescription(t.album == null ? "" : t.album)
+                    .build();
+            items.add(new MediaSession.QueueItem(description, i));
+        }
+        session.setQueueTitle("播放队列");
+        session.setQueue(items);
     }
 
     private void loadCover(MusicTrack track) {
@@ -717,7 +1597,7 @@ public class MusicPlaybackService extends Service {
                             byte[] bytes = GuardedFetch.fetch(track.coverUrl, null,
                                     true, false, 4 * 1024 * 1024, 6000, 8000);
                             if (bytes != null) {
-                                bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                                bitmap = MusicUi.decodeBounded(bytes, 512);
                             }
                         }
                     }
@@ -727,13 +1607,13 @@ public class MusicPlaybackService extends Service {
                         retriever.setDataSource(this, Uri.parse(track.uri));
                         byte[] art = retriever.getEmbeddedPicture();
                         if (art != null) {
-                            bitmap = BitmapFactory.decodeByteArray(art, 0, art.length);
+                            bitmap = MusicUi.decodeBounded(art, 512);
                         }
                     } finally {
                         retriever.release();
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception | OutOfMemoryError ignored) {
             }
             final Bitmap result = bitmap;
             App.onMain(() -> {
@@ -744,6 +1624,188 @@ public class MusicPlaybackService extends Service {
                 }
             });
         });
+    }
+
+
+    @Override
+    public BrowserRoot onGetRoot(String clientPackageName, int clientUid,
+                                 Bundle rootHints) {
+        if (!MusicLogic.browseClientAllowed(clientPackageName,
+                getPackageName())) {
+            return null;
+        }
+        Bundle extras = new Bundle();
+        extras.putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED",
+                true);
+        extras.putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1);
+        extras.putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1);
+        return new BrowserRoot(MusicLogic.MEDIA_ROOT, extras);
+    }
+
+    @Override
+    public void onLoadChildren(String parentId,
+                               Result<List<MediaBrowser.MediaItem>> result) {
+        result.detach();
+        App.io().execute(() -> {
+            List<MediaBrowser.MediaItem> items = new ArrayList<>();
+            try {
+                if (MusicLogic.MEDIA_ROOT.equals(parentId)) {
+                    items.add(browsableItem(MusicLogic.MEDIA_LIBRARY, "曲库"));
+                    items.add(browsableItem(MusicLogic.MEDIA_LIKED,
+                            "我喜欢的音乐"));
+                    items.add(browsableItem(MusicLogic.MEDIA_PLAYLISTS, "歌单"));
+                } else if (MusicLogic.MEDIA_LIBRARY.equals(parentId)) {
+                    for (MusicTrack t : dao.listTracks()) {
+                        if (items.size() >= 1000) break;
+                        items.add(playableItem(MusicLogic.mediaIdForTrack(
+                                MusicLogic.MEDIA_LIBRARY, t.id), t));
+                    }
+                } else if (MusicLogic.MEDIA_LIKED.equals(parentId)) {
+                    for (MusicTrack t : dao.listLiked()) {
+                        if (items.size() >= 1000) break;
+                        items.add(playableItem(MusicLogic.mediaIdForTrack(
+                                MusicLogic.MEDIA_LIKED, t.id), t));
+                    }
+                } else if (MusicLogic.MEDIA_PLAYLISTS.equals(parentId)) {
+                    for (MusicDao.Playlist playlist : dao.listPlaylists()) {
+                        if (items.size() >= 1000) break;
+                        items.add(browsableItem(
+                                MusicLogic.mediaIdForPlaylist(playlist.id),
+                                playlist.name));
+                    }
+                } else if (parentId != null
+                        && parentId.startsWith("playlist:")) {
+                    long playlistId = -1;
+                    try {
+                        String[] parts = parentId.split(":");
+                        if (parts.length == 2) {
+                            playlistId = Long.parseLong(parts[1]);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (playlistId > 0) {
+                        for (MusicTrack t : dao.playlistTracks(playlistId)) {
+                            if (items.size() >= 1000) break;
+                            items.add(playableItem(
+                                    MusicLogic.mediaIdForPlaylistTrack(
+                                            playlistId, t.id), t));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                result.sendResult(items);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static MediaBrowser.MediaItem browsableItem(String mediaId,
+                                                        String title) {
+        return new MediaBrowser.MediaItem(new MediaDescription.Builder()
+                .setMediaId(mediaId).setTitle(title).build(),
+                MediaBrowser.MediaItem.FLAG_BROWSABLE);
+    }
+
+    private static MediaBrowser.MediaItem playableItem(String mediaId,
+                                                       MusicTrack track) {
+        MediaDescription.Builder builder = new MediaDescription.Builder()
+                .setMediaId(mediaId)
+                .setTitle(track.displayTitle())
+                .setSubtitle(track.displayArtist())
+                .setDescription(track.album == null ? "" : track.album);
+        if (track.coverUrl != null
+                && track.coverUrl.startsWith("https://")) {
+            builder.setIconUri(Uri.parse(track.coverUrl));
+        }
+        return new MediaBrowser.MediaItem(builder.build(),
+                MediaBrowser.MediaItem.FLAG_PLAYABLE);
+    }
+
+    private void playFromMediaIdInternal(String mediaId) {
+        long[] parsed = MusicLogic.parseMediaId(mediaId);
+        if (parsed == null) return;
+        ensureForeground();
+        App.io().execute(() -> {
+            List<MusicTrack> tracks;
+            if (parsed[0] == 1) tracks = dao.listLiked();
+            else if (parsed[0] == 2) tracks = dao.playlistTracks(parsed[1]);
+            else tracks = dao.listTracks();
+            List<Long> ids = new ArrayList<>();
+            int index = -1;
+            for (MusicTrack t : tracks) {
+                if (t.id == parsed[2]) index = ids.size();
+                ids.add(t.id);
+            }
+            if (index < 0) {
+                ids.clear();
+                ids.add(parsed[2]);
+                index = 0;
+            }
+            final List<Long> playIds = ids;
+            final int startAt = index;
+            App.onMain(() -> {
+                if (!destroyed) setQueueAndPlay(playIds, startAt);
+            });
+        });
+    }
+
+    private void playFromSearchInternal(String query) {
+        ensureForeground();
+        App.io().execute(() -> {
+            String q = query == null ? "" : query.trim();
+            List<MusicTrack> pool = q.isEmpty() ? dao.listLiked()
+                    : dao.listTracks();
+            if (pool.isEmpty()) pool = dao.listTracks();
+            List<Long> ids = new ArrayList<>();
+            for (MusicTrack t : pool) {
+                if (q.isEmpty() || MusicLogic.searchRank(
+                        t.title, t.artist, t.album, q) >= 0) {
+                    ids.add(t.id);
+                }
+            }
+            if (ids.isEmpty()) return;
+            App.onMain(() -> {
+                if (!destroyed) setQueueAndPlay(ids, 0);
+            });
+        });
+    }
+
+    private boolean handleMediaButton(Intent intent) {
+        if (intent == null) return false;
+        KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+        if (event == null || event.getAction() != KeyEvent.ACTION_DOWN
+                || event.getRepeatCount() > 0) {
+            return true;
+        }
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                playInternal();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                pauseInternal(true);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                if (player != null && player.isPlaying()) {
+                    pauseInternal(true);
+                } else {
+                    playInternal();
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                nextInternal(false);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                previousInternal();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                stopAndClearInternal();
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void createChannel() {
@@ -777,6 +1839,7 @@ public class MusicPlaybackService extends Service {
     private PendingIntent serviceIntent(String action, int requestCode) {
         Intent intent = new Intent(this, MusicPlaybackService.class);
         intent.setAction(action);
+        intent.putExtra(EXTRA_CMD_TOKEN, commandToken(this));
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getService(this, requestCode, intent, flags);

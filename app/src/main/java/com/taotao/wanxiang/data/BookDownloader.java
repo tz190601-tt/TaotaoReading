@@ -36,6 +36,7 @@ public final class BookDownloader {
         public int done;
         public List<Integer> failed = new ArrayList<Integer>();
         public boolean cancelled;
+        public boolean paused;
 
         public String error;
 
@@ -83,6 +84,15 @@ public final class BookDownloader {
     private Context pendingCtx;
     private Book pendingBook;
     private Listener pendingListener;
+    private volatile boolean pauseRequested = false;
+
+    private static final class Queued {
+        Context ctx;
+        Book book;
+        Listener listener;
+    }
+
+    private final DownloadQueue<Queued> queue = new DownloadQueue<Queued>();
 
     private BookDownloader() {}
 
@@ -94,11 +104,55 @@ public final class BookDownloader {
         return activeBookId != -1;
     }
 
-    public void cancel() {
+    public int queuedCount() {
+        synchronized (startLock) {
+            return queue.size();
+        }
+    }
+
+    public int queuePosition(long bookId) {
+        synchronized (startLock) {
+            return queue.positionOf(bookId);
+        }
+    }
+
+    public boolean isQueued(long bookId) {
+        synchronized (startLock) {
+            return queue.contains(bookId);
+        }
+    }
+
+    public boolean removeQueued(long bookId) {
+        synchronized (startLock) {
+            return queue.remove(bookId);
+        }
+    }
+
+    public void pause() {
         Future<?> f;
         boolean running;
         synchronized (startLock) {
+            if (activeBookId == -1) return;
+            pauseRequested = true;
             cancelRequested = true;
+            f = currentTask;
+            running = taskRunning;
+        }
+        if (running && f != null) {
+            f.cancel(true);
+        }
+    }
+
+    public void cancel() {
+        Future<?> f;
+        boolean running;
+        java.util.List<Queued> dropped =
+                new java.util.ArrayList<Queued>();
+        synchronized (startLock) {
+            cancelRequested = true;
+            pauseRequested = false;
+            Queued q;
+            while ((q = queue.poll()) != null) dropped.add(q);
             pendingBook = null;
             pendingCtx = null;
             pendingListener = null;
@@ -108,12 +162,73 @@ public final class BookDownloader {
         if (running && f != null) {
             f.cancel(true);
         }
+        for (Queued q : dropped) {
+            if (q.listener != null && q.book != null) {
+                final Listener l = q.listener;
+                final long id = q.book.id;
+                final Result r = new Result();
+                r.cancelled = true;
+                App.onMain(() -> l.onFinished(id, r));
+            }
+        }
+    }
+
+    public void cancelBook(long bookId) {
+        Future<?> f = null;
+        boolean running = false;
+        Listener queuedListener = null;
+        synchronized (startLock) {
+            if (activeBookId == bookId) {
+                cancelRequested = true;
+                pauseRequested = false;
+                f = currentTask;
+                running = taskRunning;
+            } else if (queue.contains(bookId)) {
+                queuedListener = queueListenerOf(bookId);
+                queue.remove(bookId);
+            }
+        }
+        if (running && f != null) {
+            f.cancel(true);
+        }
+        if (queuedListener != null) {
+            final Listener l = queuedListener;
+            final Result r = new Result();
+            r.cancelled = true;
+            App.onMain(() -> l.onFinished(bookId, r));
+        }
+    }
+
+    private Listener queueListenerOf(long bookId) {
+        java.util.List<Queued> held = new java.util.ArrayList<Queued>();
+        Listener found = null;
+        Queued q;
+        while ((q = queue.poll()) != null) {
+            held.add(q);
+            if (q.book != null && q.book.id == bookId) {
+                found = q.listener;
+            }
+        }
+        for (Queued item : held) {
+            queue.enqueue(item.book.id, item);
+        }
+        return found;
     }
 
     public void detachListener(Listener l) {
         synchronized (startLock) {
             if (listener == l) listener = null;
             if (pendingListener == l) pendingListener = null;
+            java.util.List<Queued> held =
+                    new java.util.ArrayList<Queued>();
+            Queued q;
+            while ((q = queue.poll()) != null) {
+                if (q.listener == l) q.listener = null;
+                held.add(q);
+            }
+            for (Queued item : held) {
+                queue.enqueue(item.book.id, item);
+            }
         }
     }
 
@@ -124,8 +239,8 @@ public final class BookDownloader {
         }
     }
 
-    public void start(Context ctx, final Book book, Listener l) {
-        if (book == null) return;
+    public int start(Context ctx, final Book book, Listener l) {
+        if (book == null) return -1;
         synchronized (startLock) {
             if (activeBookId == book.id) {
                 if (cancelRequested) {
@@ -136,22 +251,51 @@ public final class BookDownloader {
                 } else {
                     listener = l;
                 }
-                return;
+                return 0;
             }
             if (activeBookId != -1) {
+                Queued q = new Queued();
+                q.ctx = ctx.getApplicationContext();
+                q.book = book;
+                q.listener = l;
+                DownloadQueue.Enqueue outcome = queue.enqueue(book.id, q);
+                if (outcome == DownloadQueue.Enqueue.QUEUED) {
+                    return queue.positionOf(book.id);
+                }
                 final Result r = new Result();
-                r.error = "另一本书正在下载中，请等它完成或先取消";
+                r.error = outcome == DownloadQueue.Enqueue.FULL
+                        ? "下载队列已满，请等前面的下载完成"
+                        : "本书已在下载队列中";
                 if (l != null) {
                     App.onMain(() -> l.onFinished(book.id, r));
                 }
-                return;
+                return -1;
             }
             final Context appCtx = ctx.getApplicationContext();
             listener = l;
             cancelRequested = false;
             activeBookId = book.id;
             taskRunning = false;
+            pauseRequested = false;
             currentTask = exec.submit(() -> run(appCtx, book));
+            return 0;
+        }
+    }
+
+    public boolean resumeQueue() {
+        synchronized (startLock) {
+            if (activeBookId != -1) return false;
+            Queued next = queue.poll();
+            if (next == null) return false;
+            listener = next.listener;
+            cancelRequested = false;
+            pauseRequested = false;
+            activeBookId = next.book.id;
+            taskRunning = false;
+            Context nc = next.ctx;
+            Book nb = next.book;
+            currentTask = exec.submit(() -> run(nc, nb));
+            return true;
         }
     }
 
@@ -346,6 +490,7 @@ public final class BookDownloader {
             result.residualPolluted = residualPolluted;
             result.done = DownloadLogic.validDoneCount(total, store.downloadedIndexes(book.id));
             result.failed = failed;
+            result.paused = pauseRequested;
             int status = result.cancelled
                     ? DownloadedStore.STATUS_PARTIAL
                     : (failed.isEmpty() && DownloadLogic.isComplete(total, result.done)
@@ -376,7 +521,18 @@ public final class BookDownloader {
                 currentTask = null;
                 l = listener;
                 listener = null;
-                if (pendingBook != null) {
+                Queued next = null;
+                if (pendingBook == null && !pauseRequested) {
+                    next = queue.poll();
+                }
+                if (next != null) {
+                    listener = next.listener;
+                    cancelRequested = false;
+                    activeBookId = next.book.id;
+                    Context nc = next.ctx;
+                    Book nb = next.book;
+                    currentTask = exec.submit(() -> run(nc, nb));
+                } else if (pendingBook != null) {
                     Context pc = pendingCtx;
                     Book pb = pendingBook;
                     pendingCtx = null;
@@ -384,6 +540,7 @@ public final class BookDownloader {
                     listener = pendingListener;
                     pendingListener = null;
                     cancelRequested = false;
+                    pauseRequested = false;
                     activeBookId = pb.id;
                     currentTask = exec.submit(() -> run(pc, pb));
                 }

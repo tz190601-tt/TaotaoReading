@@ -81,13 +81,13 @@ public final class RuleDisplay {
 
     public static boolean matches(String name, String group, String pattern,
                                   String replacement, String query) {
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        String q = SearchText.normalize(query);
         if (q.isEmpty()) return true;
         return contains(name, q) || contains(group, q)
                 || contains(pattern, q) || contains(replacement, q);
     }
 
     private static boolean contains(String s, String q) {
-        return s != null && s.toLowerCase(Locale.ROOT).contains(q);
+        return s != null && SearchText.normalize(s).contains(q);
     }
 }

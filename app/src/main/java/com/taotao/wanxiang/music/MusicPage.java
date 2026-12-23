@@ -20,12 +20,16 @@ import com.taotao.wanxiang.MainActivity;
 import com.taotao.wanxiang.ui.Design;
 import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Icons;
+import com.taotao.wanxiang.data.BackupStore;
 import com.taotao.wanxiang.ui.PageView;
+import com.taotao.wanxiang.ui.PaneLayout;
+import com.taotao.wanxiang.ui.UndoBar;
 import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -40,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     private static final String PREF_TREE_URIS = "music_tree_uris";
+    private static final String PREF_RG_RESCAN = "music_rg_rescan_v53";
     private static final String[] TABS = {"歌曲", "专辑", "歌手", "歌单"};
 
     private final MusicDao dao;
@@ -56,6 +61,10 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     private List<MusicTrack> allTracks = new ArrayList<>();
     private List<MusicTrack> likedTracks = new ArrayList<>();
+    private List<MusicTrack> recentTracks = new ArrayList<>();
+    private List<MusicTrack> mostTracks = new ArrayList<>();
+    private final Map<Long, List<MusicTrack>> playlistCovers =
+            new LinkedHashMap<>();
     private List<MusicDao.Playlist> playlists = new ArrayList<>();
     private List<MusicSource> sources = new ArrayList<>();
     private List<MusicTrack> onlineResults = new ArrayList<>();
@@ -67,8 +76,30 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private List<MusicTrack> groupTracks;
     private Long openPlaylistId;
     private boolean showLiked;
+    private boolean showRecent;
+    private boolean showMost;
     private Runnable pendingSearch;
     private String lastStateSignature = "";
+    private String pendingExportName = "";
+    private List<MusicTrack> pendingExportTracks;
+    private AtomicBoolean importCancelled;
+    private GlassDialog.Handle importDialog;
+    private TextView importStatus;
+    private int importShownDone = -1;
+    private boolean autoRescanRunning;
+    private boolean reloadLoading;
+    private boolean reloadPending;
+    private PaneLayout paneLayout;
+    private LinearLayout paneRoot;
+    private MusicUi.CoverView paneCover;
+    private TextView paneEmpty;
+    private TextView paneTitle;
+    private TextView paneArtist;
+    private TextView paneTime;
+    private ImageView panePlayBtn;
+    private LinearLayout paneControls;
+    private TextView paneOpenBtn;
+    private String paneSignature = "";
 
     public MusicPage(Context context) {
         super(context);
@@ -79,7 +110,6 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private void buildUi(Context ctx) {
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.VERTICAL);
@@ -92,12 +122,15 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         TextView title = Widgets.pageTitle(ctx, "音乐");
         titleRow.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        ImageView sortButton = MusicUi.iconButton(ctx, Icons.LIST, "排序", 48);
+        ImageView sortButton = Widgets.headerAction(ctx, Icons.LIST, "排序");
         sortButton.setOnClickListener(v -> showSortMenu());
         titleRow.addView(sortButton);
-        ImageView plusButton = MusicUi.iconButton(ctx, Icons.PLUS, "添加音乐", 48);
+        ImageView plusButton = Widgets.headerAction(ctx, Icons.PLUS, "添加音乐");
         plusButton.setOnClickListener(v -> showAddMenu());
-        titleRow.addView(plusButton);
+        LinearLayout.LayoutParams plusLp = new LinearLayout.LayoutParams(
+                Dimen.dp(ctx, Design.HEADER_ACTION), Dimen.dp(ctx, Design.HEADER_ACTION));
+        plusLp.leftMargin = Dimen.dp(ctx, Design.HEADER_ACTION_GAP);
+        titleRow.addView(plusButton, plusLp);
         header.addView(titleRow);
 
         LinearLayout searchRow = new LinearLayout(ctx);
@@ -106,17 +139,9 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         LinearLayout.LayoutParams searchRowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        searchRowLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        searchRowLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
         header.addView(searchRow, searchRowLp);
-        searchInput = new EditText(ctx);
-        searchInput.setHint("搜索歌曲、歌手、专辑");
-        searchInput.setSingleLine(true);
-        searchInput.setTextSize(Design.TEXT_BODY);
-        searchInput.setTextColor(Design.textPrimary);
-        searchInput.setHintTextColor(Design.textTertiary);
-        searchInput.setBackground(Widgets.chipBg(ctx, false));
-        searchInput.setPadding(Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10),
-                Dimen.dp(ctx, Design.SPACE_ITEM), Dimen.dp(ctx, 10));
+        searchInput = Widgets.searchInput(ctx, "搜索歌曲、歌手、专辑");
         searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchRow.addView(searchInput, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -132,7 +157,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         LinearLayout.LayoutParams chipLp2 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        chipLp2.leftMargin = Dimen.dp(ctx, Design.SPACE_XS);
+        chipLp2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
         searchRow.addView(onlineChip, chipLp2);
 
         searchInput.addTextChangedListener(new TextWatcher() {
@@ -167,6 +192,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 groupTracks = null;
                 openPlaylistId = null;
                 showLiked = false;
+                showRecent = false;
+                showMost = false;
                 render();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -178,7 +205,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        tabLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        tabLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
         header.addView(tabRow, tabLp);
         root.addView(header);
 
@@ -193,6 +220,114 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         scroll.addView(listRoot, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
+        paneLayout = new PaneLayout(ctx, root, buildPlayerPane(ctx));
+        addView(paneLayout, new LayoutParams(LayoutParams.MATCH_PARENT,
+                LayoutParams.MATCH_PARENT));
+    }
+
+    private View buildPlayerPane(Context ctx) {
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setClipToPadding(false);
+        paneRoot = new LinearLayout(ctx);
+        paneRoot.setOrientation(LinearLayout.VERTICAL);
+        int padH = Dimen.dp(ctx, Design.SPACE_PAGE);
+        paneRoot.setPadding(padH, Dimen.dp(ctx, Design.HEADER_TOP), padH,
+                Dimen.dp(ctx, Design.SPACE_SECTION));
+        scroll.addView(paneRoot, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        paneEmpty = Widgets.text(ctx, "还没有正在播放的歌曲",
+                Design.TEXT_BODY, Design.textSecondary, false);
+        paneEmpty.setGravity(Gravity.CENTER);
+        paneRoot.addView(paneEmpty);
+        paneCover = new MusicUi.CoverView(ctx);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(
+                Dimen.dp(ctx, 220), Dimen.dp(ctx, 220));
+        coverLp.gravity = Gravity.CENTER_HORIZONTAL;
+        paneRoot.addView(paneCover, coverLp);
+        paneTitle = Widgets.text(ctx, "", Design.TEXT_HEADING,
+                Design.textPrimary, true);
+        paneTitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneTitle, titleLp);
+        paneArtist = Widgets.text(ctx, "", Design.TEXT_SUB,
+                Design.textSecondary, false);
+        paneArtist.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams artistLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        artistLp.topMargin = Dimen.dp(ctx, Design.SPACE_XS);
+        paneRoot.addView(paneArtist, artistLp);
+        paneTime = Widgets.text(ctx, "", Design.TEXT_SUB,
+                Design.textTertiary, false);
+        paneTime.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        timeLp.topMargin = Dimen.dp(ctx, Design.SPACE_SM);
+        paneRoot.addView(paneTime, timeLp);
+        paneControls = new LinearLayout(ctx);
+        paneControls.setOrientation(LinearLayout.HORIZONTAL);
+        paneControls.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams controlsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        controlsLp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
+        paneRoot.addView(paneControls, controlsLp);
+        ImageView prevBtn = MusicUi.iconButton(ctx, Icons.PREV, "上一首", 56);
+        prevBtn.setOnClickListener(v -> MusicPlayer.previous(getContext()));
+        paneControls.addView(prevBtn);
+        panePlayBtn = MusicUi.iconButton(ctx, Icons.PLAY, "播放", 64);
+        panePlayBtn.setOnClickListener(v -> MusicPlayer.toggle(getContext()));
+        paneControls.addView(panePlayBtn);
+        ImageView nextBtn = MusicUi.iconButton(ctx, Icons.NEXT, "下一首", 56);
+        nextBtn.setOnClickListener(v -> MusicPlayer.next(getContext()));
+        paneControls.addView(nextBtn);
+        paneOpenBtn = Widgets.ghostButton(ctx, "打开播放页");
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        openLp.topMargin = Dimen.dp(ctx, Design.SPACE_SECTION);
+        paneOpenBtn.setLayoutParams(openLp);
+        paneOpenBtn.setOnClickListener(v -> getContext().startActivity(
+                new Intent(getContext(), MusicPlayerActivity.class)));
+        paneRoot.addView(paneOpenBtn);
+        refreshPlayerPane();
+        return scroll;
+    }
+
+    private void refreshPlayerPane() {
+        if (paneRoot == null) return;
+        MusicPlayer.State state = MusicPlayer.state();
+        MusicTrack track = state.current;
+        String signature = (track == null ? "" : track.sourceKey + "|"
+                + track.title + "|" + track.artist) + "|" + state.playing
+                + "|" + state.positionMs / 1000 + "|" + state.durationMs;
+        if (signature.equals(paneSignature)) return;
+        paneSignature = signature;
+        boolean has = track != null;
+        paneEmpty.setVisibility(has ? GONE : VISIBLE);
+        paneCover.setVisibility(has ? VISIBLE : GONE);
+        paneTitle.setVisibility(has ? VISIBLE : GONE);
+        paneArtist.setVisibility(has ? VISIBLE : GONE);
+        paneTime.setVisibility(has ? VISIBLE : GONE);
+        paneControls.setVisibility(has ? VISIBLE : GONE);
+        paneOpenBtn.setVisibility(has ? VISIBLE : GONE);
+        if (!has) return;
+        paneCover.setTrack(track);
+        paneTitle.setText(track.displayTitle());
+        paneArtist.setText(track.displayArtist());
+        long duration = state.durationMs > 0 ? state.durationMs
+                : track.durationMs;
+        paneTime.setText(MusicLogic.formatTime(state.positionMs) + " / "
+                + MusicLogic.formatTime(duration));
+        panePlayBtn.setImageDrawable(Icons.of(getContext(),
+                state.playing ? Icons.PAUSE : Icons.PLAY,
+                Design.textPrimary, 22));
+        panePlayBtn.setContentDescription(state.playing ? "暂停" : "播放");
     }
 
     @Override
@@ -206,7 +341,12 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         }
         if (listRoot != null) {
             listRoot.setPadding(0, Dimen.dp(getContext(), Design.SPACE_SM), 0,
-                    bottomSpacePx);
+                    bottomSpacePx + Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
+        }
+        if (paneRoot != null) {
+            paneRoot.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
+                    topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
+                    Dimen.dp(getContext(), Design.SPACE_PAGE), bottomSpacePx);
         }
     }
 
@@ -224,11 +364,13 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     @Override
     public void onShown() {
+        refreshPlayerPane();
         reload();
     }
 
     @Override
     public void onStateChanged() {
+        refreshPlayerPane();
         if (!isShown()) return;
         MusicPlayer.State state = MusicPlayer.state();
         String signature = (state.current == null ? "" : state.current.sourceKey)
@@ -239,8 +381,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     public boolean isSearchOpen() {
-        return searchInput != null && searchInput.hasFocus()
-                && searchInput.getText().length() > 0;
+        return searchInput != null && (searchInput.hasFocus()
+                || searchInput.getText().length() > 0);
     }
 
     public void closeSearch() {
@@ -248,6 +390,55 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             searchInput.setText("");
             searchInput.clearFocus();
         }
+        render();
+    }
+
+    @Override
+    public boolean handleBack() {
+        if (isSearchOpen()) {
+            closeSearch();
+            return true;
+        }
+        if (openPlaylistId != null || showLiked || showRecent || showMost
+                || groupTracks != null) {
+            openPlaylistId = null;
+            showLiked = false;
+            showRecent = false;
+            showMost = false;
+            groupTitle = null;
+            groupTracks = null;
+            render();
+            return true;
+        }
+        if (onlineMode) {
+            setOnlineMode(false);
+            return true;
+        }
+        return false;
+    }
+
+    public void openRecent() {
+        onlineMode = false;
+        showLiked = false;
+        showRecent = true;
+        showMost = false;
+        groupTitle = null;
+        groupTracks = null;
+        openPlaylistId = null;
+        tabIndex = 0;
+        reload();
+    }
+
+    public void openPlaylist(long playlistId) {
+        onlineMode = false;
+        showLiked = false;
+        showRecent = false;
+        showMost = false;
+        groupTitle = null;
+        groupTracks = null;
+        tabIndex = 3;
+        openPlaylistId = playlistId;
+        reload();
     }
 
     private void setOnlineMode(boolean online) {
@@ -258,17 +449,75 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     private void reload() {
+        if (reloadLoading) {
+            reloadPending = true;
+            return;
+        }
+        reloadLoading = true;
         App.io().execute(() -> {
-            List<MusicTrack> tracks = dao.listTracks();
-            List<MusicTrack> liked = dao.listLiked();
-            List<MusicDao.Playlist> lists = dao.listPlaylists();
-            List<MusicSource> srcs = dao.listSources();
+            List<MusicTrack> tracks;
+            List<MusicTrack> liked;
+            List<MusicTrack> recent;
+            List<MusicTrack> most;
+            List<MusicDao.Playlist> lists;
+            Map<Long, List<MusicTrack>> covers;
+            List<MusicSource> srcs;
+            try {
+                tracks = dao.listTracks();
+                liked = dao.listLiked();
+                recent = dao.listRecentPlayed(50);
+                most = dao.listMostPlayed(50);
+                lists = dao.listPlaylists();
+                covers = dao.playlistCoverTracksAll(12);
+                srcs = dao.listSources();
+            } catch (Exception e) {
+                App.onMain(() -> {
+                    reloadLoading = false;
+                    if (reloadPending) {
+                        reloadPending = false;
+                        reload();
+                    }
+                });
+                return;
+            }
             App.onMain(() -> {
+                reloadLoading = false;
                 allTracks = tracks;
                 likedTracks = liked;
+                recentTracks = recent;
+                mostTracks = most;
                 playlists = lists;
+                playlistCovers.clear();
+                playlistCovers.putAll(covers);
                 sources = srcs;
                 render();
+                maybeAutoRescan(tracks);
+                if (reloadPending) {
+                    reloadPending = false;
+                    reload();
+                }
+            });
+        });
+    }
+
+
+    private void maybeAutoRescan(List<MusicTrack> tracks) {
+        if (autoRescanRunning) return;
+        if (Prefs.getBool(getContext(), PREF_RG_RESCAN, false)) return;
+        if (!MusicLogic.needsRescan(tracks)) {
+            Prefs.putBool(getContext(), PREF_RG_RESCAN, true);
+            return;
+        }
+        autoRescanRunning = true;
+        App.io().execute(() -> {
+            MusicImporter.ImportResult result = MusicImporter.rescanLibrary(
+                    getContext(), new AtomicBoolean(false), null);
+            App.onMain(() -> {
+                autoRescanRunning = false;
+                if (!result.cancelled) {
+                    Prefs.putBool(getContext(), PREF_RG_RESCAN, true);
+                    reload();
+                }
             });
         });
     }
@@ -290,8 +539,44 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             return;
         }
         if (showLiked) {
-            addBackRow("我喜欢的音乐");
+            addBackRow("我喜欢的音乐", () -> GlassDialog.menu(getContext(),
+                    "我喜欢的音乐", new String[]{"导出歌单"}, which ->
+                            startExport("我喜欢的音乐", likedTracks)));
             addTrackList(likedTracks);
+            return;
+        }
+        if (showRecent) {
+            addBackRow("最近播放", () -> GlassDialog.menu(getContext(),
+                    "最近播放", new String[]{"清空记录"}, which ->
+                            GlassDialog.confirmDanger(getContext(), "清空记录",
+                                    "清空最近播放记录？歌曲仍保留在曲库。",
+                                    "清空", () -> App.io().execute(() -> {
+                                        dao.clearRecentPlayed();
+                                        App.onMain(this::reload);
+                                    }))));
+            if (recentTracks.isEmpty()) {
+                listRoot.addView(Widgets.emptyState(getContext(),
+                        Icons.TAB_MUSIC, "还没有播放记录", ""));
+            } else {
+                addTrackList(recentTracks);
+            }
+            return;
+        }
+        if (showMost) {
+            addBackRow("最常听", () -> GlassDialog.menu(getContext(),
+                    "最常听", new String[]{"清空统计"}, which ->
+                            GlassDialog.confirmDanger(getContext(), "清空统计",
+                                    "清空播放次数统计？歌曲仍保留在曲库。",
+                                    "清空", () -> App.io().execute(() -> {
+                                        dao.clearPlayCounts();
+                                        App.onMain(this::reload);
+                                    }))));
+            if (mostTracks.isEmpty()) {
+                listRoot.addView(Widgets.emptyState(getContext(),
+                        Icons.TAB_MUSIC, "还没有播放记录", ""));
+            } else {
+                addTrackList(mostTracks);
+            }
             return;
         }
         if (openPlaylistId != null) {
@@ -299,15 +584,19 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             for (MusicDao.Playlist p : playlists) {
                 if (p.id == openPlaylistId) name = p.name;
             }
-            addBackRow(name);
+            final long playlistId = openPlaylistId;
             final String playlistName = name;
+            addBackRow(playlistName,
+                    () -> showPlaylistMenuById(playlistId, playlistName));
             App.io().execute(() -> {
-                List<MusicTrack> tracks = dao.playlistTracks(openPlaylistId);
+                List<MusicTrack> tracks = dao.playlistTracks(playlistId);
                 App.onMain(() -> {
-                    if (openPlaylistId != null && !onlineMode) {
+                    if (openPlaylistId != null && openPlaylistId == playlistId
+                            && !onlineMode) {
                         listRoot.removeAllViews();
-                        addBackRow(playlistName);
-                        addTrackList(tracks);
+                        addBackRow(playlistName,
+                                () -> showPlaylistMenuById(playlistId, playlistName));
+                        addPlaylistTrackList(playlistId, tracks);
                     }
                 });
             });
@@ -335,6 +624,10 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     private void addBackRow(String title) {
+        addBackRow(title, null);
+    }
+
+    private void addBackRow(String title, Runnable moreAction) {
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -346,6 +639,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             groupTracks = null;
             openPlaylistId = null;
             showLiked = false;
+            showRecent = false;
+            showMost = false;
             render();
         });
         row.addView(back);
@@ -355,6 +650,12 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(label, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (moreAction != null) {
+            ImageView more = MusicUi.iconButton(getContext(), Icons.MORE,
+                    title + "更多", 48);
+            more.setOnClickListener(v -> moreAction.run());
+            row.addView(more);
+        }
         listRoot.addView(row);
     }
 
@@ -379,36 +680,106 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         return out;
     }
 
+    private void addEntryRow(String label, List<MusicTrack> tracks,
+                             Runnable action) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Dimen.dp(getContext(), 14),
+                Dimen.dp(getContext(), 12), Dimen.dp(getContext(), 10),
+                Dimen.dp(getContext(), 12));
+        row.setBackground(Widgets.pressBg(getContext(),
+                Widgets.translucentSurface(), Design.RADIUS_CARD));
+        MusicUi.MosaicCoverView mosaic = new MusicUi.MosaicCoverView(getContext());
+        mosaic.setTracks(tracks);
+        int mosaicSize = Dimen.dp(getContext(), 52);
+        row.addView(mosaic, new LinearLayout.LayoutParams(
+                mosaicSize, mosaicSize));
+        TextView labelView = Widgets.text(getContext(), label,
+                Design.TEXT_BODY, Design.textPrimary, true);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        labelLp.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
+        row.addView(labelView, labelLp);
+        ImageView chevron = new ImageView(getContext());
+        chevron.setImageDrawable(Icons.of(getContext(),
+                Icons.CHEVRON_RIGHT, Design.textTertiary, 20));
+        int chevronSize = Dimen.dp(getContext(), 32);
+        row.addView(chevron, new LinearLayout.LayoutParams(
+                chevronSize, chevronSize));
+        row.setContentDescription(label);
+        row.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        lp.rightMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        lp.bottomMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
+        listRoot.addView(row, lp);
+    }
+
     private void renderSongs() {
         if (query().isEmpty()) {
             LinearLayout likedRow = new LinearLayout(getContext());
             likedRow.setOrientation(LinearLayout.HORIZONTAL);
             likedRow.setGravity(Gravity.CENTER_VERTICAL);
-            likedRow.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    Dimen.dp(getContext(), 10), Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    Dimen.dp(getContext(), 10));
+            likedRow.setPadding(Dimen.dp(getContext(), 14),
+                    Dimen.dp(getContext(), 12), Dimen.dp(getContext(), 10),
+                    Dimen.dp(getContext(), 12));
             likedRow.setBackground(Widgets.pressBg(getContext(),
-                    android.graphics.Color.TRANSPARENT, 0));
-            ImageView heart = new ImageView(getContext());
-            heart.setImageDrawable(Icons.of(getContext(), Icons.HEART, Design.accent, 24));
-            int size = Dimen.dp(getContext(), 48);
-            likedRow.addView(heart, new LinearLayout.LayoutParams(size, size));
+                    Widgets.translucentSurface(), Design.RADIUS_CARD));
+            if (likedTracks.isEmpty()) {
+                likedRow.addView(Widgets.iconTile(getContext(), Icons.HEART,
+                        Design.accent, Design.accentSoft, 52, 26));
+            } else {
+                MusicUi.MosaicCoverView mosaic =
+                        new MusicUi.MosaicCoverView(getContext());
+                mosaic.setTracks(likedTracks);
+                int mosaicSize = Dimen.dp(getContext(), 52);
+                likedRow.addView(mosaic,
+                        new LinearLayout.LayoutParams(mosaicSize, mosaicSize));
+            }
             TextView label = Widgets.text(getContext(), "我喜欢的音乐",
                     Design.TEXT_BODY, Design.textPrimary, true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
             likedRow.addView(label, lp);
+            ImageView likedChevron = new ImageView(getContext());
+            likedChevron.setImageDrawable(Icons.of(getContext(),
+                    Icons.CHEVRON_RIGHT, Design.textTertiary, 20));
+            int likedChevronSize = Dimen.dp(getContext(), 32);
+            likedRow.addView(likedChevron,
+                    new LinearLayout.LayoutParams(likedChevronSize, likedChevronSize));
             likedRow.setOnClickListener(v -> {
                 showLiked = true;
                 render();
             });
-            listRoot.addView(likedRow);
+            LinearLayout.LayoutParams likedLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            likedLp.leftMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+            likedLp.rightMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+            likedLp.topMargin = Dimen.dp(getContext(), Design.SPACE_SM);
+            likedLp.bottomMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
+            listRoot.addView(likedRow, likedLp);
+            if (!recentTracks.isEmpty()) {
+                addEntryRow("最近播放", recentTracks, () -> {
+                    showRecent = true;
+                    render();
+                });
+            }
+            if (!mostTracks.isEmpty()) {
+                addEntryRow("最常听", mostTracks, () -> {
+                    showMost = true;
+                    render();
+                });
+            }
         }
         List<MusicTrack> tracks = filteredTracks();
         if (tracks.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
-                    query().isEmpty() ? "还没有音乐" : "没有找到", ""));
+                    query().isEmpty() ? "还没有音乐" : UiCopy.noResult(query()), null));
             if (query().isEmpty()) {
                 TextView add = Widgets.primaryButton(getContext(), "添加音乐");
                 add.setOnClickListener(v -> showAddMenu());
@@ -424,17 +795,98 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     private void addTrackList(List<MusicTrack> tracks) {
+        if (tracks.isEmpty()) return;
         MusicPlayer.State state = MusicPlayer.state();
+        LinearLayout card = Widgets.groupCard(getContext());
         for (int i = 0; i < tracks.size(); i++) {
             final int index = i;
             final MusicTrack track = tracks.get(i);
             boolean current = state.current != null && state.current.id == track.id
                     && track.id > 0;
+            if (i > 0) card.addView(Widgets.insetDivider(getContext(), 78));
             LinearLayout row = MusicUi.trackRow(getContext(), track, current,
                     state.playing, v -> showTrackMenu(track, tracks));
             row.setOnClickListener(v -> playFromList(tracks, index));
-            listRoot.addView(row);
+            card.addView(row);
         }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        lp.rightMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        listRoot.addView(card, lp);
+    }
+
+    private void addPlaylistTrackList(long playlistId, List<MusicTrack> tracks) {
+        if (tracks.isEmpty()) return;
+        MusicPlayer.State state = MusicPlayer.state();
+        LinearLayout card = Widgets.groupCard(getContext());
+        for (int i = 0; i < tracks.size(); i++) {
+            final int index = i;
+            final MusicTrack track = tracks.get(i);
+            boolean current = state.current != null && state.current.id == track.id
+                    && track.id > 0;
+            if (i > 0) card.addView(Widgets.insetDivider(getContext(), 78));
+            LinearLayout row = MusicUi.trackRow(getContext(), track, current,
+                    state.playing,
+                    v -> showPlaylistTrackMenu(playlistId, tracks, index));
+            row.setOnClickListener(v -> playFromList(tracks, index));
+            card.addView(row);
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        lp.rightMargin = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        listRoot.addView(card, lp);
+    }
+
+    private void showPlaylistTrackMenu(long playlistId, List<MusicTrack> tracks,
+                                       int index) {
+        MusicTrack track = tracks.get(index);
+        List<String> items = new ArrayList<>();
+        if (index > 0) items.add("上移");
+        if (index < tracks.size() - 1) items.add("下移");
+        items.add("移出歌单");
+        items.add("下一首播放");
+        items.add("加入队尾");
+        GlassDialog.menu(getContext(), track.displayTitle(),
+                items.toArray(new String[0]), which -> {
+                    String item = items.get(which);
+                    if (item.equals("上移") || item.equals("下移")) {
+                        List<Long> ids = new ArrayList<>();
+                        for (MusicTrack t : tracks) ids.add(t.id);
+                        List<Long> moved = M3uPlaylist.moved(ids, index,
+                                item.equals("上移") ? -1 : 1);
+                        if (moved == null) return;
+                        App.io().execute(() -> {
+                            dao.reorderPlaylist(playlistId, moved);
+                            App.onMain(this::reload);
+                        });
+                    } else if (item.equals("移出歌单")) {
+                        App.io().execute(() -> {
+                            BackupStore.Snapshot snap = BackupStore.snapshot(
+                                    getContext(), "music_playlist_items",
+                                    "playlist_id=? AND track_id=?",
+                                    new String[]{String.valueOf(playlistId),
+                                            String.valueOf(track.id)});
+                            dao.removeFromPlaylist(playlistId, track.id);
+                            App.onMain(() -> {
+                                reload();
+                                UndoBar.show(getContext(), "已移出歌单",
+                                        () -> App.io().execute(() -> {
+                                            BackupStore.restore(getContext(), snap);
+                                            App.onMain(this::reload);
+                                        }),
+                                        () -> BackupStore.purge(snap));
+                            });
+                        });
+                    } else if (item.equals("下一首播放")) {
+                        ensureId(track, id -> MusicPlayer.insertNext(getContext(), id));
+                    } else {
+                        ensureId(track, id -> MusicPlayer.appendQueue(getContext(), id));
+                    }
+                });
     }
 
     private void playFromList(List<MusicTrack> tracks, int index) {
@@ -459,52 +911,67 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     private void renderGroups(boolean byAlbum) {
-        Map<String, List<MusicTrack>> groups = new LinkedHashMap<>();
-        for (MusicTrack t : filteredTracks()) {
-            String key = byAlbum
-                    ? (t.album == null || t.album.trim().isEmpty() ? "未知专辑" : t.album.trim())
-                    : t.displayArtist();
-            List<MusicTrack> list = groups.get(key);
-            if (list == null) {
-                list = new ArrayList<>();
-                groups.put(key, list);
-            }
-            list.add(t);
-        }
+        List<MusicLogic.TrackGroup> groups =
+                MusicLogic.groupTracks(filteredTracks(), byAlbum);
         if (groups.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
                     "还没有音乐", ""));
             return;
         }
-        for (Map.Entry<String, List<MusicTrack>> entry : groups.entrySet()) {
+        for (MusicLogic.TrackGroup group : groups) {
             LinearLayout row = new LinearLayout(getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    Dimen.dp(getContext(), 8), Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    Dimen.dp(getContext(), 8));
+                    Dimen.dp(getContext(), 9), Dimen.dp(getContext(), 10),
+                    Dimen.dp(getContext(), 9));
             row.setBackground(Widgets.pressBg(getContext(),
                     android.graphics.Color.TRANSPARENT, 0));
             MusicUi.CoverView cover = new MusicUi.CoverView(getContext());
-            int size = Dimen.dp(getContext(), 48);
+            int size = Dimen.dp(getContext(), 52);
             row.addView(cover, new LinearLayout.LayoutParams(size, size));
-            if (!entry.getValue().isEmpty()) cover.setTrack(entry.getValue().get(0));
-            TextView label = Widgets.text(getContext(), entry.getKey(),
+            MusicTrack coverTrack = null;
+            for (MusicTrack t : group.tracks) {
+                if (!t.isOnline()) {
+                    coverTrack = t;
+                    break;
+                }
+                if (coverTrack == null) coverTrack = t;
+            }
+            if (coverTrack != null) cover.setTrack(coverTrack);
+            LinearLayout texts = new LinearLayout(getContext());
+            texts.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            textsLp.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
+            row.addView(texts, textsLp);
+            TextView label = Widgets.text(getContext(), group.title,
                     Design.TEXT_BODY, Design.textPrimary, false);
             label.setSingleLine(true);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
-            row.addView(label, lp);
+            texts.addView(label);
+            if (group.subtitle != null && !group.subtitle.isEmpty()) {
+                TextView sub = Widgets.text(getContext(), group.subtitle,
+                        Design.TEXT_SUB, Design.textSecondary, false);
+                sub.setSingleLine(true);
+                sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams subLp =
+                        new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT);
+                subLp.topMargin = Dimen.dp(getContext(), 3);
+                texts.addView(sub, subLp);
+            }
             ImageView chevron = new ImageView(getContext());
-            chevron.setImageDrawable(Icons.of(getContext(), Icons.CHEVRON_RIGHT,
-                    Design.textTertiary, 20));
+            chevron.setImageDrawable(Icons.of(getContext(),
+                    Icons.CHEVRON_RIGHT, Design.textTertiary, 20));
             int chevronSize = Dimen.dp(getContext(), 32);
-            row.addView(chevron, new LinearLayout.LayoutParams(chevronSize, chevronSize));
+            row.addView(chevron, new LinearLayout.LayoutParams(
+                    chevronSize, chevronSize));
+            final MusicLogic.TrackGroup selected = group;
             row.setOnClickListener(v -> {
-                groupTitle = entry.getKey();
-                groupTracks = new ArrayList<>(entry.getValue());
+                groupTitle = selected.title;
+                groupTracks = new ArrayList<>(selected.tracks);
                 render();
             });
             listRoot.addView(row);
@@ -520,10 +987,9 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 Dimen.dp(getContext(), 10));
         createRow.setBackground(Widgets.pressBg(getContext(),
                 android.graphics.Color.TRANSPARENT, 0));
-        ImageView plus = new ImageView(getContext());
-        plus.setImageDrawable(Icons.of(getContext(), Icons.PLUS, Design.accent, 24));
-        int size = Dimen.dp(getContext(), 48);
-        createRow.addView(plus, new LinearLayout.LayoutParams(size, size));
+        int size = Dimen.dp(getContext(), 52);
+        createRow.addView(Widgets.iconTile(getContext(), Icons.PLUS,
+                Design.accent, Design.accentSoft, 52, 26));
         TextView label = Widgets.text(getContext(), "新建歌单",
                 Design.TEXT_BODY, Design.textPrimary, true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -542,10 +1008,18 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     Dimen.dp(getContext(), 8));
             row.setBackground(Widgets.pressBg(getContext(),
                     android.graphics.Color.TRANSPARENT, 0));
-            ImageView icon = new ImageView(getContext());
-            icon.setImageDrawable(Icons.of(getContext(), Icons.LIST,
-                    Design.textSecondary, 24));
-            row.addView(icon, new LinearLayout.LayoutParams(size, size));
+            List<MusicTrack> covers = playlistCovers.get(playlist.id);
+            if (covers == null || covers.isEmpty()) {
+                row.addView(Widgets.iconTile(getContext(), Icons.LIST,
+                        Design.textSecondary, Design.surfaceAlt, 52, 26));
+            } else {
+                MusicUi.MosaicCoverView mosaic =
+                        new MusicUi.MosaicCoverView(getContext());
+                mosaic.setTracks(covers);
+                int mosaicSize = Dimen.dp(getContext(), 52);
+                row.addView(mosaic,
+                        new LinearLayout.LayoutParams(mosaicSize, mosaicSize));
+            }
             TextView name = Widgets.text(getContext(), playlist.name,
                     Design.TEXT_BODY, Design.textPrimary, false);
             name.setSingleLine(true);
@@ -590,10 +1064,22 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 .show();
     }
 
+    private void showPlaylistMenuById(long playlistId, String name) {
+        MusicDao.Playlist playlist = new MusicDao.Playlist();
+        playlist.id = playlistId;
+        playlist.name = name;
+        showPlaylistMenu(playlist);
+    }
+
     private void showPlaylistMenu(MusicDao.Playlist playlist) {
         GlassDialog.menu(getContext(), playlist.name,
-                new String[]{"播放", "重命名", "删除歌单"}, which -> {
-                    if (which == 0) {
+                new String[]{"播放", "导出歌单", "重命名", "删除歌单"}, which -> {
+                    if (which == 1) {
+                        App.io().execute(() -> {
+                            List<MusicTrack> tracks = dao.playlistTracks(playlist.id);
+                            App.onMain(() -> startExport(playlist.name, tracks));
+                        });
+                    } else if (which == 0) {
                         App.io().execute(() -> {
                             List<MusicTrack> tracks = dao.playlistTracks(playlist.id);
                             List<Long> ids = new ArrayList<>();
@@ -606,14 +1092,34 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                                 }
                             });
                         });
-                    } else if (which == 1) {
+                    } else if (which == 2) {
                         promptPlaylistName(playlist);
                     } else {
                         GlassDialog.confirmDanger(getContext(), "删除歌单",
                                 "删除「" + playlist.name + "」？歌曲仍保留在曲库。",
                                 "删除", () -> App.io().execute(() -> {
+                                    BackupStore.Snapshot snap =
+                                            BackupStore.snapshot(getContext(),
+                                                    "music_playlists", "id=?",
+                                                    new String[]{String.valueOf(
+                                                            playlist.id)});
+                                    BackupStore.snapshotInto(getContext(), snap,
+                                            "music_playlist_items",
+                                            "playlist_id=?",
+                                            new String[]{String.valueOf(
+                                                    playlist.id)});
                                     dao.deletePlaylist(playlist.id);
-                                    App.onMain(this::reload);
+                                    App.onMain(() -> {
+                                        reload();
+                                        UndoBar.show(getContext(),
+                                                "已删除歌单「" + playlist.name + "」",
+                                                () -> App.io().execute(() -> {
+                                                    BackupStore.restore(
+                                                            getContext(), snap);
+                                                    App.onMain(this::reload);
+                                                }),
+                                                () -> BackupStore.purge(snap));
+                                    });
                                 }));
                     }
                 });
@@ -649,7 +1155,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         }
         if (onlineResults.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.SEARCH,
-                    "没有找到", ""));
+                    UiCopy.noResult(query()), null));
             return;
         }
         MusicPlayer.State state = MusicPlayer.state();
@@ -768,8 +1274,27 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                             "移出「" + track.displayTitle()
                                     + "」？只移除应用索引，不删除原文件。",
                             "移出", () -> ensureId(track, id -> App.io().execute(() -> {
+                                BackupStore.Snapshot snap = BackupStore.snapshot(
+                                        getContext(), "music_tracks", "id=?",
+                                        new String[]{String.valueOf(id)});
+                                BackupStore.snapshotInto(getContext(), snap,
+                                        "music_playlist_items", "track_id=?",
+                                        new String[]{String.valueOf(id)});
+                                BackupStore.snapshotInto(getContext(), snap,
+                                        "music_queue", "track_id=?",
+                                        new String[]{String.valueOf(id)});
                                 dao.removeTrack(id);
-                                App.onMain(this::reload);
+                                App.onMain(() -> {
+                                    reload();
+                                    UndoBar.show(getContext(),
+                                            "已移出「" + track.displayTitle() + "」",
+                                            () -> App.io().execute(() -> {
+                                                BackupStore.restore(
+                                                        getContext(), snap);
+                                                App.onMain(this::reload);
+                                            }),
+                                            () -> BackupStore.purge(snap));
+                                });
                             })));
                     break;
                 default:
@@ -819,10 +1344,17 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     private void showAddMenu() {
         GlassDialog.menu(getContext(), "添加音乐",
-                new String[]{"选择音频文件", "添加目录", "导入音乐源", "重新扫描"},
+                new String[]{"选择音频文件", "添加目录", "导入歌单", "导入音乐源", "重新扫描", "在线缓存"},
                 which -> {
                     Activity activity = (Activity) getContext();
-                    if (which == 0) {
+                    if (which == 2) {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("*/*");
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivityForResult(intent,
+                                MainActivity.REQ_MUSIC_PLAYLIST_IMPORT);
+                    } else if (which == 0) {
                         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType("audio/*");
@@ -837,13 +1369,44 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                         activity.startActivityForResult(intent,
                                 MainActivity.REQ_MUSIC_TREE);
-                    } else if (which == 2) {
+                    } else if (which == 3) {
                         getContext().startActivity(
                                 new Intent(getContext(), MusicSourcesActivity.class));
+                    } else if (which == 5) {
+                        showCacheMenu();
                     } else {
-                        rescanTrees();
+                        rescanLibraryAndTrees();
                     }
                 });
+    }
+
+
+    private void showCacheMenu() {
+        App.io().execute(() -> {
+            long size = MusicCache.sizeBytes(getContext());
+            int cap = MusicCache.capMb(getContext());
+            App.onMain(() -> {
+                String[] items = {"上限 256 MB", "上限 512 MB",
+                        "上限 1 GB", "上限 2 GB", "清除缓存"};
+                int[] caps = {256, 512, 1024, 2048};
+                GlassDialog.menu(getContext(),
+                        "在线缓存 " + MusicLogic.formatBytes(size)
+                                + " / " + MusicLogic.formatBytes(
+                                        cap * 1024L * 1024L),
+                        items, which -> {
+                            if (which < caps.length) {
+                                MusicCache.setCapMb(getContext(), caps[which]);
+                                Widgets.toast(getContext(), "缓存上限已更新");
+                            } else {
+                                App.io().execute(() -> {
+                                    MusicCache.clear(getContext());
+                                    App.onMain(() -> Widgets.toast(
+                                            getContext(), "缓存已清除"));
+                                });
+                            }
+                        });
+            });
+        });
     }
 
     public void handleFilesResult(Intent data) {
@@ -857,8 +1420,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             uris.add(data.getData());
         }
         for (Uri uri : uris) MusicImporter.takePersistable(getContext(), uri, false);
-        runImport(() -> MusicImporter.importUris(getContext(), uris,
-                new AtomicBoolean(false), null));
+        runImport((cancelled, progress) -> MusicImporter.importUris(
+                getContext(), uris, cancelled, progress));
     }
 
     public void handleTreeResult(Intent data) {
@@ -871,45 +1434,240 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     saved.isEmpty() ? treeUri.toString()
                             : saved + "\n" + treeUri.toString());
         }
-        runImport(() -> MusicImporter.importTree(getContext(), treeUri,
-                new AtomicBoolean(false), null));
+        runImport((cancelled, progress) -> MusicImporter.importTree(
+                getContext(), treeUri, cancelled, progress));
     }
 
-    private void rescanTrees() {
+    private void rescanLibraryAndTrees() {
         String saved = Prefs.getString(getContext(), PREF_TREE_URIS, "");
-        if (saved.isEmpty()) {
-            Widgets.toast(getContext(), "还没有添加过目录");
-            return;
-        }
-        runImport(() -> {
-            MusicImporter.ImportResult total = new MusicImporter.ImportResult();
+        runImport((cancelled, progress) -> {
+            MusicImporter.ImportResult total =
+                    MusicImporter.rescanLibrary(getContext(), cancelled,
+                            progress);
+            Prefs.putBool(getContext(), PREF_RG_RESCAN, true);
+            int[] offset = {total.addedOrUpdated + total.failed
+                    + total.skipped};
             for (String line : saved.split("\n")) {
                 if (line.trim().isEmpty()) continue;
+                if (cancelled.get()) {
+                    total.cancelled = true;
+                    break;
+                }
+                final int base = offset[0];
                 MusicImporter.ImportResult part = MusicImporter.importTree(
-                        getContext(), Uri.parse(line.trim()),
-                        new AtomicBoolean(false), null);
+                        getContext(), Uri.parse(line.trim()), cancelled,
+                        (done, all) -> progress.onProgress(base + done, 0));
                 total.addedOrUpdated += part.addedOrUpdated;
                 total.skipped += part.skipped;
                 total.failed += part.failed;
+                if (part.cancelled) total.cancelled = true;
             }
             return total;
-        });
+        }, "重新扫描", "已补扫 ");
     }
 
     private interface ImportTask {
-        MusicImporter.ImportResult run();
+        MusicImporter.ImportResult run(AtomicBoolean cancelled,
+                                       MusicImporter.Progress progress);
     }
 
     private void runImport(ImportTask task) {
-        Widgets.toast(getContext(), "导入中…");
+        runImport(task, "导入音乐", "导入 ");
+    }
+
+    private void runImport(ImportTask task, String title, String doneVerb) {
+        if (importDialog != null && importDialog.isShowing()) {
+            Widgets.toast(getContext(), "导入中…");
+            return;
+        }
+        importCancelled = new AtomicBoolean(false);
+        importShownDone = -1;
+        importStatus = Widgets.text(getContext(), "准备中…",
+                Design.TEXT_BODY, Design.textSecondary, false);
+        final AtomicBoolean cancelled = importCancelled;
+        importDialog = new GlassDialog.Builder(getContext())
+                .title(title)
+                .content(importStatus)
+                .cancelable(false)
+                .negative("取消导入", () -> cancelled.set(true))
+                .show();
         App.io().execute(() -> {
-            MusicImporter.ImportResult result = task.run();
+            MusicImporter.ImportResult result = task.run(cancelled, (done, total) -> {
+                if (done == importShownDone) return;
+                importShownDone = done;
+                App.onMain(() -> {
+                    if (importStatus != null) {
+                        importStatus.setText(total > 0
+                                ? done + " / " + total
+                                : "已处理 " + done + " 首");
+                    }
+                });
+            });
             App.onMain(() -> {
-                String message = "导入 " + result.addedOrUpdated + " 首";
+                if (importDialog != null) importDialog.dismiss();
+                importDialog = null;
+                importStatus = null;
+                String message = (result.cancelled ? "已取消，" + doneVerb : doneVerb)
+                        + result.addedOrUpdated + " 首";
                 if (result.failed > 0) message += "，失败 " + result.failed;
                 Widgets.toast(getContext(), message);
                 reload();
             });
         });
+    }
+
+    private void startExport(String name, List<MusicTrack> tracks) {
+        if (tracks == null || tracks.isEmpty()) {
+            Widgets.toast(getContext(), "歌单是空的");
+            return;
+        }
+        pendingExportName = name == null || name.trim().isEmpty() ? "歌单" : name.trim();
+        pendingExportTracks = new ArrayList<>(tracks);
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("audio/x-mpegurl");
+        intent.putExtra(Intent.EXTRA_TITLE, pendingExportName + ".m3u8");
+        ((Activity) getContext()).startActivityForResult(intent,
+                MainActivity.REQ_MUSIC_EXPORT);
+    }
+
+    public void handleExportResult(Intent data) {
+        Uri uri = data == null ? null : data.getData();
+        List<MusicTrack> tracks = pendingExportTracks;
+        String name = pendingExportName;
+        pendingExportTracks = null;
+        if (uri == null || tracks == null) return;
+        App.io().execute(() -> {
+            M3uPlaylist.RenderResult rendered = M3uPlaylist.render(name, tracks, null);
+            String error = null;
+            java.io.OutputStream out = null;
+            try {
+                out = getContext().getContentResolver().openOutputStream(uri, "wt");
+                if (out == null) throw new java.io.IOException("无法写入");
+                out.write(rendered.text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.flush();
+            } catch (Exception e) {
+                error = "导出失败";
+            } finally {
+                if (out != null) {
+                    try {
+                        out.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            final String failure = error;
+            App.onMain(() -> {
+                if (failure != null) {
+                    Widgets.toast(getContext(), failure);
+                } else {
+                    String message = "已导出 " + rendered.exported + " 首";
+                    if (rendered.skipped > 0) {
+                        message += "，跳过 " + rendered.skipped + " 首";
+                    }
+                    Widgets.toast(getContext(), message);
+                }
+            });
+        });
+    }
+
+    public void handlePlaylistImportResult(Intent data) {
+        Uri uri = data == null ? null : data.getData();
+        if (uri == null) return;
+        String fileName = MusicImporter.displayName(getContext(), uri);
+        App.io().execute(() -> {
+            String text = readPlaylistText(uri);
+            if (text == null) {
+                App.onMain(() -> Widgets.toast(getContext(), "歌单读取失败"));
+                return;
+            }
+            List<M3uPlaylist.Entry> entries = M3uPlaylist.parse(text);
+            M3uPlaylist.MatchResult matched =
+                    M3uPlaylist.match(entries, dao.listTracks());
+            String name = M3uPlaylist.playlistName(text);
+            if (name.isEmpty()) {
+                name = fileName.replaceAll("(?i)\\.m3u8?$", "").trim();
+            }
+            if (name.isEmpty()) name = "导入歌单";
+            final String playlistName = name;
+            App.onMain(() -> showPlaylistImportSummary(playlistName, entries, matched));
+        });
+    }
+
+    private String readPlaylistText(Uri uri) {
+        java.io.InputStream in = null;
+        try {
+            in = getContext().getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+                if (out.size() > 5 * 1024 * 1024) return null;
+            }
+            byte[] bytes = out.toByteArray();
+            String utf8 = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            if (utf8.indexOf('\uFFFD') >= 0) {
+                try {
+                    return new String(bytes, "GB18030");
+                } catch (Exception ignored) {
+                }
+            }
+            return utf8;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void showPlaylistImportSummary(String name,
+                                           List<M3uPlaylist.Entry> entries,
+                                           M3uPlaylist.MatchResult matched) {
+        if (entries.isEmpty()) {
+            GlassDialog.info(getContext(), "导入歌单", "没有可导入的曲目");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("匹配 ").append(matched.matchedIds.size()).append(" 首");
+        if (matched.duplicates > 0) {
+            sb.append("，重复 ").append(matched.duplicates).append(" 首");
+        }
+        if (!matched.unmatched.isEmpty()) {
+            sb.append("\n未匹配 ").append(matched.unmatched.size()).append(" 首：");
+            int shown = Math.min(10, matched.unmatched.size());
+            for (int i = 0; i < shown; i++) {
+                sb.append("\n").append(matched.unmatched.get(i).label());
+            }
+            if (matched.unmatched.size() > shown) sb.append("\n…");
+        }
+        if (matched.matchedIds.isEmpty()) {
+            GlassDialog.info(getContext(), "导入歌单", sb.toString());
+            return;
+        }
+        new GlassDialog.Builder(getContext())
+                .title("导入「" + name + "」")
+                .message(sb.toString())
+                .positive("导入为新歌单", () -> App.io().execute(() -> {
+                    long id = dao.createPlaylistWithTracks(name, matched.matchedIds);
+                    App.onMain(() -> {
+                        Widgets.toast(getContext(),
+                                id > 0 ? "已导入歌单" : "导入失败");
+                        tabIndex = 3;
+                        openPlaylistId = null;
+                        showLiked = false;
+                        showRecent = false;
+                        showMost = false;
+                        reload();
+                    });
+                }))
+                .negative("取消", null)
+                .show();
     }
 }

@@ -22,6 +22,7 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.util.List;
 import java.util.Map;
 
@@ -347,7 +348,7 @@ public class VideoDetailActivity extends Activity {
             }
             return insets;
         });
-        setContentView(root);
+        com.taotao.wanxiang.ui.WideContent.setContentView(this, root, 840);
         root.requestApplyInsets();
     }
 
@@ -651,19 +652,19 @@ public class VideoDetailActivity extends Activity {
                     episodeGrid.setLines(lines, progress, lineIndex, episodeIndex);
                     hideState();
                     if (lines.isEmpty()) {
-                        showError("该片暂无播放线路");
+                        showError("该片还没有可用播放线路");
                     }
                 });
             } catch (VideoException e) {
                 App.onMain(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        showError(e.getMessage());
+                        showError(UiCopy.fail("加载", e));
                     }
                 });
             } catch (Exception e) {
                 App.onMain(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        showError(e.getMessage() == null ? "加载失败" : e.getMessage());
+                        showError(UiCopy.fail("加载", e));
                     }
                 });
             }
@@ -696,8 +697,10 @@ public class VideoDetailActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.addView(Widgets.emptyState(this, Icons.INFO, "加载失败",
-                message == null ? "" : message));
+        String sub = message == null ? null : message;
+        if (sub != null && sub.startsWith("加载失败：")) sub = sub.substring(5);
+        if ("加载失败".equals(sub)) sub = null;
+        box.addView(Widgets.emptyState(this, Icons.INFO, "加载失败", sub));
         TextView retry = Widgets.primaryButton(this, "重试");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);

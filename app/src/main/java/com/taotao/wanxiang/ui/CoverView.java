@@ -35,7 +35,9 @@ public class CoverView extends View {
         super(context);
         titlePaint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titlePaint.setColor(0xFFFFFFFF);
-        authorPaint.setColor(0xCCFFFFFF);
+        titlePaint.setShadowLayer(4f, 0f, 1f, 0x66000000);
+        authorPaint.setColor(0xE6FFFFFF);
+        authorPaint.setShadowLayer(3f, 0f, 1f, 0x66000000);
     }
 
     public void setBook(Book b) {

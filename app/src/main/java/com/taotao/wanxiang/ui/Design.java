@@ -62,6 +62,12 @@ public final class Design {
     public static final int RADIUS_COVER = 12;
     public static final int RADIUS_PILL = 100;
     public static final int RADIUS_DIALOG = 24;
+    public static final int CHIP_MIN_HEIGHT = 36;
+    public static final int ICON_TILE = 40;
+    public static final int BOTTOM_CLEARANCE = 20;
+    public static final int HEADER_ACTION = 44;
+    public static final int HEADER_ACTION_GAP = 8;
+    public static final int HEADER_ACTION_ICON = 22;
     public static final int DIALOG_PAD_V = 20;
 
     public static int cardShadowColor() {
@@ -127,8 +133,8 @@ public final class Design {
         int h = seed == null ? 0 : seed.hashCode();
         float hue = ((h % 360) + 360) % 360;
 
-        int c1 = Color.HSVToColor(new float[]{hue, 0.45f, dark ? 0.42f : 0.62f});
-        int c2 = Color.HSVToColor(new float[]{(hue + 40) % 360, 0.55f, dark ? 0.28f : 0.45f});
+        int c1 = Color.HSVToColor(new float[]{hue, 0.55f, dark ? 0.40f : 0.52f});
+        int c2 = Color.HSVToColor(new float[]{(hue + 40) % 360, 0.65f, dark ? 0.26f : 0.38f});
         return new int[]{c1, c2};
     }
 }

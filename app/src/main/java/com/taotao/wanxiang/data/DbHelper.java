@@ -16,7 +16,7 @@ import java.io.OutputStream;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 9;
+    public static final int DB_VERSION = 14;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -95,6 +95,21 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "url TEXT,"
                     + "content TEXT,"
                     + "PRIMARY KEY(book_id, idx))";
+
+    private static final String SQL_BOOKMARKS =
+            "CREATE TABLE IF NOT EXISTS bookmarks("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    + "book_id INTEGER,"
+                    + "chapter_index INTEGER DEFAULT 0,"
+                    + "char_offset INTEGER DEFAULT 0,"
+                    + "end_offset INTEGER DEFAULT 0,"
+                    + "kind INTEGER DEFAULT 0,"
+                    + "chapter_title TEXT,"
+                    + "excerpt TEXT,"
+                    + "note TEXT,"
+                    + "anchor TEXT DEFAULT '',"
+                    + "create_time INTEGER DEFAULT 0,"
+                    + "update_time INTEGER DEFAULT 0)";
 
     private static final String SQL_READING_TIME =
             "CREATE TABLE IF NOT EXISTS reading_time("
@@ -184,10 +199,18 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "album TEXT,"
                     + "duration_ms INTEGER DEFAULT 0,"
                     + "cover_url TEXT,"
+                    + "play_url TEXT,"
+                    + "lyrics_url TEXT,"
+                    + "lyrics_uri TEXT,"
                     + "liked_at INTEGER DEFAULT 0,"
                     + "last_played_at INTEGER DEFAULT 0,"
                     + "add_time INTEGER DEFAULT 0,"
-                    + "available INTEGER DEFAULT 1)";
+                    + "available INTEGER DEFAULT 1,"
+                    + "rg_present INTEGER DEFAULT 0,"
+                    + "rg_gain_db REAL DEFAULT 0,"
+                    + "rg_peak REAL DEFAULT 0,"
+                    + "play_count INTEGER DEFAULT 0,"
+                    + "lyric_offset_ms INTEGER DEFAULT 0)";
 
     private static final String SQL_MUSIC_PLAYLISTS =
             "CREATE TABLE IF NOT EXISTS music_playlists("
@@ -226,6 +249,8 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "search TEXT,"
                     + "play TEXT,"
                     + "media_hosts TEXT,"
+                    + "protocol_version INTEGER DEFAULT 1,"
+                    + "mapping_json TEXT,"
                     + "enabled INTEGER DEFAULT 1,"
                     + "sort_order INTEGER DEFAULT 0,"
                     + "config_url TEXT,"
@@ -402,49 +427,161 @@ public class DbHelper extends SQLiteOpenHelper {
         db.execSQL(SQL_WATCH_HISTORY);
         db.execSQL(SQL_EPISODE_PROGRESS);
         createMusicTables(db);
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_music_tracks_play_count"
+                + " ON music_tracks(play_count)");
+        db.execSQL(SQL_BOOKMARKS);
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_bookmarks_book"
+                + " ON bookmarks(book_id, chapter_index, char_offset)");
+    }
+
+    public static java.util.List<String> migrationSteps(int oldVersion) {
+        java.util.List<String> steps = new java.util.ArrayList<String>();
+        if (oldVersion < 2) steps.add("table:replace_rules");
+        if (oldVersion < 3) {
+            steps.add("table:downloads");
+            steps.add("table:downloaded_chapters");
+        }
+        if (oldVersion < 4) {
+            steps.add("column:sources.health_status");
+            steps.add("column:sources.health_ms");
+            steps.add("column:sources.health_time");
+        }
+        if (oldVersion < 5) steps.add("column:replace_rules.group_name");
+        if (oldVersion < 6) steps.add("table:reading_time");
+        if (oldVersion < 7) {
+            steps.add("column:books.last_read_anchor");
+            steps.add("column:books.local_kind");
+        }
+        if (oldVersion < 8) {
+            steps.add("table:video_configs");
+            steps.add("table:video_sites");
+            steps.add("table:video_favorites");
+            steps.add("table:watch_history");
+            steps.add("table:episode_progress");
+        }
+        if (oldVersion < 9) steps.add("music_tables");
+        if (oldVersion < 10) {
+            steps.add("music_tables");
+            steps.add("column:music_tracks.play_url");
+            steps.add("column:music_tracks.lyrics_url");
+            steps.add("column:music_sources.protocol_version");
+            steps.add("column:music_sources.mapping_json");
+        }
+        if (oldVersion < 11) {
+            steps.add("music_tables");
+            steps.add("column:music_tracks.lyrics_uri");
+        }
+        if (oldVersion < 12) {
+            steps.add("music_tables");
+            steps.add("column:music_tracks.rg_present");
+            steps.add("column:music_tracks.rg_gain_db");
+            steps.add("column:music_tracks.rg_peak");
+        }
+        if (oldVersion < 13) {
+            steps.add("music_tables");
+            steps.add("column:music_tracks.play_count");
+            steps.add("column:music_tracks.lyric_offset_ms");
+            steps.add("index:idx_music_tracks_play_count");
+        }
+        if (oldVersion < 14) {
+            steps.add("table:bookmarks");
+            steps.add("index:idx_bookmarks_book");
+        }
+        return steps;
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion < 2) {
-
-            db.execSQL(SQL_REPLACE_RULES);
+        for (String step : migrationSteps(oldVersion)) {
+            switch (step) {
+                case "table:replace_rules":
+                    db.execSQL(SQL_REPLACE_RULES);
+                    break;
+                case "table:downloads":
+                    db.execSQL(SQL_DOWNLOADS);
+                    break;
+                case "table:downloaded_chapters":
+                    db.execSQL(SQL_DOWNLOADED_CHAPTERS);
+                    break;
+                case "table:reading_time":
+                    db.execSQL(SQL_READING_TIME);
+                    break;
+                case "table:video_configs":
+                    db.execSQL(SQL_VIDEO_CONFIGS);
+                    break;
+                case "table:video_sites":
+                    db.execSQL(SQL_VIDEO_SITES);
+                    break;
+                case "table:video_favorites":
+                    db.execSQL(SQL_VIDEO_FAVORITES);
+                    break;
+                case "table:watch_history":
+                    db.execSQL(SQL_WATCH_HISTORY);
+                    break;
+                case "table:episode_progress":
+                    db.execSQL(SQL_EPISODE_PROGRESS);
+                    break;
+                case "music_tables":
+                    createMusicTables(db);
+                    break;
+                case "table:bookmarks":
+                    db.execSQL(SQL_BOOKMARKS);
+                    break;
+                case "index:idx_bookmarks_book":
+                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_bookmarks_book"
+                            + " ON bookmarks(book_id, chapter_index, char_offset)");
+                    break;
+                case "index:idx_music_tracks_play_count":
+                    db.execSQL("CREATE INDEX IF NOT EXISTS"
+                            + " idx_music_tracks_play_count"
+                            + " ON music_tracks(play_count)");
+                    break;
+                default:
+                    if (step.startsWith("column:")) {
+                        String rest = step.substring("column:".length());
+                        int dot = rest.indexOf('.');
+                        String table = rest.substring(0, dot);
+                        String column = rest.substring(dot + 1);
+                        addColumnIfMissing(db, table, column,
+                                columnType(table, column));
+                    }
+                    break;
+            }
         }
-        if (oldVersion < 3) {
+    }
 
-            db.execSQL(SQL_DOWNLOADS);
-            db.execSQL(SQL_DOWNLOADED_CHAPTERS);
-        }
-        if (oldVersion < 5) {
-
-            addColumnIfMissing(db, "replace_rules", "group_name", "TEXT");
-        }
-        if (oldVersion < 4) {
-
-            addColumnIfMissing(db, "sources", "health_status", "INTEGER DEFAULT 0");
-            addColumnIfMissing(db, "sources", "health_ms", "INTEGER DEFAULT -1");
-            addColumnIfMissing(db, "sources", "health_time", "INTEGER DEFAULT 0");
-        }
-        if (oldVersion < 6) {
-
-            db.execSQL(SQL_READING_TIME);
-        }
-        if (oldVersion < 7) {
-
-            addColumnIfMissing(db, "books", "last_read_anchor", "TEXT DEFAULT ''");
-            addColumnIfMissing(db, "books", "local_kind", "INTEGER DEFAULT 0");
-        }
-        if (oldVersion < 9) {
-
-            createMusicTables(db);
-        }
-        if (oldVersion < 8) {
-
-            db.execSQL(SQL_VIDEO_CONFIGS);
-            db.execSQL(SQL_VIDEO_SITES);
-            db.execSQL(SQL_VIDEO_FAVORITES);
-            db.execSQL(SQL_WATCH_HISTORY);
-            db.execSQL(SQL_EPISODE_PROGRESS);
+    private static String columnType(String table, String column) {
+        switch (table + "." + column) {
+            case "sources.health_status":
+                return "INTEGER DEFAULT 0";
+            case "sources.health_ms":
+                return "INTEGER DEFAULT -1";
+            case "sources.health_time":
+                return "INTEGER DEFAULT 0";
+            case "replace_rules.group_name":
+                return "TEXT";
+            case "books.last_read_anchor":
+                return "TEXT DEFAULT ''";
+            case "books.local_kind":
+                return "INTEGER DEFAULT 0";
+            case "music_tracks.play_url":
+            case "music_tracks.lyrics_url":
+            case "music_tracks.lyrics_uri":
+            case "music_sources.mapping_json":
+                return "TEXT";
+            case "music_sources.protocol_version":
+                return "INTEGER DEFAULT 1";
+            case "music_tracks.rg_present":
+                return "INTEGER DEFAULT 0";
+            case "music_tracks.rg_gain_db":
+            case "music_tracks.rg_peak":
+                return "REAL DEFAULT 0";
+            case "music_tracks.play_count":
+            case "music_tracks.lyric_offset_ms":
+                return "INTEGER DEFAULT 0";
+            default:
+                throw new IllegalArgumentException(
+                        "unknown migration column " + table + "." + column);
         }
     }
 

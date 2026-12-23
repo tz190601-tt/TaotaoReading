@@ -51,7 +51,7 @@ public class IaInvariantTest {
         check("shelf readable", !shelf.isEmpty());
         check("shelf no video data", !shelf.contains("VideoDao")
                 && !shelf.contains("VodItem") && !shelf.contains("WatchEntry"));
-        check("shelf segments", shelf.contains("\"全部\", \"书本\", \"漫画\""));
+        check("shelf segments", shelf.contains("\"全部\", \"小说\", \"漫画\", \"本地\", \"未读完\""));
         check("shelf search capsule", shelf.contains("搜索书 · 漫画"));
         check("shelf badges", shelf.contains("mediaBadge"));
 

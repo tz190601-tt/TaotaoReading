@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "sources": [{
+    "id": "openverse",
+    "name": "Openverse",
+    "baseUrl": "https://api.openverse.org",
+    "search": "/v1/audio/?q={query}&page={page}&page_size=20&category=music",
+    "mediaHosts": ["*"],
+    "mapping": {
+      "itemsPath": "results",
+      "id": "id",
+      "title": "title",
+      "artist": "creator",
+      "album": "audio_set.title",
+      "duration": "duration",
+      "durationUnit": "ms",
+      "coverUrl": "thumbnail",
+      "playUrl": "url"
+    }
+  }]
+}

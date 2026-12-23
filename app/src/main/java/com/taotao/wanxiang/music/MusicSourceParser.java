@@ -59,10 +59,12 @@ public final class MusicSourceParser {
         }
         Object version = map.get("version");
         if (!(version instanceof Number)
-                || ((Number) version).doubleValue() != 1.0) {
+                || (((Number) version).doubleValue() != 1.0
+                && ((Number) version).doubleValue() != 2.0)) {
             result.errors.add("不支持的配置版本");
             return result;
         }
+        int protocolVersion = (int) ((Number) version).doubleValue();
         List<Object> arr = Json.asArray(map.get("sources"));
         if (arr.isEmpty()) {
             result.errors.add("配置缺少 sources");
@@ -85,6 +87,16 @@ public final class MusicSourceParser {
             s.baseUrl = Json.getString(item, "baseUrl", "").trim();
             s.search = Json.getString(item, "search", "").trim();
             s.play = Json.getString(item, "play", "").trim();
+            s.protocolVersion = protocolVersion;
+            if (item.get("mapping") != null) {
+                s.mapping = MusicMapping.fromMap(Json.asObject(item.get("mapping")));
+                if (s.mapping == null) {
+                    result.errors.add((s.name.isEmpty()
+                            ? "第 " + (i + 1) + " 个源" : s.name)
+                            + "：mapping 必须是对象");
+                    continue;
+                }
+            }
             List<Object> hosts = Json.asArray(item.get("mediaHosts"));
             if (hosts != null) {
                 for (Object h : hosts) {
@@ -110,20 +122,32 @@ public final class MusicSourceParser {
     public static String validate(MusicSource s) {
         if (s.id.isEmpty()) return "缺少 id";
         if (!s.id.matches("[A-Za-z0-9._-]{1,64}")) return "id 只能含字母数字与 ._-";
-        if (!MusicLogic.isHttps(s.baseUrl) || MusicLogic.hostOf(s.baseUrl).isEmpty()) {
+        if (!MusicLogic.isHttps(s.baseUrl) || MusicLogic.hostOf(s.baseUrl).isEmpty()
+                || s.baseUrl.contains("?") || s.baseUrl.contains("#")
+                || s.baseUrl.contains("\\")
+                || !MusicLogic.hostAllowed(s.baseUrl, s.baseUrl, null)) {
             return "baseUrl 必须是 HTTPS 地址";
         }
         if (s.search.isEmpty() || !s.search.contains("{query}")) {
             return "search 必须包含 {query}";
         }
-        if (s.play.isEmpty() || !s.play.contains("{id}")) {
+        boolean directPlay = s.mapping != null && s.mapping.hasPlayUrl();
+        if (s.play.isEmpty()) {
+            if (!directPlay) return "play 必须包含 {id}";
+        } else if (!s.play.contains("{id}")) {
             return "play 必须包含 {id}";
         }
-        if (!sameOriginPath(s.baseUrl, s.search) || !sameOriginPath(s.baseUrl, s.play)) {
+        if (!sameOriginPath(s.baseUrl, s.search)
+                || (!s.play.isEmpty() && !sameOriginPath(s.baseUrl, s.play))) {
             return "search/play 只能是同源相对路径";
         }
+        if (s.mapping != null) {
+            String mappingError = s.mapping.validate();
+            if (mappingError != null) return mappingError;
+        }
+        if (s.mediaHosts.size() > 64) return "mediaHosts 超过 64 个";
         for (String host : s.mediaHosts) {
-            if (!host.matches("[a-z0-9.-]+") || host.contains("..")) {
+            if (!MusicLogic.validMediaHost(host)) {
                 return "mediaHosts 含无效域名";
             }
         }
@@ -134,13 +158,23 @@ public final class MusicSourceParser {
         if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("//")) {
             return false;
         }
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c <= ' ' || c == 0x7F || c == '\\') return false;
+        }
         return true;
+    }
+
+    private static String capField(String value) {
+        if (value == null) return "";
+        return value.length() > 512 ? value.substring(0, 512) : value;
     }
 
     public static SearchResult parseSearch(String text, MusicSource source) {
         SearchResult result = new SearchResult();
         if (text == null || text.trim().isEmpty()) return result;
         Object root = Json.parse(text);
+        if (source.mapping != null) return parseSearchMapped(root, source);
         Map<String, Object> map = Json.asObject(root);
         List<Object> items = Json.asArray(map.get("items"));
         result.hasMore = Json.getBool(map, "hasMore", false);
@@ -150,7 +184,7 @@ public final class MusicSourceParser {
             if (result.tracks.size() >= 200) break;
             Map<String, Object> item = Json.asObject(o);
             if (item.isEmpty()) continue;
-            String id = Json.getString(item, "id", "").trim();
+            String id = capField(Json.getString(item, "id", "").trim());
             if (id.isEmpty()) {
                 Object rawId = item.get("id");
                 if (rawId instanceof Number) id = String.valueOf(((Number) rawId).longValue());
@@ -163,14 +197,56 @@ public final class MusicSourceParser {
             t.sourceId = source.id;
             t.trackId = id;
             t.sourceKey = MusicLogic.onlineSourceKey(source.id, id);
-            t.title = title;
-            t.artist = artist;
-            t.album = Json.getString(item, "album", "").trim();
+            t.title = capField(title);
+            t.artist = capField(artist);
+            t.album = capField(Json.getString(item, "album", "").trim());
             Object dur = item.get("durationMs");
             if (dur instanceof Number) t.durationMs = ((Number) dur).longValue();
             String cover = Json.getString(item, "coverUrl", "").trim();
             if (MusicLogic.hostAllowed(cover, source.baseUrl, source.mediaHosts)) {
                 t.coverUrl = cover;
+            }
+            if (seenKeys.add(t.sourceKey)) result.tracks.add(t);
+        }
+        return result;
+    }
+
+    private static SearchResult parseSearchMapped(Object root, MusicSource source) {
+        SearchResult result = new SearchResult();
+        MusicMapping m = source.mapping;
+        Object itemsValue = m.itemsPath == null || m.itemsPath.trim().isEmpty()
+                ? root : MusicMapping.eval(root, m.itemsPath);
+        List<Object> items = Json.asArray(itemsValue);
+        if (m.hasMore != null && !m.hasMore.trim().isEmpty()) {
+            result.hasMore = MusicMapping.asBool(MusicMapping.eval(root, m.hasMore));
+        }
+        java.util.Set<String> seenKeys = new java.util.HashSet<>();
+        for (Object o : items) {
+            if (result.tracks.size() >= 200) break;
+            if (Json.asObject(o).isEmpty()) continue;
+            String id = capField(MusicMapping.asText(MusicMapping.eval(o, m.id)));
+            String title = MusicMapping.asText(MusicMapping.eval(o, m.title));
+            if (id.isEmpty() || title.isEmpty()) continue;
+            MusicTrack t = new MusicTrack();
+            t.kind = MusicTrack.KIND_ONLINE;
+            t.sourceId = source.id;
+            t.trackId = id;
+            t.sourceKey = MusicLogic.onlineSourceKey(source.id, id);
+            t.title = capField(title);
+            t.artist = capField(MusicMapping.asText(MusicMapping.eval(o, m.artist)));
+            t.album = capField(MusicMapping.asText(MusicMapping.eval(o, m.album)));
+            t.durationMs = m.durationMs(MusicMapping.eval(o, m.duration));
+            String cover = MusicMapping.asText(MusicMapping.eval(o, m.coverUrl));
+            if (MusicLogic.hostAllowed(cover, source.baseUrl, source.mediaHosts)) {
+                t.coverUrl = cover;
+            }
+            String play = MusicMapping.asText(MusicMapping.eval(o, m.playUrl));
+            if (MusicLogic.hostAllowed(play, source.baseUrl, source.mediaHosts)) {
+                t.playUrl = play;
+            }
+            String lyrics = MusicMapping.asText(MusicMapping.eval(o, m.lyricsUrl));
+            if (MusicLogic.hostAllowed(lyrics, source.baseUrl, source.mediaHosts)) {
+                t.lyricsUrl = lyrics;
             }
             if (seenKeys.add(t.sourceKey)) result.tracks.add(t);
         }
@@ -204,14 +280,26 @@ public final class MusicSourceParser {
 
     public static String sampleConfig() {
         return "{\n"
-                + "  \"version\": 1,\n"
+                + "  \"version\": 2,\n"
                 + "  \"sources\": [{\n"
                 + "    \"id\": \"demo.audio\",\n"
                 + "    \"name\": \"示例曲库\",\n"
                 + "    \"baseUrl\": \"https://music.example.org\",\n"
                 + "    \"search\": \"/tracks?q={query}&page={page}\",\n"
                 + "    \"play\": \"/tracks/{id}/stream\",\n"
-                + "    \"mediaHosts\": [\"cdn.example.org\"]\n"
+                + "    \"mediaHosts\": [\"cdn.example.org\"],\n"
+                + "    \"mapping\": {\n"
+                + "      \"itemsPath\": \"data\",\n"
+                + "      \"id\": \"id\",\n"
+                + "      \"title\": \"title\",\n"
+                + "      \"artist\": \"user.name\",\n"
+                + "      \"album\": \"album\",\n"
+                + "      \"duration\": \"duration\",\n"
+                + "      \"durationUnit\": \"s\",\n"
+                + "      \"coverUrl\": \"artwork.150x150\",\n"
+                + "      \"playUrl\": \"stream.url\",\n"
+                + "      \"lyricsUrl\": \"lyrics.url\"\n"
+                + "    }\n"
                 + "  }]\n"
                 + "}\n";
     }

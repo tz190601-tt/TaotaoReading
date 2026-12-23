@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -30,11 +31,14 @@ public class EpisodeGridView extends LinearLayout {
         void onLineSelected(int lineIndex);
     }
 
+    private final EditText searchInput;
     private final LinearLayout lineRow;
     private final GridView grid;
+    private final List<Integer> filtered = new ArrayList<>();
     private final EpisodeAdapter adapter;
     private final List<EpisodeParser.PlayLine> lines = new ArrayList<>();
     private final Map<String, EpisodeProgress> progress = new HashMap<>();
+    private final Map<String, Integer> watchStateCache = new HashMap<>();
     private int selectedLine;
     private int selectedEpisode = -1;
     private boolean expandedHeight;
@@ -45,6 +49,31 @@ public class EpisodeGridView extends LinearLayout {
         super(context);
         this.minColumns = Math.max(2, minColumns);
         setOrientation(VERTICAL);
+        searchInput = Widgets.searchInput(context, "搜索选集");
+        searchInput.setImeOptions(
+                android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setVisibility(GONE);
+        searchInput.addTextChangedListener(
+                new android.text.TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(CharSequence s, int start,
+                                                  int count, int after) {
+                    }
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int start,
+                                              int before, int count) {
+                    }
+
+                    @Override
+                    public void afterTextChanged(android.text.Editable s) {
+                        refreshFilter();
+                    }
+                });
+        LayoutParams searchLp = new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        searchLp.bottomMargin = Dimen.dp(context, Design.SPACE_SM);
+        addView(searchInput, searchLp);
         HorizontalScrollView scroll = new LineScrollView(context);
         scroll.setHorizontalScrollBarEnabled(false);
         lineRow = new LinearLayout(context);
@@ -69,10 +98,13 @@ public class EpisodeGridView extends LinearLayout {
         adapter = new EpisodeAdapter(context);
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((parent, view, position, id) -> {
-            selectedEpisode = position;
+            if (position < 0 || position >= filtered.size()) {
+                return;
+            }
+            selectedEpisode = filtered.get(position);
             adapter.notifyDataSetChanged();
             if (listener != null) {
-                listener.onEpisodeSelected(selectedLine, position);
+                listener.onEpisodeSelected(selectedLine, selectedEpisode);
             }
         });
         addView(grid, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
@@ -133,20 +165,39 @@ public class EpisodeGridView extends LinearLayout {
             lines.addAll(newLines);
         }
         progress.clear();
+        watchStateCache.clear();
         if (progressMap != null) {
             progress.putAll(progressMap);
         }
         selectedLine = clampLine(lineIndex);
         selectedEpisode = episodeIndex;
+        if (searchInput.getText().length() > 0) {
+            searchInput.setText("");
+        }
         rebuildLineChips();
-        adapter.notifyDataSetChanged();
-        updateGridHeight();
+        refreshFilter();
     }
 
     public void selectEpisode(int lineIndex, int episodeIndex) {
         selectedLine = clampLine(lineIndex);
         selectedEpisode = episodeIndex;
         rebuildLineChips();
+        refreshFilter();
+    }
+
+    private void refreshFilter() {
+        EpisodeParser.PlayLine line = currentLine();
+        List<String> names = new ArrayList<>();
+        if (line != null) {
+            for (EpisodeParser.Episode ep : line.episodes) {
+                names.add(ep == null ? "" : ep.name);
+            }
+        }
+        filtered.clear();
+        filtered.addAll(EpisodeSearch.filter(names,
+                searchInput.getText().toString()));
+        searchInput.setVisibility(names.size() > EpisodeSearch.SHOW_THRESHOLD
+                ? VISIBLE : GONE);
         adapter.notifyDataSetChanged();
         updateGridHeight();
     }
@@ -194,9 +245,11 @@ public class EpisodeGridView extends LinearLayout {
                 if (selectedLine != index) {
                     selectedLine = index;
                     selectedEpisode = -1;
+                    if (searchInput.getText().length() > 0) {
+                        searchInput.setText("");
+                    }
                     rebuildLineChips();
-                    adapter.notifyDataSetChanged();
-                    updateGridHeight();
+                    refreshFilter();
                     if (listener != null) {
                         listener.onLineSelected(index);
                     }
@@ -221,8 +274,7 @@ public class EpisodeGridView extends LinearLayout {
             grid.setLayoutParams(new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
             return;
         }
-        EpisodeParser.PlayLine line = currentLine();
-        int count = line == null ? 0 : line.episodes.size();
+        int count = filtered.size();
         int columns = currentColumns();
         int rows = (count + columns - 1) / columns;
         int cellH = Dimen.dp(getContext(), 44);
@@ -241,24 +293,30 @@ public class EpisodeGridView extends LinearLayout {
 
         @Override
         public int getCount() {
-            EpisodeParser.PlayLine line = currentLine();
-            return line == null ? 0 : line.episodes.size();
+            return filtered.size();
         }
 
         @Override
         public Object getItem(int position) {
-            return currentLine().episodes.get(position);
+            EpisodeParser.PlayLine line = currentLine();
+            if (line == null || position < 0
+                    || position >= filtered.size()) {
+                return null;
+            }
+            return line.episodes.get(filtered.get(position));
         }
 
         @Override
         public long getItemId(int position) {
-            return position;
+            return position >= 0 && position < filtered.size()
+                    ? filtered.get(position) : position;
         }
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             EpisodeParser.PlayLine line = currentLine();
-            EpisodeParser.Episode ep = line.episodes.get(position);
+            int episodeIndex = filtered.get(position);
+            EpisodeParser.Episode ep = line.episodes.get(episodeIndex);
             LinearLayout cell;
             TextView nameView;
             View dot;
@@ -287,11 +345,14 @@ public class EpisodeGridView extends LinearLayout {
                 cell.addView(dot);
             }
             nameView.setText(ep.name);
-            boolean current = position == selectedEpisode;
-            EpisodeProgress p = progress.get(
-                    EpisodeProgress.mapKey(line.name, ep.name));
-            boolean watched = p != null && p.watched;
-            boolean inProgress = p != null && !p.watched && p.positionMs > 0;
+            boolean current = episodeIndex == selectedEpisode;
+            Integer cachedState = watchStateCache.get(ep.name);
+            int watchState = cachedState == null
+                    ? VideoPlaybackLogic.watchState(progress.values(), ep.name)
+                    : cachedState;
+            watchStateCache.put(ep.name, watchState);
+            boolean watched = watchState == VideoPlaybackLogic.WATCH_WATCHED;
+            boolean inProgress = watchState == VideoPlaybackLogic.WATCH_IN_PROGRESS;
             cell.setBackground(Widgets.pressBg(ctx,
                     current ? Design.accentSoft : Design.surface, Design.RADIUS_BUTTON));
             nameView.setTextColor(current ? Design.accent : Design.textPrimary);

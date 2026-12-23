@@ -36,12 +36,14 @@ public class MusicSourceParserTest {
         check("oversize rejected",
                 !MusicSourceParser.parseConfig(big.toString()).ok());
         MusicSourceParser.SearchResult search = MusicSourceParser.parseSearch(
-                "{\"items\":[{\"id\":\"1\",\"title\":\"歌\",\"artist\":\"人\","
-                + "\"coverUrl\":\"https://evil.example.net/c.jpg\"},"
-                + "{\"id\":\"2\",\"title\":\"歌二\",\"artist\":\"人\","
-                + "\"coverUrl\":\"https://cdn.example.org/c.jpg\"}],"
-                + "\"hasMore\":true}", source);
-        check("search parse", search.tracks.size() == 2 && search.hasMore
+                "{\"data\":[{\"id\":\"1\",\"title\":\"歌\","
+                + "\"user\":{\"name\":\"人\"},"
+                + "\"artwork\":{\"150x150\":\"https://evil.example.net/c.jpg\"}},"
+                + "{\"id\":\"2\",\"title\":\"歌二\","
+                + "\"user\":{\"name\":\"人\"},"
+                + "\"artwork\":{\"150x150\":\"https://cdn.example.org/c.jpg\"}}]}",
+                source);
+        check("search parse", search.tracks.size() == 2
                 && search.tracks.get(0).coverUrl.isEmpty()
                 && !search.tracks.get(1).coverUrl.isEmpty());
         MusicSourceParser.PlayResult play = MusicSourceParser.parsePlay(

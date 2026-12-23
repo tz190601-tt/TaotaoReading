@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -24,6 +25,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -33,6 +35,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.taotao.wanxiang.data.Book;
+import com.taotao.wanxiang.data.Bookmark;
+import com.taotao.wanxiang.data.BookmarkDao;
+import com.taotao.wanxiang.data.BookmarkLogic;
 import com.taotao.wanxiang.data.BookDao;
 import com.taotao.wanxiang.data.Chapter;
 import com.taotao.wanxiang.data.ContentCache;
@@ -103,6 +108,7 @@ public class ReaderActivity extends Activity {
     private String currentChapterText = "";
     private String pendingResumeAnchor;
     private int pendingResumeChapter = -1;
+    private double pendingResumeFraction = -1;
     private boolean asyncPaginatePending;
 
     BlurTarget blurTarget;
@@ -295,6 +301,7 @@ public class ReaderActivity extends Activity {
                 else if (zone == 2) nextChapter();
                 else if (zone == 0) prevChapter(true);
             }
+            @Override public void onLongPress() { showBookmarkMenu(); }
             @Override public void onPageChanged(int pageIndex, int pageCount) {
                 if (readingTracker != null) readingTracker.onInteraction();
                 updateProgressUi();
@@ -339,6 +346,11 @@ public class ReaderActivity extends Activity {
         chapterTv.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(titleTv); titles.addView(chapterTv);
         topIn.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView bookmarkB = btn("书签");
+        bookmarkB.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showBookmarks(); }
+        });
+        topIn.addView(bookmarkB);
         topBar.addView(topIn, new FrameLayout.LayoutParams(-1, -2));
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         tp.setMargins(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM), dp(Design.SPACE_ITEM), 0);
@@ -588,6 +600,7 @@ public class ReaderActivity extends Activity {
                             if (chapterIndex != pendingResumeChapter) {
                                 pendingResumeAnchor = null;
                                 pendingResumeChapter = -1;
+                                pendingResumeFraction = -1;
                             }
                             loadChapter(chapterIndex, resumeOffset);
                         }
@@ -783,9 +796,14 @@ public class ReaderActivity extends Activity {
         errorBox.setVisibility(View.GONE);
         currentChapterText = txt;
         if (pendingResumeAnchor != null && ch.index == pendingResumeChapter) {
-            startOffset = PositionAnchor.resolve(txt, startOffset, pendingResumeAnchor);
+            startOffset = pendingResumeFraction >= 0
+                    ? PositionAnchor.resolveWithFraction(txt,
+                            pendingResumeAnchor, pendingResumeFraction)
+                    : PositionAnchor.resolve(txt, startOffset,
+                            pendingResumeAnchor);
             pendingResumeAnchor = null;
             pendingResumeChapter = -1;
+            pendingResumeFraction = -1;
         }
         readerView.setChapterTitle(ch.title == null ? "" : ch.title);
         readerView.setContent(txt, settings, Math.max(0, startOffset));
@@ -809,6 +827,7 @@ public class ReaderActivity extends Activity {
                 else if (zone == 0) prevChapter(true);
             }
             @Override public int pageCount() { return readerView.getPageCount(); }
+            @Override public void onLongPress() { showBookmarkMenu(); }
             @Override public void onInteraction() { if (readingTracker != null) readingTracker.onInteraction(); wakeGlPolling(); }
         });
         if (glProvider == null) {
@@ -1096,11 +1115,11 @@ public class ReaderActivity extends Activity {
         if (ttsActive) return;
         if (autoReadOn) setAutoRead(false);
         if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
-            Widgets.toast(this, "本章暂无内容可朗读");
+            Widgets.toast(this, "本章还没有内容可朗读");
             return;
         }
         List<TtsSegmenter.Segment> segs = TtsSegmenter.segment(currentChapterText);
-        if (segs.isEmpty()) { Widgets.toast(this, "本章暂无内容可朗读"); return; }
+        if (segs.isEmpty()) { Widgets.toast(this, "本章还没有内容可朗读"); return; }
         int pageOff = readerView.getCurrentPageStartOffset();
         int from = 0;
         for (int i = 0; i < segs.size(); i++) {
@@ -1268,6 +1287,8 @@ public class ReaderActivity extends Activity {
     }
 
     private static final int REQUEST_OVERVIEW = 4101;
+    private static final int REQUEST_EXPORT_TXT = 4102;
+    private static final int REQUEST_EXPORT_MD = 4103;
 
     private void openOverview() {
         if (book == null || !book.isEpubLocal()) return;
@@ -1283,6 +1304,13 @@ public class ReaderActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode,
                                     android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if ((requestCode == REQUEST_EXPORT_TXT || requestCode == REQUEST_EXPORT_MD)
+                && resultCode == RESULT_OK && data != null
+                && data.getData() != null) {
+            writeBookmarkExport(data.getData(),
+                    requestCode == REQUEST_EXPORT_MD);
+            return;
+        }
         if (requestCode == REQUEST_OVERVIEW && resultCode == RESULT_OK && data != null) {
             int target = data.getIntExtra(
                     ChapterOverviewActivity.EXTRA_CHAPTER_INDEX, -1);
@@ -1290,9 +1318,421 @@ public class ReaderActivity extends Activity {
                 if (menuVisible) setMenuVisible(false);
                 pendingResumeAnchor = null;
                 pendingResumeChapter = -1;
+                pendingResumeFraction = -1;
                 loadChapter(target, 0);
             }
         }
+    }
+
+    private BookmarkDao bookmarkDao() {
+        return new BookmarkDao(this);
+    }
+
+    private void showBookmarkMenu() {
+        if (!alive() || chapters.isEmpty()) return;
+        trackDialog(new GlassDialog.Builder(this)
+                .title("书签笔记")
+                .items(new String[]{"添加书签", "划线笔记", "书签列表"},
+                        new GlassDialog.ItemListener() {
+                            @Override public void onItem(int index) {
+                                if (index == 0) addBookmarkHere();
+                                else if (index == 1) showHighlightPicker();
+                                else showBookmarks();
+                            }
+                        })
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .show());
+    }
+
+    private void addBookmarkHere() {
+        if (chapters.isEmpty() || currentChapterText.isEmpty()) {
+            Widgets.toast(this, "正文未加载");
+            return;
+        }
+        final Bookmark b = new Bookmark();
+        b.bookId = bookId;
+        b.chapterIndex = chapterIndex;
+        b.charOffset = readerView.getCurrentPageStartOffset();
+        b.endOffset = readerView.getCurrentPageEndOffset();
+        b.kind = Bookmark.KIND_BOOKMARK;
+        b.chapterTitle = currentChapterTitle();
+        b.excerpt = BookmarkLogic.excerptOf(currentChapterText, b.charOffset);
+        b.note = "";
+        b.anchor = PositionAnchor.extract(currentChapterText, b.charOffset);
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                BookmarkDao dao = bookmarkDao();
+                final boolean dup = dao.exists(b.bookId, b.kind,
+                        b.chapterIndex, b.charOffset);
+                final long id = dup ? -1 : dao.insert(b);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (!alive()) return;
+                        Widgets.toast(ReaderActivity.this,
+                                dup ? "此处已有书签"
+                                        : (id > 0 ? "已添加书签" : "添加失败"));
+                    }
+                });
+            }
+        });
+    }
+
+    private void showHighlightPicker() {
+        if (chapters.isEmpty() || currentChapterText.isEmpty()) {
+            Widgets.toast(this, "正文未加载");
+            return;
+        }
+        final List<BookmarkLogic.Segment> segs = BookmarkLogic.paragraphsOf(
+                currentChapterText, readerView.getCurrentPageStartOffset(),
+                readerView.getCurrentPageEndOffset());
+        if (segs.isEmpty()) {
+            Widgets.toast(this, "本页无可选段落");
+            return;
+        }
+        ListView lv = new ListView(this);
+        final List<String> lines = new ArrayList<String>();
+        for (BookmarkLogic.Segment seg : segs) {
+            lines.add(BookmarkLogic.collapse(seg.text));
+        }
+        lv.setAdapter(bookmarkListAdapter(lines));
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(AdapterView<?> p, View v,
+                                              int pos, long id) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                showNoteEditor(segs.get(pos), null);
+            }
+        });
+        dlg[0] = trackDialog(new GlassDialog.Builder(this)
+                .title("划线笔记")
+                .content(lv)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .build());
+        dlg[0].show();
+    }
+
+    private ArrayAdapter<String> bookmarkListAdapter(final List<String> lines) {
+        return new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, lines) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView t = (TextView) super.getView(pos, cv, parent);
+                t.setTextSize(15);
+                t.setMinHeight(dp(48));
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_SM),
+                        dp(Design.SPACE_PAGE), dp(Design.SPACE_SM));
+                t.setMaxLines(3);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setTextColor(primaryColor());
+                return t;
+            }
+        };
+    }
+
+    private void showNoteEditor(final BookmarkLogic.Segment seg,
+                                final Bookmark existing) {
+        final EditText input = new EditText(this);
+        input.setHint("备注");
+        input.setText(existing == null || existing.note == null
+                ? "" : existing.note);
+        input.setSelection(input.getText().length());
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setTextSize(15);
+        input.setTextColor(primaryColor());
+        input.setHintTextColor(secondaryColor());
+        input.setPadding(dp(Design.SPACE_ITEM), dp(Design.SPACE_SM),
+                dp(Design.SPACE_ITEM), dp(Design.SPACE_SM));
+        trackDialog(new GlassDialog.Builder(this)
+                .title(existing == null ? "划线笔记" : "编辑备注")
+                .content(input)
+                .negative("取消", null)
+                .positive("保存", new GlassDialog.ButtonListener() {
+                    @Override public void onClick() {
+                        String note = input.getText() == null ? ""
+                                : input.getText().toString();
+                        if (existing != null) {
+                            saveNote(existing, note);
+                        } else {
+                            saveHighlight(seg, note);
+                        }
+                    }
+                })
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .show());
+    }
+
+    private void saveHighlight(BookmarkLogic.Segment seg, String note) {
+        final Bookmark b = new Bookmark();
+        b.bookId = bookId;
+        b.chapterIndex = chapterIndex;
+        b.charOffset = seg.start;
+        b.endOffset = seg.end;
+        b.kind = Bookmark.KIND_HIGHLIGHT;
+        b.chapterTitle = currentChapterTitle();
+        b.excerpt = seg.text;
+        b.note = note;
+        b.anchor = PositionAnchor.extract(currentChapterText, seg.start);
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                BookmarkDao dao = bookmarkDao();
+                final boolean dup = dao.exists(b.bookId, b.kind,
+                        b.chapterIndex, b.charOffset);
+                final long id = dup ? -1 : dao.insert(b);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (alive()) {
+                            Widgets.toast(ReaderActivity.this,
+                                    dup ? "此处已有划线"
+                                            : (id > 0 ? "已保存划线"
+                                                    : "保存失败"));
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void saveNote(final Bookmark existing, final String note) {
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                final boolean ok = bookmarkDao().updateNote(existing.id, note);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (alive()) {
+                            Widgets.toast(ReaderActivity.this,
+                                    ok ? "备注已保存" : "保存失败");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void showBookmarks() {
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                final List<Bookmark> items = bookmarkDao().listByBook(bookId);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (alive()) showBookmarkList(items);
+                    }
+                });
+            }
+        });
+    }
+
+    private void showBookmarkList(final List<Bookmark> items) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
+        TextView addB = btn("添加书签");
+        TextView hlB = btn("划线笔记");
+        TextView exportB = btn("导出");
+        addB.setTextColor(primaryColor());
+        hlB.setTextColor(primaryColor());
+        exportB.setTextColor(primaryColor());
+        addB.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                addBookmarkHere();
+            }
+        });
+        hlB.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                showHighlightPicker();
+            }
+        });
+        exportB.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (dlg[0] != null) dlg[0].dismiss();
+                showExportPicker(items);
+            }
+        });
+        LinearLayout.LayoutParams alp =
+                new LinearLayout.LayoutParams(0, -2, 1f);
+        actions.addView(addB, alp);
+        actions.addView(hlB, alp);
+        actions.addView(exportB, alp);
+        box.addView(actions);
+        if (items.isEmpty()) {
+            TextView empty = label("还没有书签", 15);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(Design.SPACE_PAGE), dp(Design.SPACE_SECTION),
+                    dp(Design.SPACE_PAGE), dp(Design.SPACE_SECTION));
+            box.addView(empty);
+        } else {
+            ListView lv = new ListView(this);
+            final List<String> lines = new ArrayList<String>();
+            for (Bookmark b : items) lines.add(BookmarkLogic.listLine(b));
+            lv.setAdapter(bookmarkListAdapter(lines));
+            lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+                @Override public void onItemClick(AdapterView<?> p, View v,
+                                                  int pos, long id) {
+                    if (dlg[0] != null) dlg[0].dismiss();
+                    jumpToBookmark(items.get(pos));
+                }
+            });
+            lv.setOnItemLongClickListener(
+                    new AdapterView.OnItemLongClickListener() {
+                        @Override public boolean onItemLongClick(
+                                AdapterView<?> p, View v, int pos, long id) {
+                            showBookmarkItemMenu(items.get(pos), dlg[0]);
+                            return true;
+                        }
+                    });
+            box.addView(lv, new LinearLayout.LayoutParams(-1, dp(420)));
+        }
+        dlg[0] = trackDialog(new GlassDialog.Builder(this)
+                .title("书签笔记")
+                .content(box)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .build());
+        dlg[0].show();
+    }
+
+    private void showBookmarkItemMenu(final Bookmark b,
+                                      final GlassDialog.Handle listDlg) {
+        final String[] menu = b.isHighlight()
+                ? new String[]{"跳转", "编辑备注", "删除"}
+                : new String[]{"跳转", "删除"};
+        trackDialog(new GlassDialog.Builder(this)
+                .title(BookmarkLogic.kindLabel(b))
+                .items(menu, new GlassDialog.ItemListener() {
+                    @Override public void onItem(int index) {
+                        String pick = menu[index];
+                        if ("跳转".equals(pick)) {
+                            if (listDlg != null) listDlg.dismiss();
+                            jumpToBookmark(b);
+                        } else if ("编辑备注".equals(pick)) {
+                            if (listDlg != null) listDlg.dismiss();
+                            showNoteEditor(null, b);
+                        } else {
+                            deleteBookmark(b, listDlg);
+                        }
+                    }
+                })
+                .dangerItem(menu.length - 1)
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .show());
+    }
+
+    private void deleteBookmark(final Bookmark b,
+                                final GlassDialog.Handle listDlg) {
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                final boolean ok = bookmarkDao().delete(b.id);
+                App.onMain(new Runnable() {
+                    @Override public void run() {
+                        if (!alive()) return;
+                        Widgets.toast(ReaderActivity.this,
+                                ok ? "已删除" : "删除失败");
+                        if (ok && listDlg != null) {
+                            listDlg.dismiss();
+                            showBookmarks();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void jumpToBookmark(Bookmark b) {
+        if (b == null || chapters.isEmpty()) return;
+        int target = Math.max(0, Math.min(b.chapterIndex, chapters.size() - 1));
+        if (menuVisible) setMenuVisible(false);
+        if (target == chapterIndex && !currentChapterText.isEmpty()) {
+            int off = PositionAnchor.resolve(currentChapterText,
+                    b.charOffset, b.anchor);
+            readerView.jumpToOffset(off);
+            updateProgressUi();
+            saveProgress();
+        } else {
+            pendingResumeAnchor = b.anchor;
+            pendingResumeChapter = target;
+            pendingResumeFraction = -1;
+            loadChapter(target, b.charOffset);
+        }
+    }
+
+    private void showExportPicker(final List<Bookmark> items) {
+        if (items.isEmpty()) {
+            Widgets.toast(this, "还没有书签");
+            return;
+        }
+        trackDialog(new GlassDialog.Builder(this)
+                .title("导出书签笔记")
+                .items(new String[]{"TXT", "Markdown"},
+                        new GlassDialog.ItemListener() {
+                            @Override public void onItem(int index) {
+                                startBookmarkExport(index == 1);
+                            }
+                        })
+                .colors(settings.bgColor(), primaryColor(), secondaryColor(),
+                        Design.accent)
+                .show());
+    }
+
+    private void startBookmarkExport(boolean markdown) {
+        android.content.Intent intent = new android.content.Intent(
+                android.content.Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType(markdown ? "text/markdown" : "text/plain");
+        intent.putExtra(android.content.Intent.EXTRA_TITLE,
+                BookmarkLogic.exportFileName(
+                        book == null ? "" : book.name, markdown));
+        try {
+            startActivityForResult(intent,
+                    markdown ? REQUEST_EXPORT_MD : REQUEST_EXPORT_TXT);
+        } catch (android.content.ActivityNotFoundException e) {
+            Widgets.toastLong(this, "这台设备没有文件选择器，无法导出");
+        }
+    }
+
+    private void writeBookmarkExport(final android.net.Uri uri,
+                                     final boolean markdown) {
+        App.io().execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    List<Bookmark> items = bookmarkDao().listByBook(bookId);
+                    String name = book == null ? "" : book.name;
+                    String body = markdown
+                            ? BookmarkLogic.exportMarkdown(name, items)
+                            : BookmarkLogic.exportTxt(name, items);
+                    try (java.io.OutputStream out = getContentResolver()
+                            .openOutputStream(uri, "wt")) {
+                        if (out == null) throw new Exception("无法写入所选文件");
+                        out.write(body.getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            if (alive()) {
+                                Widgets.toast(ReaderActivity.this, "已导出");
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    App.onMain(new Runnable() {
+                        @Override public void run() {
+                            if (alive()) {
+                                Widgets.toastLong(ReaderActivity.this,
+                                        "导出失败：" + errMsg(e));
+                            }
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private void showToc() {
@@ -1436,13 +1876,18 @@ public class ReaderActivity extends Activity {
         final Book curBook = book;
         final List<Chapter> curChapters = chapters;
         final int curIndex = chapterIndex;
+        final int switchOffset = readerView == null ? 0
+                : readerView.getCurrentPageStartOffset();
         final String switchAnchor = PositionAnchor.extract(currentChapterText,
-                readerView == null ? 0 : readerView.getCurrentPageStartOffset());
+                switchOffset);
+        final double switchFraction = PositionAnchor.fractionOf(
+                currentChapterText, switchOffset);
         App.io().execute(new Runnable() {
             @Override public void run() {
                 try {
                     final SourceSwitchHelper.Result r = SourceSwitchHelper.switchBook(
-                            ReaderActivity.this, curBook, curChapters, curIndex, target.book);
+                            ReaderActivity.this, curBook, curChapters, curIndex,
+                            target.book, switchAnchor);
                     App.onMain(new Runnable() {
                         @Override public void run() {
                             loading.dismiss();
@@ -1452,6 +1897,7 @@ public class ReaderActivity extends Activity {
                             if (menuVisible) setMenuVisible(false);
                             pendingResumeAnchor = switchAnchor;
                             pendingResumeChapter = r.map.index;
+                            pendingResumeFraction = switchFraction;
                             loadChapter(r.map.index, 0);
                             String tip = "已换源到 " + r.sourceName;
                             if (r.map.exact) tip += "，已定位到相同章节";

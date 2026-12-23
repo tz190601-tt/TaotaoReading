@@ -482,6 +482,16 @@ public class VideoDao {
         }
     }
 
+    public int clearHistory() {
+        synchronized (BookDao.lock()) {
+            try {
+                return BookDao.db().delete("watch_history", null, null);
+            } catch (Exception ignored) {
+                return 0;
+            }
+        }
+    }
+
     public void upsertEpisodeProgress(EpisodeProgress progress) {
         synchronized (BookDao.lock()) {
             ContentValues cv = new ContentValues();

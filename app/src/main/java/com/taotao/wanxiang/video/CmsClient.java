@@ -212,7 +212,7 @@ public class CmsClient {
                         "非 https 地址被拒绝", e);
             }
             throw new VideoException(VideoException.Kind.NETWORK,
-                    msg.isEmpty() ? "网络请求失败" : msg, e);
+                    com.taotao.wanxiang.util.FriendlyError.of(e), e);
         }
     }
 

@@ -32,7 +32,6 @@ public class GlassTabBar extends FrameLayout {
 
     private static final int INDICATOR_HEIGHT_DP = 42;
     private static final int ICON_SIZE_DP = 24;
-    private static final float LABEL_SIZE_SP = 12f;
 
     private static final int INDICATOR_INSET_DP = 6;
 
@@ -291,9 +290,12 @@ public class GlassTabBar extends FrameLayout {
             TextView label = new TextView(getContext());
             label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             label.setText(this.labels[i] != null ? this.labels[i] : "");
-            label.setTextSize(LABEL_SIZE_SP);
+            label.setTextSize(TabLabelSizing.labelSizeSp(
+                    getResources().getConfiguration().fontScale));
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setIncludeFontPadding(false);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             labelLp.topMargin = dp(1);

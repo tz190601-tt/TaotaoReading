@@ -26,6 +26,7 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -348,10 +349,10 @@ public class VideoSourcesActivity extends Activity {
                     reload();
                 });
             } catch (VideoException e) {
-                App.onMain(() -> Widgets.toastLong(this, "导入失败：" + e.getMessage()));
+                App.onMain(() -> Widgets.toastLong(this, UiCopy.fail("导入", e)));
             } catch (Exception e) {
                 App.onMain(() -> Widgets.toastLong(this,
-                        "导入失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage())));
+                        UiCopy.fail("导入", e)));
             }
         });
     }
@@ -374,7 +375,7 @@ public class VideoSourcesActivity extends Activity {
                                 reload();
                             });
                         } catch (VideoException e) {
-                            App.onMain(() -> Widgets.toastLong(this, "导入失败：" + e.getMessage()));
+                            App.onMain(() -> Widgets.toastLong(this, UiCopy.fail("导入", e)));
                         }
                     });
                 })
@@ -400,7 +401,7 @@ public class VideoSourcesActivity extends Activity {
                                 reload();
                             });
                         } catch (VideoException e) {
-                            App.onMain(() -> Widgets.toastLong(this, "导入失败：" + e.getMessage()));
+                            App.onMain(() -> Widgets.toastLong(this, UiCopy.fail("导入", e)));
                         }
                     });
                 })

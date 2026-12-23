@@ -25,6 +25,7 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -350,7 +351,7 @@ public class MusicSourcesActivity extends Activity {
                             App.onMain(() -> previewImport(text, url));
                         } catch (Exception e) {
                             App.onMain(() -> Widgets.toast(this,
-                                    "拉取失败：" + e.getMessage()));
+                                    UiCopy.fail("拉取", e)));
                         }
                     });
                 })
@@ -365,7 +366,7 @@ public class MusicSourcesActivity extends Activity {
                 String text = MusicProvider.fetchConfig(source.configUrl);
                 App.onMain(() -> previewImport(text, source.configUrl));
             } catch (Exception e) {
-                App.onMain(() -> Widgets.toast(this, "刷新失败：" + e.getMessage()));
+                App.onMain(() -> Widgets.toast(this, UiCopy.fail("刷新", e)));
             }
         });
     }
@@ -411,6 +412,18 @@ public class MusicSourcesActivity extends Activity {
             }
             StringBuilder message = new StringBuilder();
             message.append("来源：").append(domains);
+            for (MusicSource s : parsed.sources) {
+                message.append("\n").append(s.name).append(" 媒体域名：");
+                if (s.mediaHosts.isEmpty()) {
+                    message.append(s.host());
+                } else {
+                    for (int i = 0; i < s.mediaHosts.size(); i++) {
+                        if (i > 0) message.append("、");
+                        String host = s.mediaHosts.get(i);
+                        message.append("*".equals(host) ? "任意 HTTPS 域名" : host);
+                    }
+                }
+            }
             message.append("\n新增 ").append(added).append("，覆盖 ").append(updated);
             if (!parsed.errors.isEmpty()) {
                 message.append("\n错误：").append(String.join("；", parsed.errors));

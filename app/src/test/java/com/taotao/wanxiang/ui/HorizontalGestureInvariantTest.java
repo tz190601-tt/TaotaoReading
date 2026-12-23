@@ -71,7 +71,11 @@ public class HorizontalGestureInvariantTest {
         String main = read("src/main/java/com/taotao/wanxiang/MainActivity.java");
         check("main readable", !main.isEmpty());
         check("no swipe container", !main.contains("SwipePageContainer"));
-        check("no dispatch override", !main.contains("dispatchTouchEvent"));
+        check("dispatch only tab long press",
+                main.contains("dispatchTouchEvent")
+                        && main.contains("tabLongPressFired")
+                        && main.contains("showTabMenu(index)")
+                        && !main.contains("onInterceptTouchEvent"));
         check("no velocity tracker", !main.contains("VelocityTracker"));
         check("no swipe callback", !main.contains("onSwipe"));
         check("plain frame container",
@@ -112,13 +116,21 @@ public class HorizontalGestureInvariantTest {
         check("disallow surface frozen", disallowFiles.equals(wantDisallow));
         TreeSet<String> wantHscroll = new TreeSet<>();
         wantHscroll.add("EpisodeGridView.java");
+        wantHscroll.add("HomePage.java");
         wantHscroll.add("ReplaceRulesActivity.java");
         wantHscroll.add("VideoHomePage.java");
         check("hscroll whitelist", hscrollFiles.equals(wantHscroll));
 
         String videoHome = read("src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");
         check("video home readable", !videoHome.isEmpty());
-        check("video home no vertical scroll ancestor", !videoHome.contains("new ScrollView("));
+        int paneAt = videoHome.indexOf("buildDetailPane");
+        int scrollAt = videoHome.indexOf("new ScrollView(");
+        check("video home no vertical scroll ancestor",
+                scrollAt > paneAt && paneAt > 0
+                        && videoHome.indexOf("new ScrollView(",
+                                scrollAt + 1) < 0
+                        && videoHome.contains(
+                                "new PaneLayout(ctx, contentRoot"));
         check("video home parent row scroll",
                 videoHome.contains("contentRoot.addView(wrapScroll(ctx, parentRow))"));
         check("video home leaf row scroll",

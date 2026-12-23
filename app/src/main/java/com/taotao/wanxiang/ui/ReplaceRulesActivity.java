@@ -32,6 +32,7 @@ import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.ReplaceRuleImport;
 import com.taotao.wanxiang.util.RuleDisplay;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -535,9 +536,8 @@ public class ReplaceRulesActivity extends Activity {
                 try {
                     importText(readText(uri));
                 } catch (Exception e) {
-                    String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
                     App.onMain(() -> {
-                        if (!isFinishing()) Widgets.toastLong(this, "导入失败：" + msg);
+                        if (!isFinishing()) Widgets.toastLong(this, UiCopy.fail("导入", e));
                     });
                 }
             });
@@ -553,9 +553,8 @@ public class ReplaceRulesActivity extends Activity {
                         if (!isFinishing()) Widgets.toast(this, "已导出净化规则");
                     });
                 } catch (Exception e) {
-                    String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
                     App.onMain(() -> {
-                        if (!isFinishing()) Widgets.toastLong(this, "导出失败：" + msg);
+                        if (!isFinishing()) Widgets.toastLong(this, UiCopy.fail("导出", e));
                     });
                 }
             });

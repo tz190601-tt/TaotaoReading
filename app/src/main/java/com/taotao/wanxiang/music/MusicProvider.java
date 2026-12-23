@@ -28,6 +28,9 @@ public final class MusicProvider {
 
     public static MusicSourceParser.PlayResult resolve(MusicSource source,
                                                          String trackId) throws Exception {
+        if (source.play == null || source.play.trim().isEmpty()) {
+            throw new IllegalStateException("源未提供播放端点");
+        }
         String url = MusicLogic.buildPlayUrl(source, trackId);
         if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
             throw new IllegalArgumentException("播放地址不在源域名内");
@@ -40,6 +43,46 @@ public final class MusicProvider {
                 new String(bytes, StandardCharsets.UTF_8), source);
         if (result.url.isEmpty()) {
             throw new IllegalStateException("源未返回可播地址或域名未声明");
+        }
+        return result;
+    }
+
+    public static MusicSourceParser.PlayResult resolve(MusicSource source,
+                                                         MusicTrack track,
+                                                         boolean preferEndpoint)
+            throws Exception {
+        boolean hasEndpoint = source.play != null && !source.play.trim().isEmpty();
+        if (!preferEndpoint || !hasEndpoint) {
+            MusicSourceParser.PlayResult direct = directResult(source, track);
+            if (direct != null) return direct;
+        }
+        if (hasEndpoint) {
+            try {
+                return resolve(source, track.trackId);
+            } catch (Exception e) {
+                MusicSourceParser.PlayResult direct = directResult(source, track);
+                if (direct != null) return direct;
+                throw e;
+            }
+        }
+        throw new IllegalStateException("源未返回可播地址或域名未声明");
+    }
+
+    private static MusicSourceParser.PlayResult directResult(MusicSource source,
+                                                               MusicTrack track) {
+        if (track == null || track.playUrl == null || track.playUrl.trim().isEmpty()) {
+            return null;
+        }
+        if (!MusicLogic.hostAllowed(track.playUrl.trim(), source.baseUrl,
+                source.mediaHosts)) {
+            return null;
+        }
+        MusicSourceParser.PlayResult result = new MusicSourceParser.PlayResult();
+        result.url = track.playUrl.trim();
+        if (track.lyricsUrl != null
+                && MusicLogic.hostAllowed(track.lyricsUrl.trim(), source.baseUrl,
+                source.mediaHosts)) {
+            result.lyricsUrl = track.lyricsUrl.trim();
         }
         return result;
     }
@@ -76,7 +119,7 @@ public final class MusicProvider {
         }
         if (result.tracks.isEmpty()) return 1;
         try {
-            resolve(source, result.tracks.get(0).trackId);
+            resolve(source, result.tracks.get(0), false);
             return 3;
         } catch (Exception e) {
             return 2;

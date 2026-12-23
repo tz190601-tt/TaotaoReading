@@ -50,7 +50,7 @@ public final class ReaderRouter {
             if (row == null || row.rawJson == null) {
                 return false;
             }
-            return BookSource.parse(row.rawJson).isComic();
+            return BookSource.isComicCached(row.url, row.rawJson);
         } catch (Exception e) {
             return false;
         }

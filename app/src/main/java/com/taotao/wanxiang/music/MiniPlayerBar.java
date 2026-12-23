@@ -28,6 +28,7 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
     private final TextView artist;
     private final ImageView playButton;
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String lastSignature;
 
     public MiniPlayerBar(Context ctx) {
         super(ctx);
@@ -102,6 +103,17 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
     @Override
     public void onStateChanged() {
         MusicPlayer.State state = MusicPlayer.state();
+        String signature = MusicLogic.miniPlayerSignature(
+                state.current == null ? ""
+                        : state.current.sourceKey + "|"
+                        + state.current.displayTitle() + "|"
+                        + state.current.displayArtist(),
+                state.playing, state.hasQueue());
+        if (signature.equals(lastSignature)) {
+            if (state.playing && getVisibility() == VISIBLE) invalidate();
+            return;
+        }
+        lastSignature = signature;
         if (!state.hasQueue()) {
             setVisibility(GONE);
             return;

@@ -28,6 +28,7 @@ import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 import com.taotao.wanxiang.util.Prefs;
 
+import com.taotao.wanxiang.util.UiCopy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -316,7 +317,7 @@ public class SourcesPage extends PageView {
                     ((MainActivity) getContext()).setPageFog(0, all.get(0).name);
                 }
                 if (!healthRunning.get()) {
-                    setHealthStatus(healthSummaryText(all));
+                    setHealthStatus(healthSummaryText(all, stats));
                 }
                 emptyView.setVisibility(all.isEmpty() ? VISIBLE : GONE);
                 list.setVisibility(all.isEmpty() ? GONE : VISIBLE);
@@ -324,7 +325,8 @@ public class SourcesPage extends PageView {
         });
     }
 
-    private static String healthSummaryText(List<SourceDao.SourceRow> all) {
+    private static String healthSummaryText(List<SourceDao.SourceRow> all,
+                                              Map<String, SourceStats.Record> stats) {
         int ok = 0, slow = 0, dead = 0;
         for (SourceDao.SourceRow r : all) {
             if (r.healthTime <= 0) continue;
@@ -335,10 +337,28 @@ public class SourcesPage extends PageView {
                 default: break;
             }
         }
-        if (ok + slow + dead == 0) {
-            return "";
+        StringBuilder sb = new StringBuilder();
+        if (ok + slow + dead > 0) {
+            sb.append("上次体检：正常 ").append(ok)
+                    .append(" · 慢 ").append(slow)
+                    .append(" · 失效 ").append(dead);
         }
-        return "上次体检：正常 " + ok + " · 慢 " + slow + " · 失效 " + dead;
+        java.util.Collection<SourceStats.Record> records =
+                stats == null ? null : stats.values();
+        int contentRate = SourceStats.aggregatePercent(records, SourceStats.Ring.CONTENT);
+        int tocRate = SourceStats.aggregatePercent(records, SourceStats.Ring.TOC);
+        int unhealthy = SourceStats.unhealthyCount(records);
+        if (contentRate >= 0 || tocRate >= 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("真机成功率");
+            if (tocRate >= 0) sb.append(" 目录 ").append(tocRate).append("%");
+            if (contentRate >= 0) sb.append(" 正文 ").append(contentRate).append("%");
+        }
+        if (unhealthy > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("连续失败源 ").append(unhealthy);
+        }
+        return sb.toString();
     }
 
     private static String healthLabel(SourceDao.SourceRow r) {
@@ -482,8 +502,7 @@ public class SourcesPage extends PageView {
                     reload();
                 });
             } catch (Exception e) {
-                String msg = e.getMessage() == null ? "未知错误" : e.getMessage();
-                App.onMain(() -> Widgets.toastLong(ctx, "导入失败：" + msg));
+                App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
             }
         });
     }

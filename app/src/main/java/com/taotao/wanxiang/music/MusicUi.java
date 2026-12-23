@@ -11,6 +11,7 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -22,14 +23,31 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Dimen;
 
-import java.util.concurrent.ConcurrentHashMap;
 
 public final class MusicUi {
 
-    private static final ConcurrentHashMap<String, Bitmap> LOCAL_COVERS =
-            new ConcurrentHashMap<>();
-    private static final java.util.Set<String> LOCAL_IN_FLIGHT =
-            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private static final android.util.LruCache<String, Bitmap> LOCAL_COVERS =
+            new android.util.LruCache<String, Bitmap>(16 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value == null ? 0
+                            : Math.max(1, value.getByteCount() / 1024);
+                }
+            };
+    private static final java.util.Map<String,
+            java.util.List<java.lang.ref.WeakReference<CoverView>>> LOCAL_IN_FLIGHT =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> LOCAL_NO_COVER =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(
+                            new java.util.LinkedHashMap<String, Boolean>() {
+                                @Override
+                                protected boolean removeEldestEntry(
+                                        java.util.Map.Entry<String, Boolean>
+                                                eldest) {
+                                    return size() > 512;
+                                }
+                            }));
 
     private MusicUi() {}
 
@@ -37,13 +55,36 @@ public final class MusicUi {
         private Bitmap bitmap;
         private String key = "";
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private java.util.function.Consumer<Bitmap> bitmapListener;
+        private boolean squareCorners;
+
+        public void setBitmapListener(java.util.function.Consumer<Bitmap> listener) {
+            bitmapListener = listener;
+            if (listener != null && bitmap != null) listener.accept(bitmap);
+        }
+
+        private void setBitmap(Bitmap bmp) {
+            bitmap = bmp;
+            if (isShown()) invalidate();
+            if (bitmapListener != null) bitmapListener.accept(bmp);
+        }
 
         public CoverView(Context ctx) {
             super(ctx);
         }
 
+        public void setSquareCorners(boolean square) {
+            squareCorners = square;
+            invalidate();
+        }
+
         public void setTrack(MusicTrack track) {
             String newKey = track == null ? "" : track.sourceKey;
+            if (newKey == null || newKey.isEmpty()) {
+                newKey = track == null ? ""
+                        : (track.uri == null ? "" : track.uri) + "|"
+                        + (track.coverUrl == null ? "" : track.coverUrl);
+            }
             if (newKey.equals(key)) return;
             key = newKey;
             bitmap = null;
@@ -52,21 +93,38 @@ public final class MusicUi {
             if (track.isOnline()) {
                 if (track.coverUrl != null && !track.coverUrl.isEmpty()) {
                     final String expect = key;
+                    Bitmap hit = CoverLoader.peek(track.coverUrl);
+                    if (hit != null) {
+                        setBitmap(hit);
+                        return;
+                    }
                     CoverLoader.loadHttpsGuarded(track.coverUrl, (url, bmp) -> {
-                        if (expect.equals(key)) {
-                            bitmap = bmp;
-                            invalidate();
-                        }
+                        if (expect.equals(key)) setBitmap(bmp);
                     });
                 }
             } else {
                 Bitmap hit = LOCAL_COVERS.get(key);
                 if (hit != null) {
-                    bitmap = hit;
-                    invalidate();
+                    setBitmap(hit);
                     return;
                 }
-                if (!LOCAL_IN_FLIGHT.add(key)) return;
+                if (LOCAL_NO_COVER.contains(key)) return;
+                java.util.List<java.lang.ref.WeakReference<CoverView>> waiting =
+                        new java.util.ArrayList<>();
+                waiting.add(new java.lang.ref.WeakReference<>(this));
+                java.util.List<java.lang.ref.WeakReference<CoverView>> existing =
+                        LOCAL_IN_FLIGHT.putIfAbsent(key, waiting);
+                if (existing != null) {
+                    synchronized (existing) {
+                        if (LOCAL_IN_FLIGHT.get(key) == existing) {
+                            existing.add(new java.lang.ref.WeakReference<>(this));
+                            return;
+                        }
+                    }
+                    Bitmap lateHit = LOCAL_COVERS.get(key);
+                    if (lateHit != null) setBitmap(lateHit);
+                    return;
+                }
                 final String expect = key;
                 final String uri = track.uri;
                 App.io().execute(() -> {
@@ -75,7 +133,7 @@ public final class MusicUi {
                     try {
                         retriever.setDataSource(getContext(), Uri.parse(uri));
                         byte[] art = retriever.getEmbeddedPicture();
-                        if (art != null) {
+                        if (art != null && art.length <= 16 * 1024 * 1024) {
                             bmp = decodeBounded(art, 512);
                         }
                     } catch (Exception ignored) {
@@ -84,16 +142,24 @@ public final class MusicUi {
                             retriever.release();
                         } catch (Exception ignored) {
                         }
-                        LOCAL_IN_FLIGHT.remove(expect);
                     }
+                    java.util.List<java.lang.ref.WeakReference<CoverView>> callbacks;
+                    synchronized (waiting) {
+                        callbacks = LOCAL_IN_FLIGHT.remove(expect);
+                    }
+                    if (bmp == null) LOCAL_NO_COVER.add(expect);
                     if (bmp != null) {
-                        if (LOCAL_COVERS.size() > 64) LOCAL_COVERS.clear();
                         LOCAL_COVERS.put(expect, bmp);
                         final Bitmap result = bmp;
+                        java.util.List<java.lang.ref.WeakReference<CoverView>> copy =
+                                callbacks == null ? new java.util.ArrayList<>()
+                                        : new java.util.ArrayList<>(callbacks);
                         App.onMain(() -> {
-                            if (expect.equals(key)) {
-                                bitmap = result;
-                                invalidate();
+                            for (java.lang.ref.WeakReference<CoverView> ref : copy) {
+                                CoverView view = ref.get();
+                                if (view != null && expect.equals(view.key)) {
+                                    view.setBitmap(result);
+                                }
                             }
                         });
                     }
@@ -111,7 +177,8 @@ public final class MusicUi {
             float w = getWidth();
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float radius = Dimen.dp(getContext(), Design.RADIUS_COVER);
+            float radius = squareCorners ? 0f
+                    : Dimen.dp(getContext(), Design.RADIUS_COVER);
             Path clip = new Path();
             clip.addRoundRect(new RectF(0, 0, w, h), radius, radius, Path.Direction.CW);
             canvas.save();
@@ -139,10 +206,113 @@ public final class MusicUi {
         }
     }
 
+    public static class MosaicCoverView extends FrameLayout {
+        private String key;
+
+        public MosaicCoverView(Context ctx) {
+            super(ctx);
+        }
+
+        public void setTracks(java.util.List<MusicTrack> tracks) {
+            java.util.List<MusicTrack> picks = MusicLogic.mosaicPicks(tracks);
+            StringBuilder sb = new StringBuilder();
+            for (MusicTrack track : picks) {
+                sb.append(track.sourceKey).append('|')
+                        .append(track.coverUrl).append(';');
+            }
+            String newKey = sb.toString();
+            if (newKey.equals(key)) return;
+            key = newKey;
+            removeAllViews();
+            setClipToOutline(true);
+            setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(android.view.View view,
+                                       android.graphics.Outline outline) {
+                    int radius = Dimen.dp(getContext(), Design.RADIUS_COVER);
+                    outline.setRoundRect(0, 0, view.getWidth(),
+                            view.getHeight(), radius);
+                }
+            });
+            if (picks.isEmpty()) {
+                CoverView cover = new CoverView(getContext());
+                addView(cover, new LayoutParams(
+                        LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                return;
+            }
+            for (int i = 0; i < picks.size(); i++) {
+                CoverView cover = new CoverView(getContext());
+                cover.setSquareCorners(picks.size() > 1);
+                cover.setTrack(picks.get(i));
+                LayoutParams lp = new LayoutParams(0, 0);
+                if (picks.size() == 1) {
+                    lp.width = LayoutParams.MATCH_PARENT;
+                    lp.height = LayoutParams.MATCH_PARENT;
+                }
+                addView(cover, lp);
+            }
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int height = MeasureSpec.getSize(heightMeasureSpec);
+            if (width <= 0) width = height;
+            if (height <= 0) height = width;
+            setMeasuredDimension(width, height);
+            int count = getChildCount();
+            for (int i = 0; i < count; i++) {
+                int[] rect = cellRect(count, i, width, height);
+                getChildAt(i).measure(
+                        MeasureSpec.makeMeasureSpec(rect[2] - rect[0],
+                                MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(rect[3] - rect[1],
+                                MeasureSpec.EXACTLY));
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top,
+                                int right, int bottom) {
+            int width = right - left;
+            int height = bottom - top;
+            int count = getChildCount();
+            for (int i = 0; i < count; i++) {
+                int[] rect = cellRect(count, i, width, height);
+                getChildAt(i).layout(rect[0], rect[1], rect[2], rect[3]);
+            }
+        }
+
+        private static int[] cellRect(int count, int index, int w, int h) {
+            int halfW = w / 2;
+            int halfH = h / 2;
+            if (count <= 1) return new int[]{0, 0, w, h};
+            if (count == 2) {
+                return index == 0
+                        ? new int[]{0, 0, halfW, h}
+                        : new int[]{halfW, 0, w, h};
+            }
+            if (count == 3) {
+                if (index == 0) return new int[]{0, 0, halfW, h};
+                return index == 1
+                        ? new int[]{halfW, 0, w, halfH}
+                        : new int[]{halfW, halfH, w, h};
+            }
+            int col = index % 2;
+            int row = index / 2;
+            return new int[]{col == 0 ? 0 : halfW, row == 0 ? 0 : halfH,
+                    col == 0 ? halfW : w, row == 0 ? halfH : h};
+        }
+    }
+
     public static Bitmap decodeBounded(byte[] data, int maxSize) {
+        if (data == null || data.length == 0
+                || data.length > 16 * 1024 * 1024) return null;
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
         int sample = 1;
         while (bounds.outWidth / (sample * 2) >= maxSize
                 || bounds.outHeight / (sample * 2) >= maxSize) {
@@ -158,13 +328,13 @@ public final class MusicUi {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Dimen.dp(ctx, Design.SPACE_PAGE), Dimen.dp(ctx, 8),
-                Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 8));
+        row.setPadding(Dimen.dp(ctx, 14), Dimen.dp(ctx, 9),
+                Dimen.dp(ctx, Design.SPACE_SM), Dimen.dp(ctx, 9));
         row.setBackground(Widgets.pressBg(ctx, android.graphics.Color.TRANSPARENT, 0));
         row.setContentDescription(track.displayTitle() + " " + track.displayArtist());
 
         CoverView cover = new CoverView(ctx);
-        int coverSize = Dimen.dp(ctx, 48);
+        int coverSize = Dimen.dp(ctx, 52);
         row.addView(cover, new LinearLayout.LayoutParams(coverSize, coverSize));
         cover.setTrack(track);
 
@@ -189,7 +359,11 @@ public final class MusicUi {
                 Design.textSecondary, false);
         artist.setSingleLine(true);
         artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(artist);
+        LinearLayout.LayoutParams artistLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        artistLp.topMargin = Dimen.dp(ctx, 3);
+        texts.addView(artist, artistLp);
 
         if (current) {
             ImageView state = new ImageView(ctx);

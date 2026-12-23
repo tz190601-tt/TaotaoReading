@@ -37,6 +37,7 @@ public class ReadingStatsActivity extends Activity {
     private TextView weekText;
     private TextView totalText;
     private TextView streakText;
+    private TextView weekReportText;
     private HeatmapView heatmap;
     private LinearLayout weekBooksBox;
     private long todaySeconds;
@@ -148,6 +149,15 @@ public class ReadingStatsActivity extends Activity {
         weekText = addColumn(columns, "本周");
         totalText = addColumn(columns, "累计");
         streakText = addColumn(columns, "连续");
+
+        weekReportText = Widgets.text(this, "", Design.TEXT_SUB,
+                Design.textSecondary, false);
+        weekReportText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams reportLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        reportLp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
+        content.addView(weekReportText, reportLp);
 
         TextView heatTitle = Widgets.sectionTitle(this, "近 15 周");
         LinearLayout.LayoutParams heatTitleLp = new LinearLayout.LayoutParams(
@@ -313,6 +323,30 @@ public class ReadingStatsActivity extends Activity {
             long[] cells = ReadingStats.heatmapSeconds(segments, today);
             long startDay = ReadingStats.heatmapStartDay(today);
             List<ReadingStats.BookTotal> top = ReadingStats.weekTopBooks(segments, today, 5);
+            long lastWeekSec = ReadingStats.lastWeekSeconds(segments, today);
+            int delta = ReadingStats.weekDeltaPercent(weekSec, lastWeekSec);
+            int activeDays = ReadingStats.activeDaysInWeek(segments, today);
+            long dailyAvg = ReadingStats.dailyAverageSeconds(segments, today, 14);
+            StringBuilder report = new StringBuilder("本周报告：");
+            if (weekSec <= 0) {
+                report.append("本周还没有阅读");
+            } else {
+                if (delta == Integer.MAX_VALUE) {
+                    report.append("上周未读，本周已开读");
+                } else if (delta > 0) {
+                    report.append("较上周多 ").append(delta).append("%");
+                } else if (delta < 0) {
+                    report.append("较上周少 ").append(-delta).append("%");
+                } else {
+                    report.append("与上周持平");
+                }
+                report.append(" · 阅读 ").append(activeDays).append(" 天");
+                if (dailyAvg >= 60) {
+                    report.append(" · 近两周日均 ")
+                            .append(ReadingStats.formatDuration(dailyAvg));
+                }
+            }
+            final String reportText = report.toString();
             App.onMain(() -> {
                 if (isFinishing() || isDestroyed()) {
                     return;
@@ -322,6 +356,7 @@ public class ReadingStatsActivity extends Activity {
                 weekText.setText(ReadingStats.formatDuration(weekSec));
                 totalText.setText(ReadingStats.formatDuration(totalSec));
                 streakText.setText(streak + " 天");
+                weekReportText.setText(reportText);
                 heatmap.setData(cells, startDay, today);
                 renderWeekBooks(top);
             });

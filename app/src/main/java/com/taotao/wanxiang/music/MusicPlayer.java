@@ -25,8 +25,15 @@ public final class MusicPlayer {
         public int queueSize;
         public String error = "";
         public long sleepRemainingMs = -1;
+        public boolean sleepAtTrackEnd;
         public List<MusicTrack> queueTracks = new ArrayList<>();
         public String lyricsUrl = "";
+        public boolean eqSupported;
+        public int[] eqBandFreqHz = new int[0];
+        public int[] eqBandLevelsMb = new int[0];
+        public int eqMinMb;
+        public int eqMaxMb;
+        public String[] eqPresets = new String[0];
 
         public boolean hasQueue() {
             return current != null && queueSize > 0;
@@ -68,6 +75,20 @@ public final class MusicPlayer {
         intent.setAction(MusicPlaybackService.ACTION_PLAY_QUEUE);
         intent.putExtra(MusicPlaybackService.EXTRA_TRACK_IDS, ids);
         intent.putExtra(MusicPlaybackService.EXTRA_INDEX, startIndex);
+        start(ctx, intent);
+    }
+
+    public static void playQueueAt(Context ctx, List<Long> trackIds,
+                                   int startIndex, long positionMs) {
+        if (trackIds == null || trackIds.isEmpty()) return;
+        long[] ids = new long[trackIds.size()];
+        for (int i = 0; i < trackIds.size(); i++) ids[i] = trackIds.get(i);
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_PLAY_QUEUE);
+        intent.putExtra(MusicPlaybackService.EXTRA_TRACK_IDS, ids);
+        intent.putExtra(MusicPlaybackService.EXTRA_INDEX, startIndex);
+        intent.putExtra(MusicPlaybackService.EXTRA_POSITION,
+                Math.max(0, positionMs));
         start(ctx, intent);
     }
 
@@ -131,11 +152,44 @@ public final class MusicPlayer {
         start(ctx, intent);
     }
 
+    public static void moveQueueItem(Context ctx, int index, int delta) {
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_QUEUE_MOVE);
+        intent.putExtra(MusicPlaybackService.EXTRA_INDEX, index);
+        intent.putExtra(MusicPlaybackService.EXTRA_DELTA, delta);
+        start(ctx, intent);
+    }
+
+    public static void removeQueueItem(Context ctx, int index) {
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_QUEUE_REMOVE);
+        intent.putExtra(MusicPlaybackService.EXTRA_INDEX, index);
+        start(ctx, intent);
+    }
+
+    public static void moveQueueItemToNext(Context ctx, int index) {
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_QUEUE_TO_NEXT);
+        intent.putExtra(MusicPlaybackService.EXTRA_INDEX, index);
+        start(ctx, intent);
+    }
+
     public static void setSleepMinutes(Context ctx, int minutes) {
         Intent intent = new Intent(ctx, MusicPlaybackService.class);
         intent.setAction(MusicPlaybackService.ACTION_SLEEP);
         intent.putExtra(MusicPlaybackService.EXTRA_SLEEP_MINUTES, minutes);
         start(ctx, intent);
+    }
+
+    public static void applyFx(Context ctx) {
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_APPLY_FX);
+        intent.putExtra(MusicPlaybackService.EXTRA_CMD_TOKEN,
+                MusicPlaybackService.commandToken(ctx));
+        try {
+            ctx.startService(intent);
+        } catch (Exception ignored) {
+        }
     }
 
     public static void pauseForExternal(Context ctx, int owner) {
@@ -156,6 +210,8 @@ public final class MusicPlayer {
         if (!STATE.hasQueue()) {
             Intent intent = new Intent(ctx, MusicPlaybackService.class);
             intent.setAction(MusicPlaybackService.ACTION_RESTORE);
+            intent.putExtra(MusicPlaybackService.EXTRA_CMD_TOKEN,
+                    MusicPlaybackService.commandToken(ctx));
             try {
                 ctx.startService(intent);
             } catch (Exception ignored) {
@@ -170,6 +226,8 @@ public final class MusicPlayer {
     }
 
     private static void start(Context ctx, Intent intent) {
+        intent.putExtra(MusicPlaybackService.EXTRA_CMD_TOKEN,
+                MusicPlaybackService.commandToken(ctx));
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 ctx.startForegroundService(intent);

@@ -27,6 +27,14 @@ public class ReaderView extends View {
     public interface Listener {
         void onTapZone(int zone);
         void onPageChanged(int pageIndex, int pageCount);
+        default void onLongPress() {
+        }
+    }
+
+    static final long LONG_PRESS_MS = 550;
+
+    public static boolean isLongPressMove(float dx, float dy, float slopPx) {
+        return Math.abs(dx) > slopPx || Math.abs(dy) > slopPx;
     }
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -139,6 +147,23 @@ public class ReaderView extends View {
     private long downTime;
     private boolean dragging = false;
     private int dragMode = 0;
+    private boolean longPressed = false;
+    private final android.os.Handler longPressHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable longPressTask = new Runnable() {
+        @Override public void run() {
+            if (!dragging && !pages.isEmpty()) {
+                longPressed = true;
+                performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS);
+                if (listener != null) listener.onLongPress();
+            }
+        }
+    };
+
+    private void cancelLongPressTask() {
+        longPressHandler.removeCallbacks(longPressTask);
+    }
 
     private boolean curlActive = false;
     int curlDir = 0;
@@ -472,6 +497,10 @@ public class ReaderView extends View {
         if (pages.isEmpty() || currentPage < 0 || currentPage >= pages.size()) return 0;
         return pages.get(currentPage).startOffset;
     }
+    public int getCurrentPageEndOffset() {
+        if (pages.isEmpty() || currentPage < 0 || currentPage >= pages.size()) return 0;
+        return pages.get(currentPage).endOffset;
+    }
     public int getCurrentPageIndex() { return pages.isEmpty() ? 0 : currentPage; }
     public int getPageCount() { return pages.size(); }
 
@@ -721,10 +750,14 @@ public class ReaderView extends View {
                 cancelAnim();
                 downX = lastX = e.getX(); downY = e.getY(); downTime = System.currentTimeMillis();
                 dragging = false; dragMode = 0; shiftX = 0f;
+                longPressed = false;
+                cancelLongPressTask();
+                longPressHandler.postDelayed(longPressTask, LONG_PRESS_MS);
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
+                if (isLongPressMove(dx, dy, dp(10))) cancelLongPressTask();
 
                 if (!dragging && CurlGesture.isHorizontalDrag(dx, dy, dp(10))) dragging = true;
                 if (dragging) {
@@ -756,6 +789,12 @@ public class ReaderView extends View {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                cancelLongPressTask();
+                if (longPressed) {
+                    longPressed = false;
+                    dragging = false; dragMode = 0;
+                    return true;
+                }
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
                 long dt = Math.max(1, System.currentTimeMillis() - downTime);
@@ -782,6 +821,8 @@ public class ReaderView extends View {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
+                cancelLongPressTask();
+                longPressed = false;
                 if (dragging && dragMode == 2 && curlActive) {
                     startCurlAnim(curlC.x, curlC.y, false, 200);
                 } else if (dragging) {

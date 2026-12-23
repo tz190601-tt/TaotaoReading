@@ -15,13 +15,28 @@ public class GlCurlView extends CurlView {
         int pageCount();
 
         void onInteraction();
+        default void onLongPress() {
+        }
     }
 
     private Host host;
     private float downX, downY;
     private long downTime;
     private boolean forwarding = false;
+    private boolean longPressed = false;
     private VelocityTracker velocityTracker;
+    private final android.os.Handler longPressHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable longPressTask = new Runnable() {
+        @Override public void run() {
+            if (!forwarding) {
+                longPressed = true;
+                performHapticFeedback(
+                        android.view.HapticFeedbackConstants.LONG_PRESS);
+                if (host != null) host.onLongPress();
+            }
+        }
+    };
 
     public GlCurlView(Context ctx) {
         super(ctx);
@@ -51,11 +66,18 @@ public class GlCurlView extends CurlView {
                 downX = e.getX(); downY = e.getY();
                 downTime = e.getEventTime();
                 forwarding = false;
+                longPressed = false;
+                longPressHandler.removeCallbacks(longPressTask);
+                longPressHandler.postDelayed(longPressTask,
+                        ReaderView.LONG_PRESS_MS);
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 if (forwarding) return super.onTouch(v, e);
                 float dx = e.getX() - downX;
                 float dy = e.getY() - downY;
+                if (ReaderView.isLongPressMove(dx, dy, dp(10))) {
+                    longPressHandler.removeCallbacks(longPressTask);
+                }
                 if (CurlGesture.isHorizontalDrag(dx, dy, dp(10))) {
 
                     MotionEvent synth = MotionEvent.obtain(downTime, e.getEventTime(),
@@ -68,12 +90,20 @@ public class GlCurlView extends CurlView {
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                longPressHandler.removeCallbacks(longPressTask);
+                if (longPressed) {
+                    longPressed = false;
+                    recycleVelocityTracker();
+                    return true;
+                }
                 float vx = currentVelocityX();
                 boolean handled = handleUp(v, e, vx);
                 recycleVelocityTracker();
                 return handled;
             }
             case MotionEvent.ACTION_CANCEL: {
+                longPressHandler.removeCallbacks(longPressTask);
+                longPressed = false;
                 boolean handled = true;
                 if (forwarding) {
                     forwarding = false;
