@@ -135,16 +135,15 @@ public final class BookmarkV2359Test {
                 && ReaderView.isLongPressMove(11, 0, 10)
                 && ReaderView.isLongPressMove(0, -11, 10));
 
-        check("db version 14", DbHelper.DB_VERSION == 14);
-        check("migration 13 to 14 only bookmarks",
-                DbHelper.migrationSteps(13).equals(Arrays.asList(
-                        "table:bookmarks", "index:idx_bookmarks_book")));
-        check("migration 14 no steps", DbHelper.migrationSteps(14).isEmpty());
+        check("db version 15", DbHelper.DB_VERSION == 15);
+        check("migration 14 to 15 only operations",
+                DbHelper.migrationSteps(14).equals(Arrays.asList(
+                        "music_tables", "column:music_sources.operations_json")));
+        check("migration 15 no steps", DbHelper.migrationSteps(15).isEmpty());
         List<String> fromOne = DbHelper.migrationSteps(1);
-        check("migration order bookmarks last",
-                fromOne.get(fromOne.size() - 2).equals("table:bookmarks")
-                        && fromOne.get(fromOne.size() - 1)
-                                .equals("index:idx_bookmarks_book")
+        check("migration order operations last",
+                fromOne.get(fromOne.size() - 1)
+                                .equals("column:music_sources.operations_json")
                         && fromOne.indexOf("table:replace_rules")
                                 < fromOne.indexOf("table:bookmarks"));
         String db = read("src/main/java/com/taotao/wanxiang/data/DbHelper.java");
@@ -257,13 +256,13 @@ public final class BookmarkV2359Test {
         check("backup store remaps bookmark book",
                 store.contains("\"bookmarks\".equals(t.name)"));
         String gradle = read("app/build.gradle");
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65",
-                gradle.contains("versionName = \"2.3.65\""));
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66",
+                gradle.contains("versionName = \"2.3.66\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 121 2.3.65",
-                manifest.contains("android:versionCode=\"121\"")
-                        && manifest.contains("android:versionName=\"2.3.65\""));
+        check("manifest 122 2.3.66",
+                manifest.contains("android:versionCode=\"122\"")
+                        && manifest.contains("android:versionName=\"2.3.66\""));
 
         System.out.println("BookmarkV2359Test failures=" + failures);
         if (failures > 0) System.exit(1);

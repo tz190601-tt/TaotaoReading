@@ -1,6 +1,8 @@
 package com.taotao.wanxiang.util;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -138,5 +140,174 @@ public final class GuardedFetch {
                 }
             }
         }
+    }
+
+    public static final class Result {
+        public int status;
+        public String contentType = "";
+        public long retryAfterSec = -1;
+        public byte[] body = new byte[0];
+        public boolean truncated;
+    }
+
+    public static long parseRetryAfter(String value) {
+        if (value == null) return -1;
+        String v = value.trim();
+        if (v.isEmpty()) return -1;
+        try {
+            long sec = Long.parseLong(v);
+            return sec < 0 ? -1 : Math.min(sec, 86400L);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    public static boolean postAllowed(String url,
+                                      java.util.function.Predicate<String> hostAllowed) {
+        if (url == null) return false;
+        String u = url.trim();
+        if (!u.toLowerCase(Locale.ROOT).startsWith("https://")) return false;
+        int authorityEnd = u.length();
+        for (int i = 8; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c == '/' || c == '?' || c == '#') { authorityEnd = i; break; }
+        }
+        if (u.substring(8, authorityEnd).contains("@")) return false;
+        for (int i = 0; i < u.length(); i++) {
+            char c = u.charAt(i);
+            if (c <= ' ' || c == 0x7F || c == '\\') return false;
+        }
+        return hostAllowed == null || hostAllowed.test(u);
+    }
+
+    public static Result postJson(String url, String jsonBody, int maxBytes,
+                                  int connectMs, int readMs,
+                                  java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
+        if (!postAllowed(url, hostAllowed)) {
+            throw new IllegalArgumentException("POST 地址不在源域名内");
+        }
+        SsrfGuard.checkUrl(url);
+        byte[] payload = (jsonBody == null ? "{}" : jsonBody)
+                .getBytes(StandardCharsets.UTF_8);
+        if (payload.length > 64 * 1024) {
+            throw new IllegalArgumentException("请求体超过上限");
+        }
+        HttpURLConnection conn = null;
+        InputStream in = null;
+        try {
+            conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(url.trim()))
+                    .openConnection();
+            conn.setConnectTimeout(connectMs);
+            conn.setReadTimeout(readMs);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setFixedLengthStreamingMode(payload.length);
+            OutputStream out = conn.getOutputStream();
+            out.write(payload);
+            out.close();
+            Result result = new Result();
+            result.status = conn.getResponseCode();
+            String ct = conn.getContentType();
+            result.contentType = ct == null ? "" : ct;
+            result.retryAfterSec = parseRetryAfter(conn.getHeaderField("Retry-After"));
+            if (result.status / 100 == 2) {
+                in = conn.getInputStream();
+                result.body = readCapped(in, maxBytes, result);
+                if (result.truncated) result.body = new byte[0];
+            }
+            return result;
+        } finally {
+            if (in != null) {
+                try { in.close(); } catch (Exception ignored) {}
+            }
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    public static Result fetchRange(String url, int maxBytes, int connectMs,
+                                    int readMs,
+                                    java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
+        String curUrl = url;
+        for (int hop = 0; ; hop++) {
+            SsrfGuard.checkUrl(curUrl);
+            if (hostAllowed != null && !hostAllowed.test(curUrl)) {
+                throw new IllegalArgumentException("媒体地址域名未声明");
+            }
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(curUrl))
+                        .openConnection();
+                conn.setConnectTimeout(connectMs);
+                conn.setReadTimeout(readMs);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
+                conn.setRequestProperty("Range", "bytes=0-" + Math.max(0, maxBytes - 1));
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303
+                        || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty() || hop >= 5) {
+                        Result r = new Result();
+                        r.status = code;
+                        return r;
+                    }
+                    String nextUrl = new URL(new URL(curUrl), location.trim())
+                            .toExternalForm();
+                    if (!nextUrl.toLowerCase(Locale.ROOT).startsWith("https://")) {
+                        Result r = new Result();
+                        r.status = code;
+                        return r;
+                    }
+                    curUrl = nextUrl;
+                    continue;
+                }
+                Result result = new Result();
+                result.status = code;
+                String ct = conn.getContentType();
+                result.contentType = ct == null ? "" : ct;
+                result.retryAfterSec = parseRetryAfter(
+                        conn.getHeaderField("Retry-After"));
+                if (code / 100 == 2) {
+                    in = conn.getInputStream();
+                    result.body = readCapped(in, maxBytes, result);
+                }
+                return result;
+            } finally {
+                if (in != null) {
+                    try { in.close(); } catch (Exception ignored) {}
+                }
+                if (conn != null) conn.disconnect();
+            }
+        }
+    }
+
+    private static byte[] readCapped(InputStream in, int maxBytes, Result result)
+            throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int r;
+        while ((r = in.read(buf)) > 0) {
+            if (total + r > maxBytes) {
+                int keep = maxBytes - total;
+                if (keep > 0) bos.write(buf, 0, keep);
+                result.truncated = true;
+                break;
+            }
+            total += r;
+            bos.write(buf, 0, r);
+            if (total >= maxBytes) {
+                result.truncated = true;
+                break;
+            }
+        }
+        return bos.toByteArray();
     }
 }

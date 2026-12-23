@@ -116,23 +116,23 @@ public final class TwoPaneV2362Test {
                 && videoDetail.contains("WideContent")
                 && player.contains("WideContent"));
         String gradle = read("app/build.gradle");
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65",
-                gradle.contains("versionName = \"2.3.65\""));
-        check("manifest 121 2.3.65",
-                manifest.contains("android:versionCode=\"121\"")
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66",
+                gradle.contains("versionName = \"2.3.66\""));
+        check("manifest 122 2.3.66",
+                manifest.contains("android:versionCode=\"122\"")
                         && manifest.contains(
-                                "android:versionName=\"2.3.65\""));
+                                "android:versionName=\"2.3.66\""));
         String readme = read("../README.md");
         check("readme version",
-                readme.contains("`2.3.65`（versionCode 121）"));
-        check("readme recent three", readme.contains("- v2.3.65：")
+                readme.contains("`2.3.66`（versionCode 122）"));
+        check("readme recent three", readme.contains("- v2.3.66：")
+                && readme.contains("- v2.3.65：")
                 && readme.contains("- v2.3.64：")
-                && readme.contains("- v2.3.63：")
-                && !readme.contains("- v2.3.62："));
+                && !readme.contains("- v2.3.63："));
         String changelog = read("../CHANGELOG.md");
         check("changelog head",
-                changelog.contains("## v2.3.65（versionCode 121）"));
+                changelog.contains("## v2.3.66（versionCode 122）"));
 
         System.out.println("TwoPaneV2362Test failures=" + failures);
         if (failures > 0) {

@@ -277,13 +277,13 @@ public final class BackupV2358Test {
         check("music undo wired x3",
                 music.split("UndoBar.show", -1).length - 1 == 3);
         String gradle = read("app/build.gradle");
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65",
-                gradle.contains("versionName = \"2.3.65\""));
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66",
+                gradle.contains("versionName = \"2.3.66\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 121 2.3.65",
-                manifest.contains("android:versionCode=\"121\"")
-                        && manifest.contains("android:versionName=\"2.3.65\""));
+        check("manifest 122 2.3.66",
+                manifest.contains("android:versionCode=\"122\"")
+                        && manifest.contains("android:versionName=\"2.3.66\""));
 
         if (failures > 0) {
             System.out.println("BackupV2358Test failures=" + failures);
@@ -319,7 +319,7 @@ public final class BackupV2358Test {
 
     private static void migrationChain() throws Exception {
         Map<String, Set<String>> v13 = schemaFromSql();
-        check("v14 schema tables", v13.size() == 20);
+        check("v15 schema tables", v13.size() == 20);
         Set<String> musicTables = new HashSet<String>(Arrays.asList(
                 "music_tracks", "music_playlists", "music_playlist_items",
                 "music_queue", "music_playback_state", "music_sources"));
@@ -350,8 +350,9 @@ public final class BackupV2358Test {
         columnAddedAt.put("music_tracks.rg_peak", 12);
         columnAddedAt.put("music_tracks.play_count", 13);
         columnAddedAt.put("music_tracks.lyric_offset_ms", 13);
+        columnAddedAt.put("music_sources.operations_json", 15);
 
-        for (int old = 1; old <= 13; old++) {
+        for (int old = 1; old <= 14; old++) {
             Map<String, Set<String>> schema =
                     new LinkedHashMap<String, Set<String>>();
             for (Map.Entry<String, Set<String>> e : v13.entrySet()) {
@@ -403,9 +404,9 @@ public final class BackupV2358Test {
                     }
                 }
             }
-            check("migration v" + old + " -> v14 complete", complete);
+            check("migration v" + old + " -> v15 complete", complete);
         }
-        check("migration v14 no steps", DbHelper.migrationSteps(14).isEmpty());
-        check("db version 14", DbHelper.DB_VERSION == 14);
+        check("migration v15 no steps", DbHelper.migrationSteps(15).isEmpty());
+        check("db version 15", DbHelper.DB_VERSION == 15);
     }
 }

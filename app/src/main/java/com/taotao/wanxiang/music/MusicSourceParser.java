@@ -30,7 +30,14 @@ public final class MusicSourceParser {
     public static final class PlayResult {
         public String url = "";
         public long expiresAt;
+        public long expiresAtMs;
+        public String playKind = "";
+        public String version = "";
         public String lyricsUrl = "";
+
+        public boolean isPreview() {
+            return MusicV3.isPreview(playKind);
+        }
     }
 
     private MusicSourceParser() {}
@@ -60,8 +67,9 @@ public final class MusicSourceParser {
         Object version = map.get("version");
         if (!(version instanceof Number)
                 || (((Number) version).doubleValue() != 1.0
-                && ((Number) version).doubleValue() != 2.0)) {
-            result.errors.add("不支持的配置版本");
+                && ((Number) version).doubleValue() != 2.0
+                && ((Number) version).doubleValue() != 3.0)) {
+            result.errors.add("不支持的配置版本（只支持 1/2/3）");
             return result;
         }
         int protocolVersion = (int) ((Number) version).doubleValue();
@@ -88,6 +96,37 @@ public final class MusicSourceParser {
             s.search = Json.getString(item, "search", "").trim();
             s.play = Json.getString(item, "play", "").trim();
             s.protocolVersion = protocolVersion;
+            String dangerous = MusicV3.findDangerousKey(item);
+            if (dangerous != null) {
+                result.errors.add((s.name.isEmpty()
+                        ? "第 " + (i + 1) + " 个源" : s.name)
+                        + "：禁止配置 " + dangerous
+                        + "（不执行脚本、不保存登录凭证）");
+                continue;
+            }
+            if (item.get("operations") != null) {
+                if (protocolVersion != 3) {
+                    result.errors.add((s.name.isEmpty()
+                            ? "第 " + (i + 1) + " 个源" : s.name)
+                            + "：operations 只支持 version 3");
+                    continue;
+                }
+                String[] opError = new String[1];
+                java.util.Map<String, MusicV3.Operation> ops =
+                        MusicV3.parseOperations(item.get("operations"), opError);
+                if (ops == null) {
+                    result.errors.add((s.name.isEmpty()
+                            ? "第 " + (i + 1) + " 个源" : s.name)
+                            + "：" + opError[0]);
+                    continue;
+                }
+                s.operationsJson = MusicV3.operationsToJson(ops);
+            } else if (protocolVersion == 3) {
+                result.errors.add((s.name.isEmpty()
+                        ? "第 " + (i + 1) + " 个源" : s.name)
+                        + "：version 3 必须提供 operations");
+                continue;
+            }
             if (item.get("mapping") != null) {
                 s.mapping = MusicMapping.fromMap(Json.asObject(item.get("mapping")));
                 if (s.mapping == null) {
@@ -128,18 +167,46 @@ public final class MusicSourceParser {
                 || !MusicLogic.hostAllowed(s.baseUrl, s.baseUrl, null)) {
             return "baseUrl 必须是 HTTPS 地址";
         }
-        if (s.search.isEmpty() || !s.search.contains("{query}")) {
-            return "search 必须包含 {query}";
+        if (s.protocolVersion < 1 || s.protocolVersion > 3) {
+            return "不支持的配置版本（只支持 1/2/3）";
         }
-        boolean directPlay = s.mapping != null && s.mapping.hasPlayUrl();
-        if (s.play.isEmpty()) {
-            if (!directPlay) return "play 必须包含 {id}";
-        } else if (!s.play.contains("{id}")) {
-            return "play 必须包含 {id}";
-        }
-        if (!sameOriginPath(s.baseUrl, s.search)
-                || (!s.play.isEmpty() && !sameOriginPath(s.baseUrl, s.play))) {
-            return "search/play 只能是同源相对路径";
+        if (s.protocolVersion == 3) {
+            if (s.operationsJson == null || s.operationsJson.trim().isEmpty()) {
+                return "version 3 必须提供 operations";
+            }
+            String[] opError = new String[1];
+            java.util.Map<String, MusicV3.Operation> ops = null;
+            try {
+                ops = MusicV3.parseOperations(
+                        com.taotao.wanxiang.util.Json.parse(s.operationsJson),
+                        opError);
+            } catch (Exception e) {
+                return "operations 不是有效 JSON";
+            }
+            if (ops == null) return opError[0];
+            if (!s.search.isEmpty() && !sameOriginPath(s.baseUrl, s.search)) {
+                return "search 只能是同源相对路径";
+            }
+            if (!s.play.isEmpty() && !sameOriginPath(s.baseUrl, s.play)) {
+                return "play 只能是同源相对路径";
+            }
+        } else {
+            if (s.operationsJson != null && !s.operationsJson.trim().isEmpty()) {
+                return "operations 只支持 version 3";
+            }
+            if (s.search.isEmpty() || !s.search.contains("{query}")) {
+                return "search 必须包含 {query}";
+            }
+            boolean directPlay = s.mapping != null && s.mapping.hasPlayUrl();
+            if (s.play.isEmpty()) {
+                if (!directPlay) return "play 必须包含 {id}";
+            } else if (!s.play.contains("{id}")) {
+                return "play 必须包含 {id}";
+            }
+            if (!sameOriginPath(s.baseUrl, s.search)
+                    || (!s.play.isEmpty() && !sameOriginPath(s.baseUrl, s.play))) {
+                return "search/play 只能是同源相对路径";
+            }
         }
         if (s.mapping != null) {
             String mappingError = s.mapping.validate();
@@ -149,6 +216,9 @@ public final class MusicSourceParser {
         for (String host : s.mediaHosts) {
             if (!MusicLogic.validMediaHost(host)) {
                 return "mediaHosts 含无效域名";
+            }
+            if (s.protocolVersion == 3 && host.contains("*")) {
+                return "version 3 的 mediaHosts 只能写精确域名";
             }
         }
         return null;
@@ -200,6 +270,7 @@ public final class MusicSourceParser {
             t.title = capField(title);
             t.artist = capField(artist);
             t.album = capField(Json.getString(item, "album", "").trim());
+            t.version = capField(Json.getString(item, "version", "").trim());
             Object dur = item.get("durationMs");
             if (dur instanceof Number) t.durationMs = ((Number) dur).longValue();
             String cover = Json.getString(item, "coverUrl", "").trim();
@@ -235,6 +306,7 @@ public final class MusicSourceParser {
             t.title = capField(title);
             t.artist = capField(MusicMapping.asText(MusicMapping.eval(o, m.artist)));
             t.album = capField(MusicMapping.asText(MusicMapping.eval(o, m.album)));
+            t.version = capField(MusicMapping.asText(MusicMapping.eval(o, m.version)));
             t.durationMs = m.durationMs(MusicMapping.eval(o, m.duration));
             String cover = MusicMapping.asText(MusicMapping.eval(o, m.coverUrl));
             if (MusicLogic.hostAllowed(cover, source.baseUrl, source.mediaHosts)) {
@@ -263,15 +335,57 @@ public final class MusicSourceParser {
             }
             return result;
         }
-        Map<String, Object> map = Json.asObject(Json.parse(trimmed));
+        Object root;
+        try {
+            root = Json.parse(trimmed);
+        } catch (Exception e) {
+            return result;
+        }
+        Map<String, Object> map = Json.asObject(root);
         if (map.isEmpty()) return result;
-        String url = Json.getString(map, "url", "").trim();
+        MusicMapping m = source.mapping;
+        String url = "";
+        String lyrics = "";
+        Object expiresValue = null;
+        String expiresUnit = "";
+        String playKind = "";
+        String versionText = "";
+        if (m != null && m.hasPlayUrl()) {
+            url = MusicMapping.asText(MusicMapping.eval(root, m.playUrl));
+        }
+        if (m != null && m.expiresAt != null && !m.expiresAt.trim().isEmpty()) {
+            expiresValue = MusicMapping.eval(root, m.expiresAt);
+            expiresUnit = m.expiresUnit == null ? "" : m.expiresUnit.trim();
+        }
+        if (m != null && m.playKind != null && !m.playKind.trim().isEmpty()) {
+            playKind = MusicMapping.asText(MusicMapping.eval(root, m.playKind));
+        }
+        if (m != null && m.version != null && !m.version.trim().isEmpty()) {
+            versionText = MusicMapping.asText(MusicMapping.eval(root, m.version));
+        }
+        if (m != null && m.lyricsUrl != null && !m.lyricsUrl.trim().isEmpty()) {
+            lyrics = MusicMapping.asText(MusicMapping.eval(root, m.lyricsUrl));
+        }
+        if (url.isEmpty()) url = Json.getString(map, "url", "").trim();
+        if (expiresValue == null) expiresValue = map.get("expiresAt");
+        if (expiresUnit.isEmpty()) {
+            expiresUnit = Json.getString(map, "expiresUnit", "").trim();
+        }
+        if (playKind.isEmpty()) {
+            playKind = Json.getString(map, "playKind", "").trim();
+        }
+        if (versionText.isEmpty()) {
+            versionText = Json.getString(map, "version", "").trim();
+        }
+        if (lyrics.isEmpty()) lyrics = Json.getString(map, "lyricsUrl", "").trim();
         if (MusicLogic.hostAllowed(url, source.baseUrl, source.mediaHosts)) {
             result.url = url;
         }
-        Object exp = map.get("expiresAt");
-        if (exp instanceof Number) result.expiresAt = ((Number) exp).longValue();
-        String lyrics = Json.getString(map, "lyricsUrl", "").trim();
+        result.expiresAtMs = MusicMapping.normalizeExpiresMs(expiresValue,
+                expiresUnit);
+        result.expiresAt = result.expiresAtMs;
+        result.playKind = MusicV3.normalizePlayKind(playKind);
+        result.version = capField(versionText);
         if (MusicLogic.hostAllowed(lyrics, source.baseUrl, source.mediaHosts)) {
             result.lyricsUrl = lyrics;
         }

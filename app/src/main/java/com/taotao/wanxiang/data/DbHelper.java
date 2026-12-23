@@ -16,7 +16,7 @@ import java.io.OutputStream;
 public class DbHelper extends SQLiteOpenHelper {
 
     public static final String DB_NAME = "taotao.db";
-    public static final int DB_VERSION = 14;
+    public static final int DB_VERSION = 15;
 
     private static final String SQL_BOOKS =
             "CREATE TABLE IF NOT EXISTS books("
@@ -251,6 +251,7 @@ public class DbHelper extends SQLiteOpenHelper {
                     + "media_hosts TEXT,"
                     + "protocol_version INTEGER DEFAULT 1,"
                     + "mapping_json TEXT,"
+                    + "operations_json TEXT,"
                     + "enabled INTEGER DEFAULT 1,"
                     + "sort_order INTEGER DEFAULT 0,"
                     + "config_url TEXT,"
@@ -487,6 +488,10 @@ public class DbHelper extends SQLiteOpenHelper {
             steps.add("table:bookmarks");
             steps.add("index:idx_bookmarks_book");
         }
+        if (oldVersion < 15) {
+            steps.add("music_tables");
+            steps.add("column:music_sources.operations_json");
+        }
         return steps;
     }
 
@@ -568,6 +573,7 @@ public class DbHelper extends SQLiteOpenHelper {
             case "music_tracks.lyrics_url":
             case "music_tracks.lyrics_uri":
             case "music_sources.mapping_json":
+            case "music_sources.operations_json":
                 return "TEXT";
             case "music_sources.protocol_version":
                 return "INTEGER DEFAULT 1";

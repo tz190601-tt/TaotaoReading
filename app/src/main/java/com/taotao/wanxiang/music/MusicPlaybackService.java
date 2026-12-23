@@ -115,6 +115,10 @@ public class MusicPlaybackService extends MediaBrowserService {
             new PlaybackFx.CrossfadeMachine();
     private MusicTrack preloadTrack;
     private String preloadLyricsUrl = "";
+    private long preloadExpiresAtMs;
+    private boolean preloadRefreshed;
+    private String lastResolvedUrl = "";
+    private String currentPlayKind = "";
     private long preloadGeneration;
     private long queueGeneration;
     private long prepareGeneration;
@@ -903,8 +907,9 @@ public class MusicPlaybackService extends MediaBrowserService {
                 if (source == null || !source.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
-                MusicSourceParser.PlayResult result =
-                        MusicProvider.resolve(source, track, resolveRetry > 0);
+                MusicSourceParser.PlayResult result = MusicProvider.resolve(
+                        source, track, resolveRetry > 0,
+                        resolveRetry > 0 ? lastResolvedUrl : "");
                 MusicSource fresh = dao.sourceById(track.sourceId);
                 if (fresh == null || !fresh.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
@@ -917,7 +922,12 @@ public class MusicPlaybackService extends MediaBrowserService {
                             AudioOwnership.OWNER_MUSIC, gen)) {
                         return;
                     }
+                    lastResolvedUrl = result.url;
+                    currentPlayKind = result.playKind;
                     MusicPlayer.state().lyricsUrl = result.lyricsUrl;
+                    if (result.isPreview()) {
+                        MusicPlayer.state().error = "试听片段";
+                    }
                     prepareUri(current, result.url, positionMs,
                             autoplay && !userPaused, fresh);
                 });
@@ -1218,6 +1228,8 @@ public class MusicPlaybackService extends MediaBrowserService {
             if (crossfade.beginPreload(nextIndex, next.id)) {
                 preloadTrack = next;
                 preloadLyricsUrl = "";
+                preloadExpiresAtMs = 0;
+                preloadRefreshed = false;
                 resolvePreload(false);
             }
             return;
@@ -1225,6 +1237,23 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (crossfade.state == PlaybackFx.CrossfadeMachine.READY
                 && PlaybackFx.shouldStartFade(remaining, crossfadeSec,
                         true, false, true)) {
+            if (MusicV3.expiredOrNear(preloadExpiresAtMs,
+                    System.currentTimeMillis())) {
+                if (!preloadRefreshed) {
+                    preloadRefreshed = true;
+                    cancelCrossfade();
+                    MusicTrack next = queueTracks.get(nextIndex);
+                    if (crossfade.beginPreload(nextIndex, next.id)) {
+                        preloadTrack = next;
+                        preloadLyricsUrl = "";
+                        preloadExpiresAtMs = 0;
+                        resolvePreload(true);
+                    }
+                } else {
+                    cancelCrossfade();
+                }
+                return;
+            }
             startFade(remaining);
         }
     }
@@ -1258,6 +1287,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                             || preloadTrack == null
                             || preloadTrack.id != trackId) return;
                     preloadLyricsUrl = result.lyricsUrl;
+                    preloadExpiresAtMs = result.expiresAtMs;
                     prepareAlt(preloadTrack, result.url, fresh);
                 });
             } catch (Exception e) {

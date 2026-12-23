@@ -627,6 +627,9 @@ public class MusicDao {
         s.protocolVersion = c.getInt(c.getColumnIndexOrThrow("protocol_version"));
         if (s.protocolVersion < 1) s.protocolVersion = 1;
         s.mapping = MusicMapping.fromJson(str(c, "mapping_json"));
+        int operationsIndex = c.getColumnIndex("operations_json");
+        s.operationsJson = operationsIndex >= 0
+                ? str(c, "operations_json") : "";
         s.enabled = c.getInt(c.getColumnIndexOrThrow("enabled")) != 0;
         s.sortOrder = c.getInt(c.getColumnIndexOrThrow("sort_order"));
         s.configUrl = str(c, "config_url");
@@ -676,6 +679,8 @@ public class MusicDao {
                 v.put("media_hosts", joinHosts(s.mediaHosts));
                 v.put("protocol_version", s.protocolVersion);
                 v.put("mapping_json", s.mapping == null ? "" : s.mapping.toJson());
+                v.put("operations_json",
+                        s.operationsJson == null ? "" : s.operationsJson);
                 v.put("config_url", configUrl != null && !configUrl.isEmpty()
                         ? configUrl
                         : (existing == null ? "" : existing.configUrl));
@@ -756,6 +761,7 @@ public class MusicDao {
         v.put("media_hosts", joinHosts(s.mediaHosts));
         v.put("protocol_version", s.protocolVersion);
         v.put("mapping_json", s.mapping == null ? "" : s.mapping.toJson());
+        v.put("operations_json", s.operationsJson == null ? "" : s.operationsJson);
         db().update("music_sources", v, "id=?", new String[]{s.id});
     }
 }

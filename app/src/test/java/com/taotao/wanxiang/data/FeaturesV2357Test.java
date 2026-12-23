@@ -184,7 +184,7 @@ public final class FeaturesV2357Test {
                 && player.contains("LyricOffset.seekTargetMs"));
         String db = read("src/main/java/com/taotao/wanxiang/data/"
                 + "DbHelper.java");
-        check("db v14", db.contains("DB_VERSION = 14")
+        check("db v15", db.contains("DB_VERSION = 15")
                 && db.contains("oldVersion < 13"));
         int createStart = db.indexOf("private static void createMusicTables");
         int createEnd = db.indexOf("PREF_KEY_CORRUPT_NOTICE");
@@ -198,13 +198,13 @@ public final class FeaturesV2357Test {
         check("play_count index after addColumn",
                 addCol >= 0 && upgradeIndex > addCol);
         String gradle = read("app/build.gradle");
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65",
-                gradle.contains("versionName = \"2.3.65\""));
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66",
+                gradle.contains("versionName = \"2.3.66\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 121 2.3.65",
-                manifest.contains("android:versionCode=\"121\"")
-                        && manifest.contains("android:versionName=\"2.3.65\""));
+        check("manifest 122 2.3.66",
+                manifest.contains("android:versionCode=\"122\"")
+                        && manifest.contains("android:versionName=\"2.3.66\""));
 
         System.out.println("FeaturesV2357Test failures=" + failures);
         if (failures > 0) {

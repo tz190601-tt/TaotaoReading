@@ -1,19 +1,84 @@
 package com.taotao.wanxiang.music;
 
 import com.taotao.wanxiang.util.GuardedFetch;
+import com.taotao.wanxiang.util.Json;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class MusicProvider {
 
     private static final int MAX_SEARCH_BYTES = 2 * 1024 * 1024;
     private static final int MAX_PLAY_BYTES = 256 * 1024;
+    private static final int PROBE_BYTES = 64 * 1024;
+    public static final String DEFAULT_TEST_WORD = "晴天";
+
+    private static final Map<String, MusicSourceParser.PlayResult> RESOLVED =
+            new ConcurrentHashMap<>();
 
     private MusicProvider() {}
 
+    public static final class RateLimitedException extends Exception {
+        public final long retryAfterSec;
+
+        public RateLimitedException(long retryAfterSec) {
+            super(retryAfterSec > 0
+                    ? "请求太频繁，请 " + retryAfterSec + " 秒后重试"
+                    : "请求太频繁，请稍后重试");
+            this.retryAfterSec = retryAfterSec;
+        }
+    }
+
+    public static final class CheckResult {
+        public int status = 1;
+        public String message = "";
+        public long retryAfterSec = -1;
+        public boolean countsAsHealth = true;
+        public boolean previewOnly;
+        public int sampled;
+    }
+
+    private static String execute(MusicSource source, MusicV3.Operation op,
+                                  String query, int page, String id,
+                                  int maxBytes) throws Exception {
+        String url = MusicV3.buildOperationUrl(source, op, query, page, id);
+        if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
+            throw new IllegalArgumentException("请求地址不在源域名内");
+        }
+        if ("POST".equals(op.method)) {
+            Map<String, Object> bound = MusicV3.bindParams(op, query, page, id);
+            GuardedFetch.Result result = GuardedFetch.postJson(url,
+                    Json.stringify(bound), maxBytes, 6000, 8000,
+                    u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
+            if (result.status == 429) {
+                throw new RateLimitedException(result.retryAfterSec);
+            }
+            if (result.status / 100 != 2) {
+                throw new IllegalStateException("请求失败（HTTP "
+                        + result.status + "）");
+            }
+            if (result.body.length == 0) {
+                throw new IllegalStateException("响应为空或超过上限");
+            }
+            return new String(result.body, StandardCharsets.UTF_8);
+        }
+        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
+                maxBytes, 6000, 8000,
+                u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
+        if (bytes == null) throw new IllegalStateException("请求失败");
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
     public static MusicSourceParser.SearchResult search(MusicSource source, String query,
                                                           int page) throws Exception {
+        MusicV3.Operation op = MusicV3.operation(source, "search");
+        if (op != null) {
+            return MusicSourceParser.parseSearch(
+                    execute(source, op, query, page, "", MAX_SEARCH_BYTES), source);
+        }
         String url = MusicLogic.buildSearchUrl(source, query, page);
         if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
             throw new IllegalArgumentException("搜索地址不在源域名内");
@@ -28,19 +93,25 @@ public final class MusicProvider {
 
     public static MusicSourceParser.PlayResult resolve(MusicSource source,
                                                          String trackId) throws Exception {
-        if (source.play == null || source.play.trim().isEmpty()) {
-            throw new IllegalStateException("源未提供播放端点");
+        MusicV3.Operation op = MusicV3.operation(source, "resolve");
+        String text;
+        if (op != null) {
+            text = execute(source, op, "", 1, trackId, MAX_PLAY_BYTES);
+        } else {
+            if (source.play == null || source.play.trim().isEmpty()) {
+                throw new IllegalStateException("源未提供播放端点");
+            }
+            String url = MusicLogic.buildPlayUrl(source, trackId);
+            if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
+                throw new IllegalArgumentException("播放地址不在源域名内");
+            }
+            byte[] bytes = GuardedFetch.fetch(url, null, true, false,
+                    MAX_PLAY_BYTES, 6000, 8000,
+                    u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
+            if (bytes == null) throw new IllegalStateException("播放解析失败");
+            text = new String(bytes, StandardCharsets.UTF_8);
         }
-        String url = MusicLogic.buildPlayUrl(source, trackId);
-        if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
-            throw new IllegalArgumentException("播放地址不在源域名内");
-        }
-        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
-                MAX_PLAY_BYTES, 6000, 8000,
-                u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
-        if (bytes == null) throw new IllegalStateException("播放解析失败");
-        MusicSourceParser.PlayResult result = MusicSourceParser.parsePlay(
-                new String(bytes, StandardCharsets.UTF_8), source);
+        MusicSourceParser.PlayResult result = MusicSourceParser.parsePlay(text, source);
         if (result.url.isEmpty()) {
             throw new IllegalStateException("源未返回可播地址或域名未声明");
         }
@@ -51,37 +122,97 @@ public final class MusicProvider {
                                                          MusicTrack track,
                                                          boolean preferEndpoint)
             throws Exception {
-        boolean hasEndpoint = source.play != null && !source.play.trim().isEmpty();
-        if (!preferEndpoint || !hasEndpoint) {
-            MusicSourceParser.PlayResult direct = directResult(source, track);
-            if (direct != null) return direct;
+        return resolve(source, track, preferEndpoint, "");
+    }
+
+    public static MusicSourceParser.PlayResult resolve(MusicSource source,
+                                                         MusicTrack track,
+                                                         boolean preferEndpoint,
+                                                         String knownBadUrl)
+            throws Exception {
+        boolean hasEndpoint = MusicV3.hasResolve(source);
+        MusicSourceParser.PlayResult cached = track == null ? null
+                : RESOLVED.get(cacheKey(source, track));
+        MusicSourceParser.PlayResult direct = directResult(source, track, cached);
+        boolean directBad = direct != null && knownBadUrl != null
+                && !knownBadUrl.isEmpty() && knownBadUrl.equals(direct.url);
+        boolean directExpired = direct != null && cached != null
+                && direct.url.equals(cached.url)
+                && MusicV3.expiredOrNear(cached.expiresAtMs,
+                        System.currentTimeMillis());
+        int decision = MusicV3.decideResolve(hasEndpoint, direct != null,
+                directExpired, directBad);
+        if (!preferEndpoint && decision == MusicV3.DECIDE_DIRECT) {
+            return direct;
         }
         if (hasEndpoint) {
+            MusicV3.RefreshGate gate = new MusicV3.RefreshGate();
+            if (!gate.tryRefresh()) {
+                throw new IllegalStateException("播放地址刷新次数已用完");
+            }
             try {
-                return resolve(source, track.trackId);
+                MusicSourceParser.PlayResult fresh = resolve(source, track.trackId);
+                if (knownBadUrl != null && knownBadUrl.equals(fresh.url)
+                        && MusicV3.expiredOrNear(fresh.expiresAtMs,
+                                System.currentTimeMillis())) {
+                    throw new IllegalStateException("播放地址已失效");
+                }
+                remember(source, track, fresh);
+                return fresh;
             } catch (Exception e) {
-                MusicSourceParser.PlayResult direct = directResult(source, track);
-                if (direct != null) return direct;
+                if (direct != null && MusicV3.mayFallbackToDirect(
+                        directExpired, directBad)) {
+                    return direct;
+                }
                 throw e;
             }
+        }
+        if (direct != null && decision == MusicV3.DECIDE_DIRECT) return direct;
+        if (direct != null) {
+            throw new IllegalStateException("播放地址已过期且源无刷新接口，可换个来源");
         }
         throw new IllegalStateException("源未返回可播地址或域名未声明");
     }
 
+    private static String cacheKey(MusicSource source, MusicTrack track) {
+        return source.id + ":" + track.trackId;
+    }
+
+    private static void remember(MusicSource source, MusicTrack track,
+                                 MusicSourceParser.PlayResult result) {
+        if (track == null || result == null) return;
+        if (RESOLVED.size() > 256) RESOLVED.clear();
+        RESOLVED.put(cacheKey(source, track), result);
+    }
+
+    public static long cachedExpiresAtMs(MusicSource source, MusicTrack track) {
+        if (source == null || track == null) return 0;
+        MusicSourceParser.PlayResult cached = RESOLVED.get(cacheKey(source, track));
+        return cached == null ? 0 : cached.expiresAtMs;
+    }
+
     private static MusicSourceParser.PlayResult directResult(MusicSource source,
-                                                               MusicTrack track) {
-        if (track == null || track.playUrl == null || track.playUrl.trim().isEmpty()) {
-            return null;
-        }
-        if (!MusicLogic.hostAllowed(track.playUrl.trim(), source.baseUrl,
-                source.mediaHosts)) {
+                                                               MusicTrack track,
+                                                               MusicSourceParser.PlayResult cached) {
+        if (track == null) return null;
+        String url = track.playUrl == null ? "" : track.playUrl.trim();
+        if (url.isEmpty() && cached != null) url = cached.url;
+        if (url.isEmpty()) return null;
+        if (!MusicLogic.hostAllowed(url, source.baseUrl, source.mediaHosts)) {
             return null;
         }
         MusicSourceParser.PlayResult result = new MusicSourceParser.PlayResult();
-        result.url = track.playUrl.trim();
-        if (track.lyricsUrl != null
+        result.url = url;
+        if (cached != null && url.equals(cached.url)) {
+            result.expiresAtMs = cached.expiresAtMs;
+            result.expiresAt = cached.expiresAtMs;
+            result.playKind = cached.playKind;
+            result.version = cached.version;
+            result.lyricsUrl = cached.lyricsUrl;
+        }
+        if (result.lyricsUrl.isEmpty() && track.lyricsUrl != null
                 && MusicLogic.hostAllowed(track.lyricsUrl.trim(), source.baseUrl,
-                source.mediaHosts)) {
+                        source.mediaHosts)) {
             result.lyricsUrl = track.lyricsUrl.trim();
         }
         return result;
@@ -110,26 +241,110 @@ public final class MusicProvider {
     }
 
     public static int checkSource(MusicSource source) {
-        if (!source.enabled) return 1;
+        return checkSource(source, DEFAULT_TEST_WORD).status;
+    }
+
+    public static CheckResult checkSource(MusicSource source, String testWord) {
+        CheckResult check = new CheckResult();
+        if (!source.enabled) {
+            check.status = 1;
+            check.message = "已配置（未启用）";
+            return check;
+        }
+        String word = testWord == null || testWord.trim().isEmpty()
+                ? DEFAULT_TEST_WORD : testWord.trim();
         MusicSourceParser.SearchResult result;
         try {
-            result = search(source, "a", 1);
+            result = search(source, word, 1);
+        } catch (RateLimitedException e) {
+            check.status = 1;
+            check.retryAfterSec = e.retryAfterSec;
+            check.countsAsHealth = false;
+            check.message = e.getMessage();
+            return check;
+        } catch (IOException e) {
+            check.status = 1;
+            check.countsAsHealth = false;
+            check.message = "网络不可用，未计入源故障";
+            return check;
         } catch (Exception e) {
-            return 0;
+            check.status = 0;
+            check.message = "搜索失败";
+            return check;
         }
-        if (result.tracks.isEmpty()) return 1;
-        try {
-            resolve(source, result.tracks.get(0), false);
-            return 3;
-        } catch (Exception e) {
-            return 2;
+        if (result.tracks.isEmpty()) {
+            check.status = 1;
+            check.countsAsHealth = false;
+            check.message = "已配置（测试词无结果，换个词再测）";
+            return check;
         }
+        check.status = 2;
+        check.message = "可搜";
+        int limit = Math.min(3, result.tracks.size());
+        boolean sawPreview = false;
+        boolean sawInvalid = false;
+        for (int i = 0; i < limit; i++) {
+            check.sampled++;
+            MusicTrack track = result.tracks.get(i);
+            MusicSourceParser.PlayResult play;
+            try {
+                play = resolve(source, track, false);
+            } catch (RateLimitedException e) {
+                check.retryAfterSec = e.retryAfterSec;
+                check.countsAsHealth = false;
+                check.message = e.getMessage();
+                return check;
+            } catch (Exception e) {
+                sawInvalid = true;
+                continue;
+            }
+            GuardedFetch.Result probe;
+            try {
+                probe = GuardedFetch.fetchRange(play.url, PROBE_BYTES, 6000, 8000,
+                        u -> MusicLogic.hostAllowed(u, source.baseUrl,
+                                source.mediaHosts));
+            } catch (IOException e) {
+                check.countsAsHealth = false;
+                check.message = "网络不可用，未计入源故障";
+                return check;
+            } catch (Exception e) {
+                sawInvalid = true;
+                continue;
+            }
+            int media = MusicV3.classifyMedia(probe.status, probe.contentType,
+                    probe.body, play.playKind);
+            if (media == MusicV3.MEDIA_AUDIO) {
+                check.status = 3;
+                check.message = "音频可读";
+                return check;
+            }
+            if (media == MusicV3.MEDIA_RATE_LIMITED) {
+                check.retryAfterSec = probe.retryAfterSec;
+                check.countsAsHealth = false;
+                check.message = probe.retryAfterSec > 0
+                        ? "请求太频繁，请 " + probe.retryAfterSec + " 秒后重试"
+                        : "请求太频繁，请稍后重试";
+                return check;
+            }
+            if (media == MusicV3.MEDIA_PREVIEW) {
+                sawPreview = true;
+            } else {
+                sawInvalid = true;
+            }
+        }
+        check.previewOnly = sawPreview && !sawInvalid;
+        if (sawPreview) {
+            check.message = "可搜（抽查为试听，未确认整曲）";
+        } else if (sawInvalid) {
+            check.message = "可搜（音频片段无效）";
+        }
+        return check;
     }
 
     public static String healthLabel(int status) {
         switch (status) {
             case 3:
-                return "可播";
+                return "音频可读";
             case 2:
                 return "可搜";
             case 1:

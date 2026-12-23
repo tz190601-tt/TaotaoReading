@@ -25,6 +25,10 @@ public final class MusicMapping {
     public String playUrl = "";
     public String lyricsUrl = "";
     public String hasMore = "";
+    public String expiresAt = "";
+    public String expiresUnit = "";
+    public String playKind = "";
+    public String version = "";
 
     public MusicMapping copy() {
         MusicMapping m = new MusicMapping();
@@ -39,6 +43,10 @@ public final class MusicMapping {
         m.playUrl = playUrl;
         m.lyricsUrl = lyricsUrl;
         m.hasMore = hasMore;
+        m.expiresAt = expiresAt;
+        m.expiresUnit = expiresUnit;
+        m.playKind = playKind;
+        m.version = version;
         return m;
     }
 
@@ -52,6 +60,8 @@ public final class MusicMapping {
                 {"artist", artist}, {"album", album}, {"duration", duration},
                 {"coverUrl", coverUrl}, {"playUrl", playUrl},
                 {"lyricsUrl", lyricsUrl}, {"hasMore", hasMore},
+                {"expiresAt", expiresAt}, {"playKind", playKind},
+                {"version", version},
         };
         for (String[] field : fields) {
             String path = field[1] == null ? "" : field[1].trim();
@@ -63,6 +73,10 @@ public final class MusicMapping {
         String unit = durationUnit == null ? "" : durationUnit.trim();
         if (!unit.isEmpty() && !"s".equals(unit) && !"ms".equals(unit)) {
             return "mapping.durationUnit 只能是 s 或 ms";
+        }
+        String expUnit = expiresUnit == null ? "" : expiresUnit.trim();
+        if (!expUnit.isEmpty() && !"s".equals(expUnit) && !"ms".equals(expUnit)) {
+            return "mapping.expiresUnit 只能是 s 或 ms";
         }
         return null;
     }
@@ -164,6 +178,33 @@ public final class MusicMapping {
         return false;
     }
 
+    public static long normalizeExpiresMs(Object value, String unit) {
+        double raw;
+        if (value instanceof Number) {
+            raw = ((Number) value).doubleValue();
+        } else if (value instanceof String) {
+            try {
+                raw = Double.parseDouble(((String) value).trim());
+            } catch (NumberFormatException e) {
+                return 0;
+            }
+        } else {
+            return 0;
+        }
+        if (Double.isNaN(raw) || Double.isInfinite(raw) || raw <= 0) return 0;
+        String u = unit == null ? "" : unit.trim();
+        double ms;
+        if ("s".equals(u)) {
+            ms = raw * 1000.0;
+        } else if ("ms".equals(u)) {
+            ms = raw;
+        } else {
+            ms = raw < 100000000000.0 ? raw * 1000.0 : raw;
+        }
+        if (ms > 4102444800000.0) return 0;
+        return Math.round(ms);
+    }
+
     public String toJson() {
         Map<String, Object> map = new LinkedHashMap<>();
         putIf(map, "itemsPath", itemsPath);
@@ -177,6 +218,10 @@ public final class MusicMapping {
         putIf(map, "playUrl", playUrl);
         putIf(map, "lyricsUrl", lyricsUrl);
         putIf(map, "hasMore", hasMore);
+        putIf(map, "expiresAt", expiresAt);
+        putIf(map, "expiresUnit", expiresUnit);
+        putIf(map, "playKind", playKind);
+        putIf(map, "version", version);
         return Json.stringify(map);
     }
 
@@ -199,6 +244,10 @@ public final class MusicMapping {
         m.playUrl = Json.getString(map, "playUrl", "").trim();
         m.lyricsUrl = Json.getString(map, "lyricsUrl", "").trim();
         m.hasMore = Json.getString(map, "hasMore", "").trim();
+        m.expiresAt = Json.getString(map, "expiresAt", "").trim();
+        m.expiresUnit = Json.getString(map, "expiresUnit", "").trim();
+        m.playKind = Json.getString(map, "playKind", "").trim();
+        m.version = Json.getString(map, "version", "").trim();
         return m;
     }
 

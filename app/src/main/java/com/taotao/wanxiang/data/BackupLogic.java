@@ -101,7 +101,8 @@ public final class BackupLogic {
                 new String[]{"playlist_id", "track_id"}, null, 100000));
         TABLES.add(new Table("music_sources", "音乐源",
                 new String[]{"id", "name", "base_url", "search", "play", "media_hosts",
-                        "protocol_version", "mapping_json", "enabled", "sort_order",
+                        "protocol_version", "mapping_json", "operations_json",
+                        "enabled", "sort_order",
                         "config_url", "add_time"},
                 new String[]{"id"}, "add_time", 1000));
     }
@@ -390,6 +391,10 @@ public final class BackupLogic {
         if ("music_sources".equals(table) && out.containsKey("mapping_json")) {
             out.put("mapping_json", stripCredentialsJson(str(out, "mapping_json")));
         }
+        if ("music_sources".equals(table) && out.containsKey("operations_json")) {
+            out.put("operations_json",
+                    stripCredentialsJson(str(out, "operations_json")));
+        }
         for (String col : new String[]{"cover_url", "uri", "lyrics_url",
                 "pic"}) {
             if (out.get(col) instanceof String) {
@@ -413,6 +418,7 @@ public final class BackupLogic {
             case "raw_json":
             case "parses_json":
             case "mapping_json":
+            case "operations_json":
             case "header_json":
             case "categories_json":
             case "ext":

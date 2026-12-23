@@ -61,8 +61,8 @@ public final class BuiltinRemovalInvariantTest {
                 sources.contains("removeBuiltinOnce") && !sources.contains("ensureSeeded"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65", gradle.contains("versionName = \"2.3.65\""));
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66", gradle.contains("versionName = \"2.3.66\""));
 
         if (failures > 0) {
             System.out.println("BuiltinRemovalInvariantTest: " + failures + " failed");

@@ -78,16 +78,16 @@ public final class UiPolishV2365Test {
                 && music.contains("Widgets.headerAction(ctx, Icons.LIST")
                 && mine.contains("Design.HEADER_ACTION")
                 && design.contains("HEADER_ACTION = 44"));
-        check("versionCode 121", gradle.contains("versionCode = 121"));
-        check("versionName 2.3.65", gradle.contains("versionName = \"2.3.65\""));
-        check("manifest 121 2.3.65", manifest.contains("android:versionCode=\"121\"")
-                && manifest.contains("android:versionName=\"2.3.65\""));
-        check("readme version", readme.contains("`2.3.65`（versionCode 121）"));
-        check("readme recent three", readme.contains("- v2.3.65：")
+        check("versionCode 122", gradle.contains("versionCode = 122"));
+        check("versionName 2.3.66", gradle.contains("versionName = \"2.3.66\""));
+        check("manifest 122 2.3.66", manifest.contains("android:versionCode=\"122\"")
+                && manifest.contains("android:versionName=\"2.3.66\""));
+        check("readme version", readme.contains("`2.3.66`（versionCode 122）"));
+        check("readme recent three", readme.contains("- v2.3.66：")
+                && readme.contains("- v2.3.65：")
                 && readme.contains("- v2.3.64：")
-                && readme.contains("- v2.3.63：")
-                && !readme.contains("- v2.3.62："));
-        check("changelog version", changelog.contains("## v2.3.65（versionCode 121）"));
+                && !readme.contains("- v2.3.63："));
+        check("changelog version", changelog.contains("## v2.3.66（versionCode 122）"));
         if (failures > 0) {
             System.out.println("UiPolishV2365Test failed=" + failures);
             System.exit(1);

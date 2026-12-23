@@ -253,15 +253,28 @@ public class MusicSourcesActivity extends Activity {
     }
 
     private void checkSource(MusicSource source) {
-        Widgets.toast(this, "检测中…");
-        App.io().execute(() -> {
-            int status = MusicProvider.checkSource(source);
-            dao.updateSourceHealth(source.id, status);
-            App.onMain(() -> {
-                Widgets.toast(this, source.name + "：" + MusicProvider.healthLabel(status));
-                reload();
-            });
-        });
+        EditText wordInput = input("测试词", MusicProvider.DEFAULT_TEST_WORD);
+        new GlassDialog.Builder(this)
+                .title("检测音乐源")
+                .content(wordInput)
+                .positive("检测", () -> {
+                    String word = wordInput.getText().toString().trim();
+                    Widgets.toast(this, "检测中…");
+                    App.io().execute(() -> {
+                        MusicProvider.CheckResult check =
+                                MusicProvider.checkSource(source, word);
+                        if (check.countsAsHealth) {
+                            dao.updateSourceHealth(source.id, check.status);
+                        }
+                        App.onMain(() -> {
+                            Widgets.toastLong(this,
+                                    source.name + "：" + check.message);
+                            reload();
+                        });
+                    });
+                })
+                .negative("取消", null)
+                .show();
     }
 
     private void editSource(MusicSource source) {
@@ -413,7 +426,13 @@ public class MusicSourcesActivity extends Activity {
             StringBuilder message = new StringBuilder();
             message.append("来源：").append(domains);
             for (MusicSource s : parsed.sources) {
-                message.append("\n").append(s.name).append(" 媒体域名：");
+                message.append("\n").append(s.name)
+                        .append(" v").append(s.protocolVersion);
+                String operations = MusicV3.describeOperations(s);
+                if (!operations.isEmpty()) {
+                    message.append(" ").append(operations);
+                }
+                message.append(" 媒体域名：");
                 if (s.mediaHosts.isEmpty()) {
                     message.append(s.host());
                 } else {

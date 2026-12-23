@@ -12,6 +12,7 @@ public class MusicSource {
     public String play = "";
     public int protocolVersion = 1;
     public MusicMapping mapping;
+    public String operationsJson = "";
     public List<String> mediaHosts = new ArrayList<>();
     public boolean enabled = true;
     public int sortOrder;
@@ -33,6 +34,7 @@ public class MusicSource {
         s.play = play;
         s.protocolVersion = protocolVersion;
         s.mapping = mapping == null ? null : mapping.copy();
+        s.operationsJson = operationsJson;
         s.mediaHosts = new ArrayList<>(mediaHosts);
         s.enabled = enabled;
         s.sortOrder = sortOrder;

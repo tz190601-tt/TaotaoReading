@@ -14,6 +14,7 @@ public class MusicTrack {
     public String title = "";
     public String artist = "";
     public String album = "";
+    public String version = "";
     public long durationMs;
     public String coverUrl = "";
     public String playUrl = "";
@@ -52,6 +53,7 @@ public class MusicTrack {
         t.title = title;
         t.artist = artist;
         t.album = album;
+        t.version = version;
         t.durationMs = durationMs;
         t.coverUrl = coverUrl;
         t.playUrl = playUrl;

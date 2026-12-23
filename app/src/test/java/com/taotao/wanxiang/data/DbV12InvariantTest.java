@@ -26,7 +26,7 @@ public class DbV12InvariantTest {
     public static void main(String[] args) {
         String db = read("src/main/java/com/taotao/wanxiang/data/DbHelper.java");
         check("db readable", !db.isEmpty());
-        check("version 14", db.contains("DB_VERSION = 14"));
+        check("version 15", db.contains("DB_VERSION = 15"));
         String[] tables = {"music_tracks", "music_playlists",
                 "music_playlist_items", "music_queue",
                 "music_playback_state", "music_sources"};

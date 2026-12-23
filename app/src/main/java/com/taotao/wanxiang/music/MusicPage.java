@@ -169,6 +169,10 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (onlineMode) {
+                    searchGeneration.incrementAndGet();
+                    onlineLoading = false;
+                }
                 if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
                 pendingSearch = () -> {
                     if (!onlineMode) render();
@@ -442,6 +446,10 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     }
 
     private void setOnlineMode(boolean online) {
+        if (!online) {
+            searchGeneration.incrementAndGet();
+            onlineLoading = false;
+        }
         onlineMode = online;
         Widgets.styleFilterChip(localChip, !online);
         Widgets.styleFilterChip(onlineChip, online);
@@ -1183,64 +1191,155 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private void runOnlineSearch() {
         String q = query();
         if (q.isEmpty()) {
+            searchGeneration.incrementAndGet();
+            onlineLoading = false;
             onlineResults = new ArrayList<>();
             render();
             return;
         }
         final int generation = searchGeneration.incrementAndGet();
+        final MusicV3.SearchSession session = new MusicV3.SearchSession(
+                generation, System.currentTimeMillis());
         onlineLoading = true;
+        onlineResults = new ArrayList<>();
         render();
         List<MusicSource> enabled = new ArrayList<>();
-        for (MusicSource s : sources) {
-            if (s.enabled) enabled.add(s);
+        for (MusicSource source : sources) {
+            if (source.enabled) enabled.add(source);
         }
-        final List<MusicTrack> collected = Collections.synchronizedList(new ArrayList<>());
-        final AtomicInteger remaining = new AtomicInteger(enabled.size());
         if (enabled.isEmpty()) {
             onlineLoading = false;
             render();
             return;
         }
+        final List<MusicTrack> collected =
+                Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger remaining = new AtomicInteger(enabled.size());
         for (MusicSource source : enabled) {
             onlineExecutor.execute(() -> {
+                List<MusicTrack> found = new ArrayList<>();
                 try {
-                    MusicSourceParser.SearchResult result =
-                            MusicProvider.search(source, q, 1);
-                    collected.addAll(result.tracks);
+                    found = MusicProvider.search(source, q, 1).tracks;
                 } catch (Exception ignored) {
                 }
-                if (remaining.decrementAndGet() == 0) {
-                    App.onMain(() -> {
-                        if (generation != searchGeneration.get() || !onlineMode) return;
-                        onlineLoading = false;
-                        onlineResults = new ArrayList<>(collected);
-                        render();
-                    });
-                } else {
-                    App.onMain(() -> {
-                        if (generation != searchGeneration.get() || !onlineMode) return;
-                        onlineResults = new ArrayList<>(collected);
-                        if (!onlineResults.isEmpty()) {
-                            onlineLoading = false;
-                            render();
-                        }
-                    });
+                boolean last = remaining.decrementAndGet() == 0;
+                if (!session.accept(generation, System.currentTimeMillis())) {
+                    return;
                 }
+                collected.addAll(found);
+                App.onMain(() -> {
+                    if (!session.accept(searchGeneration.get(),
+                            System.currentTimeMillis()) || !onlineMode) {
+                        return;
+                    }
+                    onlineResults = new ArrayList<>(collected);
+                    if (last || !onlineResults.isEmpty()) {
+                        onlineLoading = false;
+                    }
+                    render();
+                });
             });
         }
         handler.postDelayed(() -> {
-            if (generation == searchGeneration.get() && onlineLoading) {
+            if (generation == searchGeneration.get()) {
                 searchGeneration.incrementAndGet();
                 onlineLoading = false;
-                render();
+                if (onlineMode) render();
             }
-        }, 10000);
+        }, MusicV3.SEARCH_DEADLINE_MS);
+    }
+
+    private void showAlternateSources(MusicTrack original) {
+        List<MusicSource> others = new ArrayList<>();
+        for (MusicSource source : sources) {
+            if (source.enabled && !source.id.equals(original.sourceId)) {
+                others.add(source);
+            }
+        }
+        if (others.isEmpty()) {
+            Widgets.toast(getContext(), "没有其他已启用音乐源");
+            return;
+        }
+        Widgets.toast(getContext(), "正在其他来源查找…");
+        final int generation = searchGeneration.incrementAndGet();
+        final MusicV3.SearchSession session = new MusicV3.SearchSession(
+                generation, System.currentTimeMillis());
+        String q = original.displayTitle();
+        final List<MusicTrack> candidates =
+                Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger remaining = new AtomicInteger(others.size());
+        for (MusicSource source : others) {
+            onlineExecutor.execute(() -> {
+                try {
+                    for (MusicTrack candidate
+                            : MusicProvider.search(source, q, 1).tracks) {
+                        if (MusicV3.classifyMatch(original, candidate)
+                                != MusicV3.MATCH_NONE) {
+                            candidates.add(candidate);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                if (remaining.decrementAndGet() != 0) return;
+                App.onMain(() -> {
+                    if (!session.accept(searchGeneration.get(),
+                            System.currentTimeMillis())) {
+                        return;
+                    }
+                    List<MusicTrack> sorted = new ArrayList<>(candidates);
+                    MusicV3.sortCandidates(original, sorted);
+                    if (sorted.size() > 20) {
+                        sorted = new ArrayList<>(sorted.subList(0, 20));
+                    }
+                    if (sorted.isEmpty()) {
+                        Widgets.toast(getContext(), "其他来源未找到同一首");
+                        return;
+                    }
+                    String[] labels = new String[sorted.size()];
+                    for (int i = 0; i < sorted.size(); i++) {
+                        MusicTrack candidate = sorted.get(i);
+                        StringBuilder label = new StringBuilder();
+                        label.append(candidate.displayTitle()).append(" · ")
+                                .append(candidate.displayArtist());
+                        if (candidate.version != null
+                                && !candidate.version.isEmpty()) {
+                            label.append(" · ").append(candidate.version);
+                        }
+                        if (candidate.durationMs > 0) {
+                            label.append(" · ").append(
+                                    MusicLogic.formatTime(candidate.durationMs));
+                        }
+                        label.append(" · ").append(sourceName(candidate.sourceId));
+                        if (MusicV3.classifyMatch(original, candidate)
+                                != MusicV3.MATCH_EXACT) {
+                            label.append(" · 需确认版本");
+                        }
+                        labels[i] = label.toString();
+                    }
+                    final List<MusicTrack> choices = sorted;
+                    GlassDialog.menu(getContext(), "换个来源（仅本次播放）",
+                            labels, which -> {
+                                MusicTrack chosen = choices.get(which);
+                                List<MusicTrack> single = new ArrayList<>();
+                                single.add(chosen);
+                                playFromList(single, 0);
+                            });
+                });
+            });
+        }
+        handler.postDelayed(() -> {
+            if (generation == searchGeneration.get()
+                    && remaining.get() > 0) {
+                searchGeneration.incrementAndGet();
+                Widgets.toast(getContext(), "查找超时，未切换来源");
+            }
+        }, MusicV3.SEARCH_DEADLINE_MS);
     }
 
     private void showTrackMenu(MusicTrack track, List<MusicTrack> contextList) {
         boolean liked = track.likedAt > 0;
         String[] items = {"下一首播放", "加入队尾", liked ? "取消喜欢" : "喜欢",
-                "加入歌单", "文件信息", "移出曲库"};
+                "加入歌单", "换个来源", "文件信息", "移出曲库"};
         GlassDialog.menu(getContext(), track.displayTitle(), items, which -> {
             switch (which) {
                 case 0:
@@ -1258,7 +1357,10 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 case 3:
                     choosePlaylist(track);
                     break;
-                case 4: {
+                case 4:
+                    showAlternateSources(track);
+                    break;
+                case 5: {
                     String info = track.displayTitle() + "\n" + track.displayArtist()
                             + (track.album == null || track.album.isEmpty()
                                     ? "" : "\n" + track.album)
@@ -1269,7 +1371,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     GlassDialog.info(getContext(), "文件信息", info);
                     break;
                 }
-                case 5:
+                case 6:
                     GlassDialog.confirmDanger(getContext(), "移出曲库",
                             "移出「" + track.displayTitle()
                                     + "」？只移除应用索引，不删除原文件。",
