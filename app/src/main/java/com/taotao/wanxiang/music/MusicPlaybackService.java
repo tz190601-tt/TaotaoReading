@@ -1030,19 +1030,9 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
     }
 
-    static boolean isHlsUri(String uri) {
-        if (uri == null) return false;
-        String u = uri.toLowerCase(java.util.Locale.ROOT);
-        int q = u.indexOf('?');
-        if (q >= 0) u = u.substring(0, q);
-        int h = u.indexOf('#');
-        if (h >= 0) u = u.substring(0, h);
-        return u.endsWith(".m3u8");
-    }
-
     private static MediaSource mediaSourceFor(DataSource.Factory factory,
                                               MediaItem item, String uri) {
-        if (isHlsUri(uri)) {
+        if (MusicLogic.isHlsUri(uri)) {
             return new HlsMediaSource.Factory(factory).createMediaSource(item);
         }
         return new ProgressiveMediaSource.Factory(factory)

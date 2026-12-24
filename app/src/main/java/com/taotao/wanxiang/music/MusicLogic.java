@@ -53,6 +53,16 @@ public final class MusicLogic {
         return url != null && url.trim().toLowerCase(Locale.ROOT).startsWith("https://");
     }
 
+    public static boolean isHlsUri(String uri) {
+        if (uri == null) return false;
+        String u = uri.toLowerCase(Locale.ROOT);
+        int q = u.indexOf('?');
+        if (q >= 0) u = u.substring(0, q);
+        int h = u.indexOf('#');
+        if (h >= 0) u = u.substring(0, h);
+        return u.endsWith(".m3u8");
+    }
+
     public static boolean hostAllowed(String url, String baseUrl, List<String> mediaHosts) {
         if (!isHttps(url)) return false;
         String trimmed = url.trim();

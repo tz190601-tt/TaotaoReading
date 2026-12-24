@@ -44,11 +44,11 @@ public class PolishV2370Test {
         check("live version not auto replace",
                 !MusicV3.mayAutoReplace(track("Alive", "Singer", ""),
                         track("Alive Live", "Singer", "Live")));
-        check("hls suffix", MusicPlaybackService.isHlsUri(
+        check("hls suffix", MusicLogic.isHlsUri(
                 "https://cdn.example.com/a/b.m3u8?token=x"));
-        check("mp3 not hls", !MusicPlaybackService.isHlsUri(
+        check("mp3 not hls", !MusicLogic.isHlsUri(
                 "https://cdn.example.com/a/b.mp3?next=.m3u8"));
-        check("null not hls", !MusicPlaybackService.isHlsUri(null));
+        check("null not hls", !MusicLogic.isHlsUri(null));
 
         AggregateImporter.Preview preview = AggregateImporter.preview(
                 "{\"taotaoAggregate\":1,\"bookSources\":[{}]}");
