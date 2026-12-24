@@ -140,10 +140,10 @@ public final class AggregateV2368Test {
 
         String gradle = read("app/build.gradle");
         String manifest = read("app/src/main/AndroidManifest.xml");
-        check("versionCode 127", gradle.contains("versionCode = 127"));
-        check("versionName 2.3.71", gradle.contains("versionName = \"2.3.71\""));
-        check("manifest 127 2.3.71", manifest.contains("android:versionCode=\"127\"")
-                && manifest.contains("android:versionName=\"2.3.71\""));
+        check("versionCode 128", gradle.contains("versionCode = 128"));
+        check("versionName 2.3.72", gradle.contains("versionName = \"2.3.72\""));
+        check("manifest 128 2.3.72", manifest.contains("android:versionCode=\"128\"")
+                && manifest.contains("android:versionName=\"2.3.72\""));
 
         if (failures > 0) {
             System.out.println(failures + " failures");

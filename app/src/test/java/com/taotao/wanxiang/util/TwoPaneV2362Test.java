@@ -116,20 +116,20 @@ public final class TwoPaneV2362Test {
                 && videoDetail.contains("WideContent")
                 && player.contains("WideContent"));
         String gradle = read("app/build.gradle");
-        check("versionCode 127", gradle.contains("versionCode = 127"));
-        check("versionName 2.3.71",
-                gradle.contains("versionName = \"2.3.71\""));
-        check("manifest 127 2.3.71",
-                manifest.contains("android:versionCode=\"127\"")
+        check("versionCode 128", gradle.contains("versionCode = 128"));
+        check("versionName 2.3.72",
+                gradle.contains("versionName = \"2.3.72\""));
+        check("manifest 128 2.3.72",
+                manifest.contains("android:versionCode=\"128\"")
                         && manifest.contains(
-                                "android:versionName=\"2.3.71\""));
+                                "android:versionName=\"2.3.72\""));
         String readme = read("../README.md");
         check("readme version",
-                readme.contains("`2.3.71`（versionCode 127）"));
-        check("readme recent three", readme.contains("- v2.3.71：")
+                readme.contains("`2.3.72`（versionCode 128）"));
+        check("readme recent three", readme.contains("- v2.3.72：")
+                && readme.contains("- v2.3.71：")
                 && readme.contains("- v2.3.70：")
-                && readme.contains("- v2.3.69：")
-                && !readme.contains("- v2.3.68："));
+                && !readme.contains("- v2.3.69："));
         String changelog = read("../CHANGELOG.md");
         check("changelog head",
                 changelog.contains("## v2.3.67（versionCode 123）"));
