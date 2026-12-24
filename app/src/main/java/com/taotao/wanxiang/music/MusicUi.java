@@ -391,17 +391,24 @@ public final class MusicUi {
 
     public static ImageView iconButton(Context ctx, int icon, String description, int sizeDp) {
         ImageView view = new ImageView(ctx);
-        view.setImageDrawable(Icons.of(ctx, icon, Design.textPrimary, 22));
+        view.setImageDrawable(Icons.of(ctx, icon, Design.textPrimary, sizeDp > 48 ? 28 : 22));
         view.setContentDescription(description);
         view.setClickable(true);
         view.setFocusable(true);
         int size = Dimen.dp(ctx, Math.max(48, sizeDp));
         view.setLayoutParams(new LinearLayout.LayoutParams(size, size));
-        int pad = Dimen.dp(ctx, (Math.max(48, sizeDp) - 22) / 2);
-        view.setPadding(pad, pad, pad, pad);
-        view.setBackground(Widgets.pressBg(ctx, android.graphics.Color.TRANSPARENT,
-                Design.RADIUS_BUTTON));
+        view.setScaleType(ImageView.ScaleType.CENTER);
+        view.setBackground(controlBackground(false));
         return view;
+    }
+
+    static android.graphics.drawable.RippleDrawable controlBackground(boolean primary) {
+        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(primary ? Design.accent : android.graphics.Color.WHITE);
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Design.dark ? 0x33FFFFFF : 0x20102040),
+                primary ? circle : null, primary ? null : circle);
     }
 
     public static int averageColor(Bitmap bitmap, int fallback) {

@@ -317,7 +317,7 @@ public class GlassTabBar extends FrameLayout {
         refreshThemeColors();
 
         if (getWidth() > 0) {
-            computeGeometry();
+            computeGeometry(getWidth());
             snapIndicatorToSelected();
         }
     }
@@ -409,6 +409,7 @@ public class GlassTabBar extends FrameLayout {
         int selected = GlassHelper.tabSelectedColor != 0
                 ? GlassHelper.tabSelectedColor
                 : (darkMode ? COLOR_SELECTED_DARK : COLOR_SELECTED_LIGHT);
+        indicatorDrawable.setStroke(1, (selected & 0x00FFFFFF) | 0x30000000);
         int unselected = GlassHelper.tabUnselectedColor != 0
                 ? GlassHelper.tabUnselectedColor
                 : (darkMode ? COLOR_UNSELECTED_DARK : COLOR_UNSELECTED_LIGHT);
@@ -441,6 +442,7 @@ public class GlassTabBar extends FrameLayout {
                 ? MeasureSpec.getSize(heightMeasureSpec) : dp(HEIGHT_DP);
         int childW = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY);
         int childH = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
+        computeGeometry(width);
         measureChildren(childW, childH);
         setMeasuredDimension(width, height);
     }
@@ -450,7 +452,6 @@ public class GlassTabBar extends FrameLayout {
         super.onSizeChanged(w, h, oldw, oldh);
         blurView.invalidateOutline();
         invalidateOutline();
-        computeGeometry();
         applyMaterial();
         if (!springRunning && !dragging) {
             snapIndicatorToSelected();
@@ -460,9 +461,8 @@ public class GlassTabBar extends FrameLayout {
         }
     }
 
-    private void computeGeometry() {
+    private void computeGeometry(int w) {
         int count = tabItems.length;
-        int w = getWidth();
         if (count <= 0 || w <= 0) {
             itemWidth = 0;
             indicatorWidth = 0;

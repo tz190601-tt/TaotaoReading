@@ -175,6 +175,7 @@ public final class GlassDialog {
                     capInputHeight((EditText) contentView);
                 }
                 LinearLayout.LayoutParams lp = matchWrap();
+                if (contentView instanceof android.widget.ScrollView) lp.weight = 1f;
                 if (hasHeader) lp.topMargin = Dimen.dp(ctx, 10);
                 if (contentView.getParent() instanceof android.view.ViewGroup) {
                     ((android.view.ViewGroup) contentView.getParent()).removeView(contentView);
@@ -217,6 +218,7 @@ public final class GlassDialog {
                 listLp.leftMargin = -padH;
                 listLp.rightMargin = -padH;
                 listLp.topMargin = Dimen.dp(ctx, hasHeader ? 10 : 2);
+                listLp.weight = 1f;
                 card.addView(listScroll, listLp);
             }
 
@@ -261,6 +263,7 @@ public final class GlassDialog {
                         Math.min(Math.round(screenW * 0.88f), Dimen.dp(ctx, 360)),
                         FrameLayout.LayoutParams.WRAP_CONTENT);
                 plp.gravity = Gravity.CENTER;
+                plp.topMargin = plp.bottomMargin = Dimen.dp(ctx, 36);
             }
             handle.panelLayoutParams = plp;
             return handle;

@@ -3,6 +3,7 @@ package com.taotao.wanxiang.music;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 
 import com.taotao.wanxiang.data.DbHelper;
@@ -13,6 +14,7 @@ import java.util.List;
 public class MusicDao {
 
     private final DbHelper helper;
+    private QueueSnapshot savedQueue;
 
     public MusicDao(Context context) {
         helper = DbHelper.shared(context);
@@ -513,80 +515,88 @@ public class MusicDao {
         db.update("music_playlists", v, "id=?", new String[]{String.valueOf(playlistId)});
     }
 
-    public synchronized boolean saveQueue(List<Long> trackIds, int currentIndex,
-                                          long positionMs, int mode, long generation) {
+    synchronized void saveQueue(List<Long> trackIds, int currentIndex,
+                                long positionMs, int mode) {
         SQLiteDatabase db = db();
-        long storedGeneration = 0;
-        Cursor c = db.rawQuery("SELECT generation FROM music_playback_state WHERE id=1", null);
-        try {
-            if (c.moveToFirst()) storedGeneration = c.getLong(0);
-        } finally {
-            c.close();
-        }
-        if (generation < storedGeneration) return false;
+        QueueSnapshot order = savedQueue;
+        long generation;
         db.beginTransaction();
         try {
-            db.delete("music_queue", null, null);
-            long currentEntryId = -1;
-            for (int i = 0; i < trackIds.size(); i++) {
-                ContentValues v = new ContentValues();
-                v.put("track_id", trackIds.get(i));
-                v.put("sort_order", i);
-                long entryId = db.insert("music_queue", null, v);
-                if (i == currentIndex) currentEntryId = entryId;
+            generation = DatabaseUtils.longForQuery(db,
+                    "SELECT COALESCE((SELECT generation FROM music_playback_state WHERE id=1),0)",
+                    null);
+            if (order == null || generation != order.generation
+                    || !order.trackIds.equals(trackIds)) {
+                order = new QueueSnapshot();
+                db.delete("music_queue", null, null);
+                for (int i = 0; i < trackIds.size(); i++) {
+                    ContentValues v = new ContentValues();
+                    v.put("track_id", trackIds.get(i));
+                    v.put("sort_order", i);
+                    order.entryIds.add(db.insertOrThrow("music_queue", null, v));
+                    order.trackIds.add(trackIds.get(i));
+                }
             }
+            long currentEntryId = currentIndex >= 0 && currentIndex < order.entryIds.size()
+                    ? order.entryIds.get(currentIndex) : -1;
             ContentValues state = new ContentValues();
-            state.put("id", 1);
             state.put("current_entry_id", currentEntryId);
             state.put("position_ms", positionMs);
             state.put("mode", mode);
-            state.put("generation", generation);
+            state.put("generation", generation + 1);
             state.put("update_time", System.currentTimeMillis());
-            db.insertWithOnConflict("music_playback_state", null, state,
-                    SQLiteDatabase.CONFLICT_REPLACE);
+            if (db.update("music_playback_state", state, "id=1", null) == 0) {
+                state.put("id", 1);
+                db.insertOrThrow("music_playback_state", null, state);
+            }
             db.setTransactionSuccessful();
-            return true;
         } finally {
             db.endTransaction();
         }
+        order.generation = generation + 1;
+        savedQueue = order;
     }
 
-    public QueueSnapshot loadQueue() {
+    public synchronized QueueSnapshot loadQueue() {
         QueueSnapshot snap = new QueueSnapshot();
         SQLiteDatabase db = db();
         db.beginTransaction();
         try {
-        Cursor c = db.rawQuery("SELECT entry_id, track_id FROM music_queue"
-                + " ORDER BY sort_order, entry_id", null);
-        try {
-            while (c.moveToNext()) {
-                snap.entryIds.add(c.getLong(0));
-                snap.trackIds.add(c.getLong(1));
+            Cursor c = db.rawQuery("SELECT entry_id, track_id FROM music_queue"
+                    + " ORDER BY sort_order, entry_id", null);
+            try {
+                while (c.moveToNext()) {
+                    snap.entryIds.add(c.getLong(0));
+                    snap.trackIds.add(c.getLong(1));
+                }
+            } finally {
+                c.close();
             }
-        } finally {
-            c.close();
-        }
-        Cursor s = db.rawQuery("SELECT current_entry_id, position_ms, mode, generation"
-                + " FROM music_playback_state WHERE id=1", null);
-        try {
-            if (s.moveToFirst()) {
-                snap.currentEntryId = s.getLong(0);
-                snap.positionMs = s.getLong(1);
-                snap.mode = s.getInt(2);
-                snap.generation = s.getLong(3);
+            Cursor s = db.rawQuery("SELECT current_entry_id, position_ms, mode, generation"
+                    + " FROM music_playback_state WHERE id=1", null);
+            try {
+                if (s.moveToFirst()) {
+                    snap.currentEntryId = s.getLong(0);
+                    snap.positionMs = s.getLong(1);
+                    snap.mode = s.getInt(2);
+                    snap.generation = s.getLong(3);
+                }
+            } finally {
+                s.close();
             }
-        } finally {
-            s.close();
-        }
-        db.setTransactionSuccessful();
+            db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
+        savedQueue = new QueueSnapshot();
+        savedQueue.generation = snap.generation;
+        savedQueue.trackIds.addAll(snap.trackIds);
+        savedQueue.entryIds.addAll(snap.entryIds);
         return snap;
     }
 
-    public void clearQueue(long generation) {
-        saveQueue(new ArrayList<Long>(), -1, 0, MusicLogic.MODE_SEQUENCE, generation);
+    void clearQueue() {
+        saveQueue(new ArrayList<Long>(), -1, 0, MusicLogic.MODE_SEQUENCE);
     }
 
     public List<MusicSource> listSources() {

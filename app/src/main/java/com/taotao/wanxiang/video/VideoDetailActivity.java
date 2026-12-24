@@ -149,7 +149,7 @@ public class VideoDetailActivity extends Activity {
         contentRoot.addView(header);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setClipToPadding(false);
+        scroll.setClipToPadding(true);
         com.taotao.wanxiang.glass.blur.BlurTarget blurTarget =
                 new com.taotao.wanxiang.glass.blur.BlurTarget(this);
         blurTarget.addView(scroll, new FrameLayout.LayoutParams(
@@ -159,7 +159,7 @@ public class VideoDetailActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH,
-                Dimen.dp(this, 110));
+                Dimen.dp(this, Design.SPACE_ITEM));
         scroll.addView(body, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
@@ -318,9 +318,15 @@ public class VideoDetailActivity extends Activity {
                 Dimen.dp(this, Design.SPACE_ITEM), Dimen.dp(this, Design.SPACE_SECTION));
         root.addView(bottomBar, bottomLp);
         bottomBar.setTag("bottomBar");
+        bottomBar.addOnLayoutChangeListener((v, left, topY, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            int reserved = root.getHeight() - topY + Dimen.dp(this, Design.SPACE_SM);
+            scroll.setPadding(0, 0, 0, Math.max(0, reserved));
+        });
 
         stateView = new FrameLayout(this);
         stateView.setClickable(true);
+        stateView.setBackground(Widgets.fogBackground(this, item.name.isEmpty() ? "影视" : item.name));
         stateView.setVisibility(View.GONE);
         root.addView(stateView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -334,8 +340,6 @@ public class VideoDetailActivity extends Activity {
                 bottomInset = insets.getSystemWindowInsetBottom();
             }
             contentRoot.setPadding(0, topInset, 0, 0);
-            body.setPadding(padH, Dimen.dp(this, Design.SPACE_SM), padH,
-                    bottomInset + Dimen.dp(this, 112));
             FrameLayout.LayoutParams stateLp =
                     (FrameLayout.LayoutParams) stateView.getLayoutParams();
             stateLp.topMargin = topInset + Dimen.dp(this, 56);
@@ -394,7 +398,6 @@ public class VideoDetailActivity extends Activity {
         addTag(tags, item.year);
         addTag(tags, item.area);
         addTag(tags, item.lang);
-        addTag(tags, item.remarks);
         if (tags.isEmpty()) {
             tagRow.setVisibility(View.GONE);
             return;
@@ -694,22 +697,13 @@ public class VideoDetailActivity extends Activity {
 
     private void showError(String message) {
         stateView.removeAllViews();
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        String sub = message == null ? null : message;
+        String sub = message;
         if (sub != null && sub.startsWith("加载失败：")) sub = sub.substring(5);
         if ("加载失败".equals(sub)) sub = null;
-        box.addView(Widgets.emptyState(this, Icons.INFO, "加载失败", sub));
-        TextView retry = Widgets.primaryButton(this, "重试");
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Dimen.dp(this, Design.SPACE_ITEM);
-        retry.setLayoutParams(lp);
-        retry.setOnClickListener(v -> loadDetail());
-        box.addView(retry);
+        ScrollView box = new ScrollView(this);
+        box.addView(Widgets.emptyState(this, Icons.INFO, "加载失败", sub, "重试", v -> loadDetail()));
         stateView.addView(box, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
         stateView.setVisibility(View.VISIBLE);
     }

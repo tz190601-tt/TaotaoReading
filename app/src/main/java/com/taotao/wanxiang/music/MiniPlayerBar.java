@@ -29,6 +29,7 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
     private final ImageView playButton;
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String lastSignature;
+    private boolean keyboardOpen;
 
     public MiniPlayerBar(Context ctx) {
         super(ctx);
@@ -100,6 +101,11 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
         super.onDetachedFromWindow();
     }
 
+    public void setKeyboardOpen(boolean open) {
+        keyboardOpen = open;
+        setVisibility(!open && MusicPlayer.state().hasQueue() ? VISIBLE : GONE);
+    }
+
     @Override
     public void onStateChanged() {
         MusicPlayer.State state = MusicPlayer.state();
@@ -118,7 +124,7 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
             setVisibility(GONE);
             return;
         }
-        setVisibility(VISIBLE);
+        setVisibility(keyboardOpen ? GONE : VISIBLE);
         cover.setTrack(state.current);
         title.setText(state.current.displayTitle());
         artist.setText(state.current.displayArtist());

@@ -458,9 +458,7 @@ public class MinePage extends PageView {
                     try {
                         BackupStore.Result result = BackupStore.apply(ctx, json);
                         App.onMain(() -> {
-                            Widgets.toastLong(ctx, "导入完成：新增 " + result.insert
-                                    + "，更新 " + result.update
-                                    + "，跳过 " + result.skip);
+                            Widgets.toastLong(ctx, result.summary());
                             if (ctx instanceof Activity) {
                                 ((Activity) ctx).recreate();
                             }

@@ -71,7 +71,7 @@ public final class Design {
     public static final int DIALOG_PAD_V = 20;
 
     public static int cardShadowColor() {
-        return dark ? 0x59000000 : 0x12000000;
+        return dark ? 0x26000000 : 0x0C102040;
     }
 
     private Design() {}
@@ -124,8 +124,8 @@ public final class Design {
         glassTint = p.glassTint;
 
         GlassHelper.customTint = p.glassTint;
-        GlassHelper.tabSelectedColor = p.tabSelected;
-        GlassHelper.tabUnselectedColor = p.tabUnselected;
+        GlassHelper.tabSelectedColor = p.tabSelected != 0 ? p.tabSelected : p.accent;
+        GlassHelper.tabUnselectedColor = p.tabUnselected != 0 ? p.tabUnselected : p.textSecondary;
         GlassHelper.tabIndicatorTint = p.tabIndicator;
     }
 

@@ -19,7 +19,8 @@ final class Api33Effects {
         shader.setFloatUniform("offset", 0f, 0f);
         shader.setFloatUniform("cornerRadii",
                 cornerRadiusPx, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx);
-        shader.setFloatUniform("refractionHeight", refractionHeightPx);
+        shader.setFloatUniform("refractionHeight", Math.min(refractionHeightPx,
+                Math.min(cornerRadiusPx, Math.min(width, height) * 0.5f) * 0.75f));
         shader.setFloatUniform("refractionAmount", -refractionAmountPx);
         shader.setFloatUniform("depthEffect", 0f);
         RenderEffect lens = RenderEffect.createRuntimeShaderEffect(shader, "content");

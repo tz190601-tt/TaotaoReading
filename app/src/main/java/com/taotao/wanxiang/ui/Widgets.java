@@ -98,11 +98,20 @@ public final class Widgets {
         GradientDrawable shadow = new GradientDrawable();
         shadow.setColor(Design.cardShadowColor());
         shadow.setCornerRadius(Dimen.dp(ctx, Design.RADIUS_CARD));
-        RippleDrawable top = pressBg(ctx, color, Design.RADIUS_CARD);
+        GradientDrawable face = roundedBg(color, Design.RADIUS_CARD, ctx);
+        if (android.graphics.Color.alpha(color) < 255) {
+            face.setOrientation(GradientDrawable.Orientation.TL_BR);
+            face.setColors(new int[]{color, (color & 0x00FFFFFF)
+                    | ((android.graphics.Color.alpha(color) * 3 / 4) << 24), color});
+            face.setStroke(Math.max(1, Dimen.dp(ctx, 0.5f)),
+                    Design.dark ? 0x36FFFFFF : 0xBBFFFFFF);
+        }
+        RippleDrawable top = new RippleDrawable(ColorStateList.valueOf(
+                Design.dark ? 0x33FFFFFF : 0x1A000000), face, null);
         android.graphics.drawable.LayerDrawable ld =
                 new android.graphics.drawable.LayerDrawable(
                         new android.graphics.drawable.Drawable[]{shadow, top});
-        ld.setLayerInset(1, Dimen.dp(ctx, 1), 0, Dimen.dp(ctx, 1), Dimen.dp(ctx, 3));
+        ld.setLayerInset(1, 0, 0, 0, Dimen.dp(ctx, 1));
         return ld;
     }
 
@@ -160,7 +169,7 @@ public final class Widgets {
     }
 
     public static int translucentSurface() {
-        return android.graphics.Color.argb(Design.dark ? 0xD9 : 0xB8,
+        return android.graphics.Color.argb(Design.dark ? 0xBC : 0x98,
                 android.graphics.Color.red(Design.surface),
                 android.graphics.Color.green(Design.surface),
                 android.graphics.Color.blue(Design.surface));
@@ -340,8 +349,12 @@ public final class Widgets {
         return sw;
     }
 
+    public static int onAccentColor() {
+        return android.graphics.Color.luminance(Design.accent) > 0.2f ? 0xFF101820 : 0xFFFFFFFF;
+    }
+
     public static TextView primaryButton(Context ctx, String label) {
-        TextView b = text(ctx, label, Design.TEXT_BODY, 0xFFFFFFFF, true);
+        TextView b = text(ctx, label, Design.TEXT_BODY, onAccentColor(), true);
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true);
         b.setEllipsize(android.text.TextUtils.TruncateAt.END);

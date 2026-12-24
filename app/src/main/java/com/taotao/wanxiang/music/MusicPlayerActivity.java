@@ -295,19 +295,20 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
             MusicPlayer.setMode(this, next);
             Widgets.toast(this, MODE_LABELS[next]);
         });
-        controls.addView(modeButton);
+        controls.addView(modeButton, new LinearLayout.LayoutParams(0, Dimen.dp(this, 56), 1f));
         ImageView prev = MusicUi.iconButton(this, Icons.PREV, "上一首", 64);
         prev.setOnClickListener(v -> MusicPlayer.previous(this));
-        controls.addView(prev);
-        playButton = MusicUi.iconButton(this, Icons.PLAY, "播放", 80);
+        controls.addView(prev, new LinearLayout.LayoutParams(0, Dimen.dp(this, 56), 1f));
+        playButton = MusicUi.iconButton(this, Icons.PLAY, "播放", 64);
+        playButton.setBackground(MusicUi.controlBackground(true));
         playButton.setOnClickListener(v -> MusicPlayer.toggle(this));
         controls.addView(playButton);
         ImageView next = MusicUi.iconButton(this, Icons.NEXT, "下一首", 64);
         next.setOnClickListener(v -> MusicPlayer.next(this));
-        controls.addView(next);
+        controls.addView(next, new LinearLayout.LayoutParams(0, Dimen.dp(this, 56), 1f));
         likeButton = MusicUi.iconButton(this, Icons.HEART, "喜欢", 56);
         likeButton.setOnClickListener(v -> toggleLike());
-        controls.addView(likeButton);
+        controls.addView(likeButton, new LinearLayout.LayoutParams(0, Dimen.dp(this, 56), 1f));
 
         LinearLayout extras = new LinearLayout(this);
         extras.setOrientation(LinearLayout.HORIZONTAL);
@@ -796,7 +797,8 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         likeButton.setImageDrawable(Icons.of(this, Icons.HEART,
                 current.likedAt > 0 ? Design.accent : Design.textSecondary, 28));
         playButton.setImageDrawable(Icons.of(this,
-                state.playing ? Icons.PAUSE : Icons.PLAY, Design.textPrimary, 44));
+                state.playing ? Icons.PAUSE : Icons.PLAY,
+                Widgets.onAccentColor(), 36));
         playButton.setContentDescription(state.playing ? "暂停" : "播放");
         int modeIcon = state.mode == MusicLogic.MODE_SHUFFLE ? Icons.SHUFFLE : Icons.REPEAT;
         modeButton.setImageDrawable(Icons.of(this, modeIcon,

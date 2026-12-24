@@ -52,7 +52,9 @@ import com.taotao.wanxiang.video.GuardedHttpDataSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.Collections;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 public class MusicPlaybackService extends MediaBrowserService {
 
@@ -134,7 +136,8 @@ public class MusicPlaybackService extends MediaBrowserService {
     private final MusicLogic.QueueState queue = new MusicLogic.QueueState();
     private final List<MusicTrack> queueTracks = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final AtomicLong saveGeneration = new AtomicLong(0);
+    private static final Executor QUEUE_IO = Executors.newSingleThreadExecutor();
+    private List<Long> queueOrder = Collections.emptyList();
     private long ownershipGeneration;
     private boolean userPaused;
     private boolean restored;
@@ -713,37 +716,42 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void restoreSnapshot() {
         restored = true;
-        App.io().execute(() -> {
+        final long request = queueGeneration;
+        QUEUE_IO.execute(() -> {
             MusicDao.QueueSnapshot snap = dao.loadQueue();
             if (snap.trackIds.isEmpty()) return;
-            List<MusicTrack> tracks = new ArrayList<>();
-            List<Long> ids = new ArrayList<>();
-            List<Long> entries = new ArrayList<>();
-            int index = 0;
-            for (int i = 0; i < snap.trackIds.size(); i++) {
-                MusicTrack t = dao.trackById(snap.trackIds.get(i));
-                if (t == null) continue;
-                if (i < snap.entryIds.size()
-                        && snap.entryIds.get(i) == snap.currentEntryId) {
-                    index = tracks.size();
-                }
-                tracks.add(t);
-                ids.add(t.id);
-                entries.add(i < snap.entryIds.size() ? snap.entryIds.get(i) : -1L);
+            App.io().execute(() -> restoreTracks(snap, request));
+        });
+    }
+
+    private void restoreTracks(MusicDao.QueueSnapshot snap, long request) {
+        List<MusicTrack> tracks = new ArrayList<>();
+        List<Long> ids = new ArrayList<>();
+        List<Long> entries = new ArrayList<>();
+        int index = 0;
+        for (int i = 0; i < snap.trackIds.size(); i++) {
+            MusicTrack t = dao.trackById(snap.trackIds.get(i));
+            if (t == null) continue;
+            if (i < snap.entryIds.size()
+                    && snap.entryIds.get(i) == snap.currentEntryId) {
+                index = tracks.size();
             }
-            if (tracks.isEmpty()) return;
-            final int startIndex = index;
-            App.onMain(() -> {
-                if (destroyed || !queueTracks.isEmpty()) return;
-                queueTracks.clear();
-                queueTracks.addAll(tracks);
-                queue.setQueue(entries, ids, startIndex);
-                queue.mode = snap.mode;
-                saveGeneration.set(Math.max(saveGeneration.get(), snap.generation));
-                userPaused = true;
-                prepareCurrent(snap.positionMs, false);
-                syncState();
-            });
+            tracks.add(t);
+            ids.add(t.id);
+            entries.add(i < snap.entryIds.size() ? snap.entryIds.get(i) : -1L);
+        }
+        if (tracks.isEmpty()) return;
+        final int startIndex = index;
+        App.onMain(() -> {
+            if (destroyed || request != queueGeneration || !queueTracks.isEmpty()) return;
+            queueTracks.clear();
+            queueTracks.addAll(tracks);
+            queue.setQueue(entries, ids, startIndex);
+            queue.mode = snap.mode;
+            userPaused = true;
+            prepareCurrent(entries.get(startIndex) == snap.currentEntryId
+                    ? snap.positionMs : 0, false);
+            syncState();
         });
     }
 
@@ -795,11 +803,12 @@ public class MusicPlaybackService extends MediaBrowserService {
             setQueueAndPlay(ids, 0);
             return;
         }
+        final long request = queueGeneration;
         App.io().execute(() -> {
             MusicTrack track = dao.trackById(trackId);
             if (track == null) return;
             App.onMain(() -> {
-                if (destroyed) return;
+                if (destroyed || request != queueGeneration) return;
                 if (queueTracks.isEmpty()) {
                     List<Long> ids = new ArrayList<>();
                     ids.add(trackId);
@@ -859,8 +868,8 @@ public class MusicPlaybackService extends MediaBrowserService {
                 state.playing = false;
                 state.positionMs = 0;
                 state.durationMs = 0;
-                final long gen = saveGeneration.incrementAndGet();
-                App.io().execute(() -> dao.clearQueue(gen));
+                queueGeneration++;
+                clearSavedQueue();
                 syncState();
                 updateNotification();
                 return;
@@ -1148,8 +1157,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         state.sleepRemainingMs = -1;
         state.sleepAtTrackEnd = false;
         AudioOwnership.release(AudioOwnership.OWNER_MUSIC);
-        final long gen = saveGeneration.incrementAndGet();
-        App.io().execute(() -> dao.clearQueue(gen));
+        clearSavedQueue();
         MusicPlayer.notifyChanged();
         stopForeground(true);
         foregroundStarted = false;
@@ -1481,15 +1489,20 @@ public class MusicPlaybackService extends MediaBrowserService {
         saveState(-1);
     }
 
+    private void clearSavedQueue() {
+        queueOrder = Collections.emptyList();
+        QUEUE_IO.execute(dao::clearQueue);
+    }
+
     private void saveState(long positionOverrideMs) {
         if (queueTracks.isEmpty()) return;
-        final List<Long> ids = new ArrayList<>(queue.trackIds);
+        if (!queueOrder.equals(queue.trackIds)) queueOrder = new ArrayList<>(queue.trackIds);
+        final List<Long> ids = queueOrder;
         final int index = queue.currentIndex;
         final long pos = positionOverrideMs >= 0 ? positionOverrideMs
                 : (player == null ? 0 : Math.max(0, player.getCurrentPosition()));
         final int mode = queue.mode;
-        final long gen = saveGeneration.incrementAndGet();
-        App.io().execute(() -> dao.saveQueue(ids, index, pos, mode, gen));
+        QUEUE_IO.execute(() -> dao.saveQueue(ids, index, pos, mode));
     }
 
     private void syncState() {

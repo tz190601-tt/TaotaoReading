@@ -68,8 +68,8 @@ public final class GlassShaders {
             "    sd = min(sd, 0.0);\n" +
             "    \n" +
             "    float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;\n" +
-            "    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));\n" +
-            "    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * normalize(centeredCoord));\n" +
+            "    float2 radial = centeredCoord / max(length(centeredCoord), 0.001);\n" +
+            "    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, radius) + depthEffect * radial);\n" +
             "    \n" +
             "    float2 refractedCoord = coord + d * grad;\n" +
             "    return content.eval(refractedCoord);\n" +
@@ -90,11 +90,13 @@ public final class GlassShaders {
             "    float2 centeredCoord = coord - halfSize;\n" +
             "    float radius = radiusAt(centeredCoord, cornerRadii);\n" +
             "    \n" +
-            "    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));\n" +
-            "    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);\n" +
+            "    float inset = -sdRoundedRect(centeredCoord, halfSize, radius);\n" +
+            "    float rim = 1.0 - smoothstep(0.0, max(1.0, radius * 0.32), inset);\n" +
+            "    float2 grad = gradSdRoundedRect(centeredCoord, halfSize, radius);\n" +
             "    float2 normal = float2(cos(angle), sin(angle));\n" +
             "    float d = dot(grad, normal);\n" +
             "    float intensity = floorLevel + (1.0 - floorLevel) * pow(abs(d), falloff);\n" +
-            "    return color * intensity;\n" +
+            "    float light = mix(floorLevel * 0.55, intensity, rim * rim);\n" +
+            "    return half4(color.rgb * color.a, color.a) * light;\n" +
             "}";
 }

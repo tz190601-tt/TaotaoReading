@@ -162,6 +162,26 @@ public final class BackupStore {
         public int update;
         public int skip;
         public int settings;
+        private final List<String> unsaved = new ArrayList<>();
+
+        void recordSettings(String name, java.util.function.IntSupplier write) {
+            try {
+                int count = write.getAsInt();
+                if (count >= 0) {
+                    settings += count;
+                    return;
+                }
+            } catch (RuntimeException ignored) {
+            }
+            unsaved.add(name);
+        }
+
+        public String summary() {
+            if (!unsaved.isEmpty()) {
+                return "数据已导入，以下内容未确认保存：" + String.join("、", unsaved);
+            }
+            return "导入完成：新增 " + insert + "，更新 " + update + "，跳过 " + skip;
+        }
     }
 
     public static Result apply(Context ctx, String json) {
@@ -247,17 +267,18 @@ public final class BackupStore {
             d.endTransaction();
         }
         Map<String, Object> settings = Json.asObject(doc.get("settings"));
-        result.settings += applyPrefs(Prefs.sp(ctx),
-                Json.asObject(settings.get("main")));
-        result.settings += applyPrefs(ctx.getSharedPreferences("reader_settings",
-                Context.MODE_PRIVATE), Json.asObject(settings.get("reader")));
+        result.recordSettings("应用设置", () -> applyPrefs(Prefs.sp(ctx),
+                Json.asObject(settings.get("main"))));
+        result.recordSettings("阅读设置", () -> applyPrefs(ctx.getSharedPreferences(
+                "reader_settings", Context.MODE_PRIVATE), Json.asObject(settings.get("reader"))));
         Map<String, Object> groups = Json.asObject(doc.get("shelf_groups"));
         if (!groups.isEmpty()) {
-            String current = Prefs.getString(ctx, BackupLogic.SHELF_GROUPS_KEY, "");
-            String merged = BackupLogic.mergeShelfGroups(current, groups, bookIds);
-            if (!merged.equals(current)) {
-                Prefs.putStringSync(ctx, BackupLogic.SHELF_GROUPS_KEY, merged);
-            }
+            result.recordSettings("书架分组", () -> {
+                String current = Prefs.getString(ctx, BackupLogic.SHELF_GROUPS_KEY, "");
+                String merged = BackupLogic.mergeShelfGroups(current, groups, bookIds);
+                if (merged.equals(current)) return 0;
+                return Prefs.putStringSync(ctx, BackupLogic.SHELF_GROUPS_KEY, merged) ? 1 : -1;
+            });
         }
         return result;
     }
@@ -318,8 +339,8 @@ public final class BackupStore {
         return values;
     }
 
-    private static int applyPrefs(SharedPreferences sp,
-                                  Map<String, Object> encoded) {
+    static int applyPrefs(SharedPreferences sp, Map<String, Object> encoded) {
+        if (encoded.isEmpty()) return 0;
         SharedPreferences.Editor editor = sp.edit();
         int count = 0;
         for (Map.Entry<String, Object> e : encoded.entrySet()) {
@@ -360,8 +381,7 @@ public final class BackupStore {
                 count++;
             }
         }
-        editor.commit();
-        return count;
+        return count == 0 || editor.commit() ? count : -1;
     }
 
     public static final class Snapshot {

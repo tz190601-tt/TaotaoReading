@@ -498,10 +498,14 @@ public class BookshelfPage extends PageView {
             if (chip.getParent() instanceof ViewGroup) {
                 ((ViewGroup) chip.getParent()).removeView(chip);
             }
-            int w = Dimen.dp(ctx, Math.min(160,
-                    26 + chip.getText().length() * 13));
+            if (box == filterBox) {
+                int inset = Dimen.dp(ctx, 8);
+                chip.setPadding(inset, chip.getPaddingTop(), inset, chip.getPaddingBottom());
+            }
+            chip.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+            int w = chip.getMeasuredWidth();
             int gap = row == null || row.getChildCount() == 0
-                    ? 0 : Dimen.dp(ctx, Design.SPACE_SM);
+                    ? 0 : Dimen.dp(ctx, box == filterBox ? 6 : Design.SPACE_SM);
             if (row == null || used + gap + w > available) {
                 row = new LinearLayout(ctx);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -549,6 +553,7 @@ public class BookshelfPage extends PageView {
                             shelfSort = which;
                             Prefs.putInt(getContext(), "shelf_sort", shelfSort);
                             if (sortChip != null) sortChip.setText(sortLabel());
+                            layoutChips(filterBox, filterChipList);
                             refreshFilterChips();
                             applyFilter();
                         })

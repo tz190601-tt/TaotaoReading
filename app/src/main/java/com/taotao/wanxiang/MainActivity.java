@@ -341,13 +341,7 @@ public class MainActivity extends Activity {
             boolean keyboardOpen = ime > bottom;
             tabBar.setVisibility(keyboardOpen ? View.GONE : View.VISIBLE);
             refreshBadges();
-            if (miniPlayerBar != null) {
-                if (keyboardOpen) {
-                    miniPlayerBar.setVisibility(View.GONE);
-                } else {
-                    miniPlayerBar.onStateChanged();
-                }
-            }
+            if (miniPlayerBar != null) miniPlayerBar.setKeyboardOpen(keyboardOpen);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tabBar.getLayoutParams();
             int wantBottom = Dimen.dp(this, Design.SPACE_ITEM) + bottom;
             if (lp.bottomMargin != wantBottom) {
@@ -500,9 +494,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateBottomSpace(int tabReserve) {
-        if (miniPlayerBar != null && imeBottomInset > navBottomInset) {
-            miniPlayerBar.setVisibility(View.GONE);
-        }
+        if (miniPlayerBar != null) miniPlayerBar.setKeyboardOpen(imeBottomInset > navBottomInset);
         int extra = miniPlayerBar != null
                 && miniPlayerBar.getVisibility() == View.VISIBLE
                 ? Dimen.dp(this, MiniPlayerBar.HEIGHT_DP + Design.SPACE_SM) : 0;
