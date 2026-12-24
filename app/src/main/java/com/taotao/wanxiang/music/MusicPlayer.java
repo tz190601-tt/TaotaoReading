@@ -94,10 +94,16 @@ public final class MusicPlayer {
 
     public static void playTracks(Context ctx, List<MusicTrack> tracks, int startIndex) {
         List<Long> ids = new ArrayList<>();
-        for (MusicTrack t : tracks) {
-            if (t.id > 0) ids.add(t.id);
+        int index = 0;
+        for (int i = 0; i < tracks.size(); i++) {
+            MusicTrack t = tracks.get(i);
+            if (t.id > 0) {
+                if (i == startIndex) index = ids.size();
+                ids.add(t.id);
+            }
         }
-        int index = Math.max(0, Math.min(startIndex, ids.size() - 1));
+        if (ids.isEmpty()) return;
+        index = Math.max(0, Math.min(index, ids.size() - 1));
         playQueue(ctx, ids, index);
     }
 

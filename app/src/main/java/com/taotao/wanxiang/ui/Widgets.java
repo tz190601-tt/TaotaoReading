@@ -350,7 +350,15 @@ public final class Widgets {
     }
 
     public static int onAccentColor() {
-        return android.graphics.Color.luminance(Design.accent) > 0.2f ? 0xFF101820 : 0xFFFFFFFF;
+        int c = Design.accent;
+        double r = android.graphics.Color.red(c) / 255.0;
+        double g = android.graphics.Color.green(c) / 255.0;
+        double b = android.graphics.Color.blue(c) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        double luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        return luminance > 0.2 ? 0xFF101820 : 0xFFFFFFFF;
     }
 
     public static TextView primaryButton(Context ctx, String label) {
@@ -434,7 +442,7 @@ public final class Widgets {
                                           String actionLabel, View.OnClickListener action) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setGravity(Gravity.CENTER);
         int pad = Dimen.dp(ctx, 32);
         box.setPadding(pad, Dimen.dp(ctx, 40), pad, Dimen.dp(ctx, 24));
 

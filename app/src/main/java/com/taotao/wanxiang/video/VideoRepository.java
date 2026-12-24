@@ -95,16 +95,15 @@ public class VideoRepository {
                 ? "涛涛万象聚合源" : name.trim();
         long configId = -1;
         for (VideoConfig config : dao.listConfigs()) {
-            if ("aggregate".equals(config.source)
-                    && configName.equals(config.name)) {
+            if ("aggregate".equals(config.source)) {
                 configId = config.id;
                 break;
             }
         }
         try {
             if (configId > 0) {
-                dao.replaceConfigSites(configId, parsed.sites);
-                dao.updateConfigRaw(configId, json, parsed.parses);
+                dao.upsertConfigSites(configId, parsed.sites);
+                dao.updateConfigRaw(configId, configName, json, parsed.parses);
             } else {
                 configId = dao.insertConfigWithSites(
                         configName, "aggregate", json, parsed.parses, parsed.sites);

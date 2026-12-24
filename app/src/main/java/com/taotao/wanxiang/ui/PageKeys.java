@@ -50,6 +50,6 @@ public final class PageKeys {
         if (isValid(explicitKey)) return explicitKey;
         if (isValid(restoredKey)) return restoredKey;
         if (isValid(startPageKey)) return startPageKey;
-        return BOOKS;
+        return HOME;
     }
 }

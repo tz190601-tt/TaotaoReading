@@ -433,7 +433,7 @@ public final class MusicV3 {
         Set<String> tags = new HashSet<>();
         for (String[] group : VERSION_TAGS) {
             for (int i = 1; i < group.length; i++) {
-                if (combined.contains(group[i])) {
+                if (containsTag(combined, group[i])) {
                     tags.add(group[0]);
                     break;
                 }
@@ -442,11 +442,62 @@ public final class MusicV3 {
         return tags;
     }
 
+    static boolean isAsciiWord(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 'a' || c > 'z') return false;
+        }
+        return !s.isEmpty();
+    }
+
+    static boolean containsTag(String text, String tag) {
+        if (!isAsciiWord(tag)) return text.contains(tag);
+        int from = 0;
+        while (true) {
+            int at = text.indexOf(tag, from);
+            if (at < 0) return false;
+            boolean leftOk = at == 0 || !isAsciiLetter(text.charAt(at - 1));
+            int end = at + tag.length();
+            boolean rightOk = end >= text.length()
+                    || !isAsciiLetter(text.charAt(end));
+            if (leftOk && rightOk) return true;
+            from = at + 1;
+        }
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    static String stripTag(String text, String tag) {
+        if (!isAsciiWord(tag)) return text.replace(tag, " ");
+        StringBuilder sb = new StringBuilder();
+        int from = 0;
+        while (true) {
+            int at = text.indexOf(tag, from);
+            if (at < 0) {
+                sb.append(text.substring(from));
+                return sb.toString();
+            }
+            boolean leftOk = at == 0 || !isAsciiLetter(text.charAt(at - 1));
+            int end = at + tag.length();
+            boolean rightOk = end >= text.length()
+                    || !isAsciiLetter(text.charAt(end));
+            if (leftOk && rightOk) {
+                sb.append(text, from, at).append(' ');
+                from = end;
+            } else {
+                sb.append(text, from, at + 1);
+                from = at + 1;
+            }
+        }
+    }
+
     public static String coreTitle(String title, String version) {
         String s = ChineseConvert.t2s(SearchText.normalize(title == null ? "" : title));
         for (String[] group : VERSION_TAGS) {
             for (int i = 1; i < group.length; i++) {
-                s = s.replace(group[i], " ");
+                s = stripTag(s, group[i]);
             }
         }
         if (version != null && !version.trim().isEmpty()) {

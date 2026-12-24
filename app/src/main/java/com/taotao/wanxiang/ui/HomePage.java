@@ -484,7 +484,7 @@ public class HomePage extends PageView {
             row.addView(video, lp);
         }
         if (typeFilter < 0 || typeFilter == HomeLogic.TYPE_MUSIC) {
-            TextView music = Widgets.ghostButton(getContext(), "添加音乐");
+            TextView music = Widgets.ghostButton(getContext(), "去音乐");
             music.setOnClickListener(v -> showPage(PageKeys.MUSIC));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -541,14 +541,14 @@ public class HomePage extends PageView {
 
     private void renderEmpty() {
         listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_HOME,
-                "暂无内容", "导入书籍、添加音乐或影视源后，这里会汇总你的最近使用"));
+                "暂无内容", "在「我的」导入聚合源后，这里会汇总你的最近使用"));
         LinearLayout buttons = new LinearLayout(getContext());
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView importBook = Widgets.primaryButton(getContext(), "导入书籍");
+        TextView importBook = Widgets.primaryButton(getContext(), "去书架");
         importBook.setOnClickListener(v -> showPage(PageKeys.BOOKS));
         buttons.addView(importBook);
-        TextView addMusic = Widgets.ghostButton(getContext(), "添加音乐");
+        TextView addMusic = Widgets.ghostButton(getContext(), "去音乐");
         addMusic.setOnClickListener(v -> showPage(PageKeys.MUSIC));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,

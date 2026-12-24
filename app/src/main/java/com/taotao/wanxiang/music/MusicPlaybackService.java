@@ -39,6 +39,8 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 
 import com.taotao.wanxiang.MainActivity;
@@ -144,6 +146,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     private boolean foregroundStarted;
     private volatile boolean destroyed;
     private int resolveRetry;
+    private boolean resolving;
     private int skipStreak;
     private long sleepAtElapsed = -1;
     private boolean sleepAtTrackEnd;
@@ -591,8 +594,13 @@ public class MusicPlaybackService extends MediaBrowserService {
                 break;
             }
             case ACTION_TOGGLE:
-                if (player.isPlaying()) pauseInternal(true);
-                else playInternal();
+                if (player.getPlayWhenReady()
+                        && player.getPlaybackState() != Player.STATE_ENDED
+                        && player.getPlaybackState() != Player.STATE_IDLE) {
+                    pauseInternal(true);
+                } else {
+                    playInternal();
+                }
                 break;
             case ACTION_NEXT:
                 nextInternal(false);
@@ -896,6 +904,10 @@ public class MusicPlaybackService extends MediaBrowserService {
         MusicPlayer.state().error = "";
         MusicPlayer.state().lyricsUrl = "";
         if (track.isOnline()) {
+            if (player != null) {
+                player.setPlayWhenReady(false);
+                player.pause();
+            }
             resolveAndPrepare(track, positionMs, autoplay);
         } else {
             prepareUri(track, track.uri, positionMs, autoplay, null);
@@ -908,6 +920,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         final long gen = ownershipGeneration;
         final long prepGen = prepareGeneration;
         final long trackId = track.id;
+        resolving = true;
         MusicPlayer.state().buffering = true;
         syncState();
         App.io().execute(() -> {
@@ -927,8 +940,13 @@ public class MusicPlaybackService extends MediaBrowserService {
                     if (destroyed || prepGen != prepareGeneration) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
+                    resolving = false;
                     if (autoplay && !AudioOwnership.isCurrent(
                             AudioOwnership.OWNER_MUSIC, gen)) {
+                        MusicPlayer.state().buffering = false;
+                        MusicPlayer.state().error = "已切换到其他播放";
+                        syncState();
+                        updateNotification();
                         return;
                     }
                     lastResolvedUrl = result.url;
@@ -945,12 +963,15 @@ public class MusicPlaybackService extends MediaBrowserService {
                     if (destroyed || prepGen != prepareGeneration) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
+                    resolving = false;
                     MusicPlayer.state().buffering = false;
                     MusicPlayer.state().error = UiCopy.fail("播放", e);
                     App.io().execute(() -> dao.setAvailable(trackId, false));
                     syncState();
                     updateNotification();
-                    if (autoplay && !userPaused) {
+                    if (autoplay && !userPaused
+                            && AudioOwnership.isCurrent(
+                                    AudioOwnership.OWNER_MUSIC, gen)) {
                         skipStreak++;
                         if (skipStreak < Math.max(1, queueTracks.size())
                                 && queue.nextIndex(true) >= 0
@@ -977,8 +998,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         DataSource.Factory factory = dataSourceFactory(track, guarded, source);
         MediaItem item = mediaItemFor(track, uri);
         mainGain = gainFor(track);
-        player.setMediaSource(new ProgressiveMediaSource.Factory(factory)
-                .createMediaSource(item));
+        player.setMediaSource(mediaSourceFor(factory, item, uri));
         player.setPlaybackParameters(
                 new PlaybackParameters(speedRate, pitchRate));
         player.setVolume(mainGain);
@@ -1008,6 +1028,25 @@ public class MusicPlaybackService extends MediaBrowserService {
         } catch (Exception e) {
             return new DefaultDataSource.Factory(this, guarded);
         }
+    }
+
+    static boolean isHlsUri(String uri) {
+        if (uri == null) return false;
+        String u = uri.toLowerCase(java.util.Locale.ROOT);
+        int q = u.indexOf('?');
+        if (q >= 0) u = u.substring(0, q);
+        int h = u.indexOf('#');
+        if (h >= 0) u = u.substring(0, h);
+        return u.endsWith(".m3u8");
+    }
+
+    private static MediaSource mediaSourceFor(DataSource.Factory factory,
+                                              MediaItem item, String uri) {
+        if (isHlsUri(uri)) {
+            return new HlsMediaSource.Factory(factory).createMediaSource(item);
+        }
+        return new ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(item);
     }
 
     private static MediaItem mediaItemFor(MusicTrack track, String uri) {
@@ -1042,8 +1081,9 @@ public class MusicPlaybackService extends MediaBrowserService {
             updateNotification();
             return;
         }
-        if (player.getPlaybackState() == Player.STATE_IDLE
-                || player.getPlaybackState() == Player.STATE_ENDED) {
+        if (player.getPlaybackState() == Player.STATE_ENDED) {
+            prepareCurrent(0, true);
+        } else if (player.getPlaybackState() == Player.STATE_IDLE) {
             prepareCurrent(player.getCurrentPosition(), true);
         } else {
             player.setPlayWhenReady(true);
@@ -1075,7 +1115,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void nextInternal(boolean auto) {
-        if (!auto) cancelCrossfade();
+        if (!auto) {
+            cancelCrossfade();
+            skipStreak = 0;
+        }
         if (queue.moveNext(auto)) {
             resolveRetry = 0;
             ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
@@ -1090,6 +1133,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void previousInternal() {
         cancelCrossfade();
+        skipStreak = 0;
         long pos = player == null ? 0 : player.getCurrentPosition();
         if (pos > 3000) {
             seekInternal(0);
@@ -1108,6 +1152,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     private void jumpInternal(int index) {
         if (index < 0 || index >= queueTracks.size()) return;
         cancelCrossfade();
+        skipStreak = 0;
         queue.jumpTo(index);
         resolveRetry = 0;
         ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
@@ -1189,7 +1234,8 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
         MusicPlayer.state().error = "播放失败";
         skipStreak++;
-        if (skipStreak < Math.max(1, queueTracks.size())
+        if (!userPaused
+                && skipStreak < Math.max(1, queueTracks.size())
                 && queue.nextIndex(true) >= 0
                 && queue.nextIndex(true) != queue.currentIndex) {
             nextInternal(true);
@@ -1324,8 +1370,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         MediaItem item = mediaItemFor(track, uri);
         altPlayer.stop();
         altPlayer.clearMediaItems();
-        altPlayer.setMediaSource(new ProgressiveMediaSource.Factory(factory)
-                .createMediaSource(item));
+        altPlayer.setMediaSource(mediaSourceFor(factory, item, uri));
         altPlayer.setPlaybackParameters(
                 new PlaybackParameters(speedRate, pitchRate));
         altPlayer.setVolume(0f);
@@ -1521,8 +1566,11 @@ public class MusicPlaybackService extends MediaBrowserService {
             state.queueTracks = new ArrayList<>(queueTracks);
         }
         if (player != null) {
-            state.playing = player.isPlaying();
-            state.buffering = player.getPlaybackState() == Player.STATE_BUFFERING;
+            state.playing = player.getPlayWhenReady()
+                    && player.getPlaybackState() != Player.STATE_ENDED
+                    && player.getPlaybackState() != Player.STATE_IDLE;
+            state.buffering = resolving
+                    || player.getPlaybackState() == Player.STATE_BUFFERING;
             state.positionMs = Math.max(0, player.getCurrentPosition());
             long duration = player.getDuration();
             state.durationMs = duration > 0 ? duration

@@ -57,8 +57,8 @@ public class IaInvariantTest {
 
         String mine = read("src/main/java/com/taotao/wanxiang/ui/MinePage.java");
         check("mine entries", mine.contains("阅读统计") && mine.contains("阅读记录")
-                && mine.contains("播放记录") && mine.contains("书源管理")
-                && mine.contains("影视源管理") && mine.contains("音乐源管理")
+                && mine.contains("播放记录") && mine.contains("聚合源导入")
+                && !mine.contains("影视源管理") && !mine.contains("音乐源管理")
                 && mine.contains("启动页"));
 
         String videoHome = read("src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");

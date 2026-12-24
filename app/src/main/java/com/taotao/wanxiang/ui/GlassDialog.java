@@ -180,7 +180,13 @@ public final class GlassDialog {
                 if (contentView.getParent() instanceof android.view.ViewGroup) {
                     ((android.view.ViewGroup) contentView.getParent()).removeView(contentView);
                 }
-                card.addView(contentView, lp);
+                int screenH = ctx.getResources().getDisplayMetrics().heightPixels;
+                MaxHeightScrollView contentScroll =
+                        new MaxHeightScrollView(ctx, Math.round(screenH * 0.62f));
+                contentScroll.addView(contentView, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT));
+                card.addView(contentScroll, lp);
                 hasHeader = true;
             } else if (message != null) {
                 TextView m = Widgets.text(ctx, message, Design.TEXT_BODY, secondary(), false);
@@ -265,6 +271,13 @@ public final class GlassDialog {
                 plp.gravity = Gravity.CENTER;
                 plp.topMargin = plp.bottomMargin = Dimen.dp(ctx, 36);
             }
+            int statusBarId = ctx.getResources().getIdentifier(
+                    "status_bar_height", "dimen", "android");
+            int statusBarPx = statusBarId > 0
+                    ? ctx.getResources().getDimensionPixelSize(statusBarId)
+                    : Dimen.dp(ctx, 24);
+            plp.topMargin = statusBarPx + Dimen.dp(ctx, 16);
+            if (!bottomSheet) plp.bottomMargin = Dimen.dp(ctx, 16);
             handle.panelLayoutParams = plp;
             return handle;
         }

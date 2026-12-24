@@ -42,7 +42,7 @@ public final class SourceEngine {
     public static class LoginRequiredException extends Exception {
         public LoginRequiredException(BookSource src, String what, int code) {
             super("书源[" + EngineSupport.srcName(src) + "]" + what + "被拦截（HTTP " + code
-                    + "）：该源需要登录，请到「书源」页对该源点『登录』，登录后再试");
+                    + "）：该源需要登录，当前版本不支持登录源，可换其他源");
         }
     }
 

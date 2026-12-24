@@ -172,6 +172,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 if (onlineMode) {
                     searchGeneration.incrementAndGet();
                     onlineLoading = false;
+                    onlineResults = new ArrayList<>();
+                    render();
                 }
                 if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
                 pendingSearch = () -> {
@@ -550,7 +552,12 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             addBackRow("我喜欢的音乐", () -> GlassDialog.menu(getContext(),
                     "我喜欢的音乐", new String[]{"导出歌单"}, which ->
                             startExport("我喜欢的音乐", likedTracks)));
-            addTrackList(likedTracks);
+            if (likedTracks.isEmpty()) {
+                listRoot.addView(Widgets.emptyState(getContext(),
+                        Icons.TAB_MUSIC, "暂无喜欢的歌曲", "在歌曲菜单里点「喜欢」后会汇总到这里"));
+            } else {
+                addTrackList(likedTracks);
+            }
             return;
         }
         if (showRecent) {
@@ -604,7 +611,12 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                         listRoot.removeAllViews();
                         addBackRow(playlistName,
                                 () -> showPlaylistMenuById(playlistId, playlistName));
-                        addPlaylistTrackList(playlistId, tracks);
+                        if (tracks.isEmpty()) {
+                            listRoot.addView(Widgets.emptyState(getContext(),
+                                    Icons.TAB_MUSIC, "歌单暂无歌曲", "在歌曲菜单里点「加入歌单」添加"));
+                        } else {
+                            addPlaylistTrackList(playlistId, tracks);
+                        }
                     }
                 });
             });
@@ -924,7 +936,17 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 MusicLogic.groupTracks(filteredTracks(), byAlbum);
         if (groups.isEmpty()) {
             listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_MUSIC,
-                    "暂无音乐", "添加本地音乐，或导入音乐源后开始聆听"));
+                    query().isEmpty() ? "暂无音乐" : UiCopy.noResult(query()),
+                    query().isEmpty() ? "添加本地音乐，或导入音乐源后开始聆听" : null));
+            if (query().isEmpty()) {
+                TextView add = Widgets.primaryButton(getContext(), "添加音乐");
+                add.setOnClickListener(v -> showAddMenu());
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.gravity = Gravity.CENTER_HORIZONTAL;
+                listRoot.addView(add, lp);
+            }
             return;
         }
         for (MusicLogic.TrackGroup group : groups) {

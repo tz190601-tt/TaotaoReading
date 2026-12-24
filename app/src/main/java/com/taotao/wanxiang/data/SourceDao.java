@@ -160,13 +160,15 @@ public class SourceDao {
                     try {
                         long addTime = System.currentTimeMillis();
 
+                        boolean enabled = row.enabled;
                         int healthStatus = row.healthStatus;
                         long healthMs = row.healthMs;
                         long healthTime = row.healthTime;
                         Cursor c = null;
                         try {
                             c = d.query("sources", new String[]{"add_time",
-                                            "health_status", "health_ms", "health_time"},
+                                            "health_status", "health_ms", "health_time",
+                                            "enabled"},
                                     "source_url=?", new String[]{row.url},
                                     null, null, null);
                             if (c.moveToFirst()) {
@@ -176,6 +178,7 @@ public class SourceDao {
                                 healthStatus = c.getInt(1);
                                 healthMs = c.getLong(2);
                                 healthTime = c.getLong(3);
+                                if (!c.isNull(4)) enabled = c.getInt(4) != 0;
                             }
                         } finally {
                             BookDao.closeQuietly(c);
@@ -184,7 +187,7 @@ public class SourceDao {
                         v.put("source_url", row.url);
                         v.put("name", row.name);
                         v.put("group_name", row.group);
-                        v.put("enabled", row.enabled ? 1 : 0);
+                        v.put("enabled", enabled ? 1 : 0);
                         v.put("raw_json", row.rawJson);
                         v.put("add_time", addTime);
                         v.put("health_status", healthStatus);

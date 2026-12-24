@@ -1372,11 +1372,11 @@ public class DiscoverPage extends PageView {
             progress.setVisibility(GONE);
             if (skippedDead > 0) {
 
-                statusText.setText("已启用的书源都被上次体检标记为失效，先去「书源」页重新体检");
+                statusText.setText("已启用的书源都被上次体检标记为失效，到「我的」重新导入聚合源");
                 Widgets.toast(ctx, "书源都被标记为失效，先重新体检");
                 return;
             }
-            statusText.setText("暂无启用的书源，先去「书源」页导入");
+            statusText.setText("暂无启用的书源，先到「我的」导入聚合源");
             Widgets.toast(ctx, "暂无启用的书源");
             return;
         }

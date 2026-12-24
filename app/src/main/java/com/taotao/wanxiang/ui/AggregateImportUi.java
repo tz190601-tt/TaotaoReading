@@ -17,7 +17,7 @@ public final class AggregateImportUi {
         App.io().execute(() -> {
             AggregateImporter.Preview preview = AggregateImporter.preview(text);
             App.onMain(() -> {
-                if (!preview.sections.hasAny()) {
+                if (!preview.hasValid()) {
                     GlassDialog.info(ctx, "导入失败",
                             preview.errors.isEmpty() ? "聚合源里没有可导入的源"
                                     : String.join("\n", preview.errors));
@@ -30,7 +30,10 @@ public final class AggregateImportUi {
                             AggregateImporter.Report report =
                                     AggregateImporter.importAll(ctx, text);
                             App.onMain(() -> {
-                                GlassDialog.info(ctx, "导入完成", report.summary());
+                                String title = report.allFailed() ? "导入失败"
+                                        : report.failedSections > 0
+                                                ? "部分导入完成" : "导入完成";
+                                GlassDialog.info(ctx, title, report.summary());
                                 if (onDone != null) onDone.run();
                             });
                         }))

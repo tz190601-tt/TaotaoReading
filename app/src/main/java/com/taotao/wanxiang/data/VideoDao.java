@@ -100,10 +100,56 @@ public class VideoDao {
         }
     }
 
-    public void updateConfigRaw(long configId, String rawJson,
+    public void upsertConfigSites(long configId, List<VideoSite> sites) {
+        synchronized (BookDao.lock()) {
+            SQLiteDatabase db = BookDao.db();
+            db.beginTransaction();
+            try {
+                for (VideoSite site : sites) {
+                    site.configId = configId;
+                    Cursor c = null;
+                    try {
+                        c = db.query("video_sites",
+                                new String[]{"enabled", "health_status",
+                                        "health_ms", "health_time",
+                                        "https_state", "effective_api",
+                                        "search_supported"},
+                                "config_id=? AND key=?",
+                                new String[]{String.valueOf(configId), site.key},
+                                null, null, null);
+                        if (c.moveToFirst()) {
+                            site.enabled = c.getInt(0) != 0;
+                            site.healthStatus = c.getInt(1);
+                            site.healthMs = c.getInt(2);
+                            site.healthTime = c.getLong(3);
+                            site.httpsState = c.getInt(4);
+                            site.effectiveApi = c.isNull(5) ? "" : c.getString(5);
+                            site.searchSupported = c.getInt(6);
+                        }
+                    } finally {
+                        BookDao.closeQuietly(c);
+                    }
+                    long rowId = db.insertWithOnConflict("video_sites", null,
+                            siteValues(site), SQLiteDatabase.CONFLICT_REPLACE);
+                    if (rowId < 0) {
+                        throw new IllegalStateException(
+                                "站点写入失败: " + site.siteKey());
+                    }
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
+    public void updateConfigRaw(long configId, String name, String rawJson,
                                 List<ParseService> parses) {
         synchronized (BookDao.lock()) {
             ContentValues cv = new ContentValues();
+            if (name != null && !name.trim().isEmpty()) {
+                cv.put("name", name.trim());
+            }
             cv.put("raw_json", rawJson == null ? "" : rawJson);
             cv.put("parses_json", parsesToJson(parses));
             cv.put("add_time", System.currentTimeMillis());

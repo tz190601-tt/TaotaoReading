@@ -46,7 +46,7 @@ public final class UiPolishV2344Test {
                         && music.contains("Icons.HEART,"));
         check("音乐曲目分组卡片", music.contains("LinearLayout card = Widgets.groupCard(getContext());"));
         check("我的页行图标底座", mine.contains("Widgets.iconTile(ctx, iconType")
-                && mine.contains("cardRow(ctx, Icons.TAB_MUSIC, \"音乐源管理\", 0xFFE07B39)"));
+                && mine.contains("cardRow(ctx, Icons.IMPORT_FILE, \"聚合源导入\", 0xFF3B82C4)"));
         check("分组卡片半透明", widgets.contains("cardBg(ctx, translucentSurface())"));
         check("搜索框统一组件", widgets.contains("public static android.widget.EditText searchInput")
                 && home.contains("Widgets.searchInput(ctx")

@@ -152,9 +152,7 @@ public final class MusicProvider {
             }
             try {
                 MusicSourceParser.PlayResult fresh = resolve(source, track.trackId);
-                if (knownBadUrl != null && knownBadUrl.equals(fresh.url)
-                        && MusicV3.expiredOrNear(fresh.expiresAtMs,
-                                System.currentTimeMillis())) {
+                if (knownBadUrl != null && knownBadUrl.equals(fresh.url)) {
                     throw new IllegalStateException("播放地址已失效");
                 }
                 remember(source, track, fresh);

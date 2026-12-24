@@ -66,6 +66,11 @@ public final class MusicMapping {
         for (String[] field : fields) {
             String path = field[1] == null ? "" : field[1].trim();
             if (path.isEmpty()) continue;
+            if ("playUrl".equals(field[0]) && path.contains("{id}")
+                    && (path.startsWith("/") || path.startsWith("https://"))
+                    && !path.contains(" ") && !path.contains("..")) {
+                continue;
+            }
             if (compile(path) == null) return "mapping." + field[0] + " 路径无效";
         }
         if (id == null || id.trim().isEmpty()) return "mapping 缺少 id";

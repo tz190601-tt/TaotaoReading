@@ -92,26 +92,10 @@ public class MinePage extends PageView {
         records.addView(watchRecordRow);
 
         LinearLayout sourceGroup = addGroup(ctx, root, "源管理");
-        LinearLayout bookSourceRow = cardRow(ctx, Icons.TAB_SHELF, "书源管理", 0xFF2E9E7B);
-        Widgets.rowValue(ctx, bookSourceRow, "");
-        bookSourceRow.setOnClickListener(v -> ctx.startActivity(
-                new android.content.Intent(ctx, SourcesActivity.class)));
-        sourceGroup.addView(bookSourceRow);
-        sourceGroup.addView(Widgets.insetDivider(ctx, 66));
-
-        LinearLayout videoSourceRow = cardRow(ctx, Icons.TAB_VIDEO, "影视源管理", 0xFF8B5CF6);
-        Widgets.rowValue(ctx, videoSourceRow, "");
-        videoSourceRow.setOnClickListener(v -> ctx.startActivity(
-                new android.content.Intent(ctx, com.taotao.wanxiang.video.VideoSourcesActivity.class)));
-        sourceGroup.addView(videoSourceRow);
-        sourceGroup.addView(Widgets.insetDivider(ctx, 66));
-
-        LinearLayout musicSourceRow = cardRow(ctx, Icons.TAB_MUSIC, "音乐源管理", 0xFFE07B39);
-        Widgets.rowValue(ctx, musicSourceRow, "");
-        musicSourceRow.setOnClickListener(v -> ctx.startActivity(
-                new android.content.Intent(ctx,
-                        com.taotao.wanxiang.music.MusicSourcesActivity.class)));
-        sourceGroup.addView(musicSourceRow);
+        LinearLayout aggregateRow = cardRow(ctx, Icons.IMPORT_FILE, "聚合源导入", 0xFF3B82C4);
+        Widgets.rowValue(ctx, aggregateRow, "");
+        aggregateRow.setOnClickListener(v -> startAggregateImport());
+        sourceGroup.addView(aggregateRow);
 
         LinearLayout appearance = addGroup(ctx, root, "外观");
         LinearLayout themeRow = cardRow(ctx, Icons.SUN, "主题", 0xFFE8A13A);
@@ -306,14 +290,14 @@ public class MinePage extends PageView {
     private String startPageLabel() {
         String key = Prefs.getString(getContext(), PageKeys.PREF_START_PAGE, "");
         int index = PageKeys.indexOf(key);
-        return PageKeys.TITLES[index >= 0 ? index : PageKeys.indexOf(PageKeys.BOOKS)];
+        return PageKeys.TITLES[index >= 0 ? index : PageKeys.indexOf(PageKeys.HOME)];
     }
 
     private void chooseStartPage() {
         Context ctx = getContext();
         String key = Prefs.getString(ctx, PageKeys.PREF_START_PAGE, "");
         int current = PageKeys.indexOf(key);
-        if (current < 0) current = PageKeys.indexOf(PageKeys.BOOKS);
+        if (current < 0) current = PageKeys.indexOf(PageKeys.HOME);
         new GlassDialog.Builder(ctx)
                 .title("启动页")
                 .singleChoice(PageKeys.TITLES, current, which -> {
@@ -351,6 +335,42 @@ public class MinePage extends PageView {
                         });
                     });
                 });
+    }
+
+    private void startAggregateImport() {
+        Context ctx = getContext();
+        if (!(ctx instanceof Activity)) return;
+        android.content.Intent intent =
+                new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(android.content.Intent.EXTRA_MIME_TYPES,
+                new String[]{"application/json", "text/plain", "text/*"});
+        try {
+            ((Activity) ctx).startActivityForResult(intent,
+                    MainActivity.REQ_AGGREGATE_IMPORT);
+        } catch (android.content.ActivityNotFoundException e) {
+            Widgets.toastLong(ctx, "这台设备没有文件选择器，无法导入");
+        }
+    }
+
+    public void handleAggregateImportResult(android.net.Uri uri) {
+        if (uri == null) return;
+        Context ctx = getContext();
+        Widgets.toast(ctx, "正在读取聚合源…");
+        App.io().execute(() -> {
+            try {
+                String text = readBackupText(ctx, uri);
+                App.onMain(() -> {
+                    if (!AggregateImportUi.tryHandle(ctx, text, null)) {
+                        GlassDialog.info(ctx, "导入失败",
+                                "所选文件不是聚合源文件");
+                    }
+                });
+            } catch (Exception e) {
+                App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
+            }
+        });
     }
 
     private void startBackupExport() {

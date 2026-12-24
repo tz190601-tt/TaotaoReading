@@ -53,6 +53,20 @@ public class MusicSourceParserTest {
                 && play.lyricsUrl.isEmpty());
         check("play plain url denied", MusicSourceParser.parsePlay(
                 "https://evil.example.net/a.mp3", source).url.isEmpty());
+        MusicSourceParser.Result tpl = MusicSourceParser.parseConfig(
+                "{\"version\":2,\"sources\":[{\"id\":\"audius\","
+                + "\"baseUrl\":\"https://api.audius.co\","
+                + "\"search\":\"/v1/tracks/search?query={query}\","
+                + "\"mediaHosts\":[\"*\"],\"mapping\":{\"itemsPath\":\"data\","
+                + "\"id\":\"id\",\"title\":\"title\",\"artist\":\"user.name\","
+                + "\"playUrl\":\"/v1/tracks/{id}/stream\"}}]}");
+        MusicSourceParser.SearchResult tplSearch = MusicSourceParser.parseSearch(
+                "{\"data\":[{\"id\":\"yd39P\",\"title\":\"断了的弦\","
+                + "\"user\":{\"name\":\"周杰伦\"}}]}",
+                tpl.sources.get(0));
+        check("playUrl id template", tplSearch.tracks.size() == 1
+                && "https://api.audius.co/v1/tracks/yd39P/stream"
+                .equals(tplSearch.tracks.get(0).playUrl));
         System.out.println("MusicSourceParserTest failed=" + failed);
         if (failed > 0) System.exit(1);
     }

@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     public static final int REQ_MUSIC_PLAYLIST_IMPORT = 1007;
     public static final int REQ_BACKUP_EXPORT = 1008;
     public static final int REQ_BACKUP_IMPORT = 1009;
+    public static final int REQ_AGGREGATE_IMPORT = 1010;
 
     private static final java.util.concurrent.atomic.AtomicBoolean RULES_SEEDING =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -893,6 +894,9 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_BACKUP_IMPORT) {
             ensurePage(PageKeys.indexOf(PageKeys.MINE));
             if (minePage != null) minePage.handleBackupImportResult(data.getData());
+        } else if (requestCode == REQ_AGGREGATE_IMPORT) {
+            ensurePage(PageKeys.indexOf(PageKeys.MINE));
+            if (minePage != null) minePage.handleAggregateImportResult(data.getData());
         }
     }
 

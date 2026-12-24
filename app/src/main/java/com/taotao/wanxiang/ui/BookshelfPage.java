@@ -219,7 +219,7 @@ public class BookshelfPage extends PageView {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         emptyView = Widgets.emptyState(ctx, Icons.BOOK_OPEN, "书架暂无书籍", "导入本地书籍，或通过书源搜索添加");
-        emptyView.setPadding(0, stripClearance, 0, 0);
+        emptyView.setPadding(Dimen.dp(ctx, 32), stripClearance, Dimen.dp(ctx, 32), Dimen.dp(ctx, 24));
         TextView importBtn = Widgets.primaryButton(ctx, "导入本地书籍");
         importBtn.setOnClickListener(v -> startImport());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(

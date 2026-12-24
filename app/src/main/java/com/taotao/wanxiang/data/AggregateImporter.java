@@ -48,6 +48,10 @@ public final class AggregateImporter {
         public final List<MusicSource> musicSources = new ArrayList<>();
         public final List<String> errors = new ArrayList<>();
 
+        public boolean hasValid() {
+            return bookValid > 0 || videoValid > 0 || !musicSources.isEmpty();
+        }
+
         public String message() {
             StringBuilder sb = new StringBuilder();
             sb.append(sections.name);
@@ -90,7 +94,14 @@ public final class AggregateImporter {
         public int videoSkipped;
         public int musicAdded;
         public int musicUpdated;
+        public int failedSections;
         public final List<String> notes = new ArrayList<>();
+
+        public boolean allFailed() {
+            return bookSaved == 0 && videoAccepted == 0
+                    && musicAdded == 0 && musicUpdated == 0
+                    && failedSections > 0;
+        }
 
         public String summary() {
             StringBuilder sb = new StringBuilder("聚合源导入完成");
@@ -246,7 +257,7 @@ public final class AggregateImporter {
     private static List<BookSource> dedupBooks(List<BookSource> sources) {
         Map<String, BookSource> dedup = new LinkedHashMap<>();
         for (BookSource s : sources) {
-            if (s.bookSourceUrl != null) {
+            if (s.bookSourceUrl != null && !s.bookSourceUrl.trim().isEmpty()) {
                 dedup.put(s.bookSourceUrl, s);
             }
         }
@@ -292,16 +303,23 @@ public final class AggregateImporter {
                 report.videoSkipped = video.skippedSpider + video.skippedUnknown
                         + video.skippedInvalid + video.duplicateKeys;
             } catch (VideoException e) {
+                report.failedSections++;
                 report.notes.add("影视段导入失败：" + e.getMessage());
             }
         }
 
         if (!preview.musicSources.isEmpty()) {
-            MusicDao.ImportOutcome outcome =
-                    new MusicDao(ctx).importSources(preview.musicSources, "");
-            report.musicAdded = outcome.added;
-            report.musicUpdated = outcome.updated;
-            report.notes.addAll(outcome.conflicts);
+            try {
+                MusicDao.ImportOutcome outcome =
+                        new MusicDao(ctx).importSources(preview.musicSources, "");
+                report.musicAdded = outcome.added;
+                report.musicUpdated = outcome.updated;
+                report.notes.addAll(outcome.conflicts);
+            } catch (RuntimeException e) {
+                report.failedSections++;
+                report.notes.add("音乐段导入失败："
+                        + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+            }
         }
         for (String error : preview.errors) {
             if (!report.notes.contains(error)) {

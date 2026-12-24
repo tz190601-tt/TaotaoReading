@@ -198,13 +198,13 @@ public final class FeaturesV2357Test {
         check("play_count index after addColumn",
                 addCol >= 0 && upgradeIndex > addCol);
         String gradle = read("app/build.gradle");
-        check("versionCode 124", gradle.contains("versionCode = 124"));
-        check("versionName 2.3.68",
-                gradle.contains("versionName = \"2.3.68\""));
+        check("versionCode 127", gradle.contains("versionCode = 127"));
+        check("versionName 2.3.71",
+                gradle.contains("versionName = \"2.3.71\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 124 2.3.68",
-                manifest.contains("android:versionCode=\"124\"")
-                        && manifest.contains("android:versionName=\"2.3.68\""));
+        check("manifest 127 2.3.71",
+                manifest.contains("android:versionCode=\"127\"")
+                        && manifest.contains("android:versionName=\"2.3.71\""));
 
         System.out.println("FeaturesV2357Test failures=" + failures);
         if (failures > 0) {

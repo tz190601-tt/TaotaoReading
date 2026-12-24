@@ -15,7 +15,7 @@ public class PageKeysTest {
                 && PageKeys.VIDEO.equals(PageKeys.fromLegacyIndex(1))
                 && PageKeys.MINE.equals(PageKeys.fromLegacyIndex(2))
                 && PageKeys.fromLegacyIndex(3) == null);
-        check("default books", PageKeys.BOOKS.equals(
+        check("default home", PageKeys.HOME.equals(
                 PageKeys.resolveInitial(null, null, null)));
         check("start page", PageKeys.HOME.equals(
                 PageKeys.resolveInitial(null, null, PageKeys.HOME)));
@@ -23,7 +23,7 @@ public class PageKeysTest {
                 null, PageKeys.MUSIC, PageKeys.HOME)));
         check("explicit wins", PageKeys.VIDEO.equals(PageKeys.resolveInitial(
                 PageKeys.VIDEO, PageKeys.MUSIC, PageKeys.HOME)));
-        check("invalid falls back", PageKeys.BOOKS.equals(
+        check("invalid falls back", PageKeys.HOME.equals(
                 PageKeys.resolveInitial("nope", "bad", "junk")));
         System.out.println("PageKeysTest failed=" + failed);
         if (failed > 0) System.exit(1);

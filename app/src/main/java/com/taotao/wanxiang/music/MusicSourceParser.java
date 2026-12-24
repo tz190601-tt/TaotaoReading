@@ -313,6 +313,14 @@ public final class MusicSourceParser {
                 t.coverUrl = cover;
             }
             String play = MusicMapping.asText(MusicMapping.eval(o, m.playUrl));
+            if (play.isEmpty() && m.playUrl != null
+                    && m.playUrl.contains("{id}")) {
+                String path = m.playUrl.replace("{id}",
+                        MusicLogic.encode(id));
+                play = path.startsWith("https://") ? path
+                        : source.baseUrl.replaceAll("/+$", "")
+                        + (path.startsWith("/") ? path : "/" + path);
+            }
             if (MusicLogic.hostAllowed(play, source.baseUrl, source.mediaHosts)) {
                 t.playUrl = play;
             }

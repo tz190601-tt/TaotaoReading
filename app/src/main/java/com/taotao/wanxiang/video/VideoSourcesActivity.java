@@ -147,6 +147,18 @@ public class VideoSourcesActivity extends Activity {
         root.requestApplyInsets();
     }
 
+    public static String sourceLabel(String source) {
+        if (source == null) return "";
+        switch (source) {
+            case "aggregate": return "聚合源";
+            case "file": return "文件导入";
+            case "url": return "链接导入";
+            case "paste": return "粘贴导入";
+            case "builtin": return "内置";
+            default: return "导入";
+        }
+    }
+
     private void reload() {
         App.io().execute(() -> {
             repository.removeBuiltinOnce();
@@ -189,7 +201,7 @@ public class VideoSourcesActivity extends Activity {
             configName.setEllipsize(android.text.TextUtils.TruncateAt.END);
             configTexts.addView(configName);
             if (config.source != null && !config.source.isEmpty()) {
-                TextView configSource = Widgets.text(this, config.source, Design.TEXT_CAPTION,
+                TextView configSource = Widgets.text(this, sourceLabel(config.source), Design.TEXT_CAPTION,
                         Design.textTertiary, false);
                 configSource.setSingleLine(true);
                 configSource.setEllipsize(android.text.TextUtils.TruncateAt.END);

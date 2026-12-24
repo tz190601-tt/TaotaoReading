@@ -49,7 +49,8 @@ public final class BuiltinRemovalLogic {
             if (site == null) {
                 continue;
             }
-            sb.append(site.siteKey()).append(site.enabled ? '1' : '0').append(';');
+            sb.append(site.siteKey()).append('|').append(norm(site.api)).append('|')
+                    .append(norm(site.name)).append(site.enabled ? '1' : '0').append(';');
         }
         return sb.toString();
     }

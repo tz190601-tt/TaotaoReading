@@ -136,14 +136,14 @@ public final class AggregateV2368Test {
         check("video aggregate overwrites own config",
                 repository.contains("importAggregate")
                         && repository.contains("\"aggregate\".equals(config.source)")
-                        && repository.contains("replaceConfigSites"));
+                        && repository.contains("upsertConfigSites"));
 
         String gradle = read("app/build.gradle");
         String manifest = read("app/src/main/AndroidManifest.xml");
-        check("versionCode 124", gradle.contains("versionCode = 124"));
-        check("versionName 2.3.68", gradle.contains("versionName = \"2.3.68\""));
-        check("manifest 124 2.3.68", manifest.contains("android:versionCode=\"124\"")
-                && manifest.contains("android:versionName=\"2.3.68\""));
+        check("versionCode 127", gradle.contains("versionCode = 127"));
+        check("versionName 2.3.71", gradle.contains("versionName = \"2.3.71\""));
+        check("manifest 127 2.3.71", manifest.contains("android:versionCode=\"127\"")
+                && manifest.contains("android:versionName=\"2.3.71\""));
 
         if (failures > 0) {
             System.out.println(failures + " failures");
