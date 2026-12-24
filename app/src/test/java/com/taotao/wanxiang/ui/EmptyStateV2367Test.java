@@ -64,10 +64,10 @@ public final class EmptyStateV2367Test {
                 && music.contains("或导入音乐源后开始聆听")
                 && !music.contains("还没有音乐"));
         check("uicopy empty professional", copy.contains("\"暂无\" + (noun"));
-        check("versionCode 129", gradle.contains("versionCode = 129"));
-        check("versionName 2.4.0", gradle.contains("versionName = \"2.4.0\""));
-        check("manifest 129 2.4.0", manifest.contains("android:versionCode=\"129\"")
-                && manifest.contains("android:versionName=\"2.4.0\""));
+        check("versionCode 130", gradle.contains("versionCode = 130"));
+        check("versionName 2.4.1", gradle.contains("versionName = \"2.4.1\""));
+        check("manifest 130 2.4.1", manifest.contains("android:versionCode=\"130\"")
+                && manifest.contains("android:versionName=\"2.4.1\""));
         if (failures > 0) {
             System.out.println("EmptyStateV2367Test failed=" + failures);
             System.exit(1);

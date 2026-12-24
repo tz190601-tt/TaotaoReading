@@ -310,8 +310,11 @@ public final class AggregateImporter {
 
         if (!preview.musicSources.isEmpty()) {
             try {
+                MusicDao dao = new MusicDao(ctx);
+                dao.deleteSource("itunes");
+                dao.deleteSource("deezer");
                 MusicDao.ImportOutcome outcome =
-                        new MusicDao(ctx).importSources(preview.musicSources, "");
+                        dao.importSources(preview.musicSources, "");
                 report.musicAdded = outcome.added;
                 report.musicUpdated = outcome.updated;
                 report.notes.addAll(outcome.conflicts);

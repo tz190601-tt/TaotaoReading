@@ -96,18 +96,18 @@ public final class PolishV2360Test {
         check("music no result keyword", music.contains("UiCopy.noResult(query())"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 129", gradle.contains("versionCode = 129"));
-        check("versionName 2.4.0", gradle.contains("versionName = \"2.4.0\""));
+        check("versionCode 130", gradle.contains("versionCode = 130"));
+        check("versionName 2.4.1", gradle.contains("versionName = \"2.4.1\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 129 2.4.0",
-                manifest.contains("android:versionCode=\"129\"")
-                        && manifest.contains("android:versionName=\"2.4.0\""));
+        check("manifest 130 2.4.1",
+                manifest.contains("android:versionCode=\"130\"")
+                        && manifest.contains("android:versionName=\"2.4.1\""));
         String readme = read("../README.md");
-        check("readme version", readme.contains("`2.4.0`（versionCode 129）"));
-        check("readme recent three", readme.contains("- v2.4.0 ")
+        check("readme version", readme.contains("`2.4.1`（versionCode 130）"));
+        check("readme recent three", readme.contains("- v2.4.1 ")
+                && readme.contains("- v2.4.0 ")
                 && readme.contains("- v2.3.72：")
-                && readme.contains("- v2.3.71：")
-                && !readme.contains("- v2.3.70："));
+                && !readme.contains("- v2.3.71："));
         String changelog = read("../CHANGELOG.md");
         check("changelog head", changelog.contains("## v2.3.67（versionCode 123）"));
 

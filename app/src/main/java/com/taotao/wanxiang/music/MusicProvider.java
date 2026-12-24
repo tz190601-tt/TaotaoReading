@@ -76,8 +76,8 @@ public final class MusicProvider {
                                                           int page) throws Exception {
         MusicV3.Operation op = MusicV3.operation(source, "search");
         if (op != null) {
-            return MusicSourceParser.parseSearch(
-                    execute(source, op, query, page, "", MAX_SEARCH_BYTES), source);
+            return filterPreview(MusicSourceParser.parseSearch(
+                    execute(source, op, query, page, "", MAX_SEARCH_BYTES), source));
         }
         String url = MusicLogic.buildSearchUrl(source, query, page);
         if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
@@ -87,8 +87,14 @@ public final class MusicProvider {
                 MAX_SEARCH_BYTES, 6000, 8000,
                 u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
         if (bytes == null) throw new IllegalStateException("搜索请求失败");
-        return MusicSourceParser.parseSearch(
-                new String(bytes, StandardCharsets.UTF_8), source);
+        return filterPreview(MusicSourceParser.parseSearch(
+                new String(bytes, StandardCharsets.UTF_8), source));
+    }
+
+    private static MusicSourceParser.SearchResult filterPreview(
+            MusicSourceParser.SearchResult result) {
+        result.tracks.removeIf(t -> MusicV3.isPreview(t.playKind));
+        return result;
     }
 
     public static MusicSourceParser.PlayResult resolve(MusicSource source,
