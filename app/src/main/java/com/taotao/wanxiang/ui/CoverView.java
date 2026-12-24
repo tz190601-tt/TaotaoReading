@@ -18,6 +18,11 @@ import com.taotao.wanxiang.util.Dimen;
 public class CoverView extends View {
     private Book book;
     private Bitmap bitmap;
+    private java.util.function.Consumer<Bitmap> listener;
+
+    public void setBitmapListener(java.util.function.Consumer<Bitmap> listener) {
+        this.listener = listener;
+    }
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -47,11 +52,13 @@ public class CoverView extends View {
             Bitmap hit = CoverLoader.peek(b.coverUrl);
             if (hit != null) {
                 bitmap = hit;
+                if (listener != null && bitmap != null) listener.accept(bitmap);
             } else {
                 final String url = b.coverUrl;
                 CoverLoader.load(url, (u, bmp) -> {
                     if (book != null && url.equals(book.coverUrl)) {
                         bitmap = bmp;
+                        if (listener != null && bitmap != null) listener.accept(bitmap);
                         invalidate();
                     }
                 });

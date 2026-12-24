@@ -1524,7 +1524,11 @@ public class DiscoverPage extends PageView {
     }
 
     private void openDetail(SearchBook b) {
-        Intent i = new Intent(getContext(), BookDetailActivity.class);
+        openResult(getContext(), b);
+    }
+
+    public static void openResult(Context ctx, SearchBook b) {
+        Intent i = new Intent(ctx, BookDetailActivity.class);
         i.putExtra("sourceUrl", b.sourceUrl);
         i.putExtra("bookUrl", b.bookUrl);
         i.putExtra("name", b.name);
@@ -1534,7 +1538,7 @@ public class DiscoverPage extends PageView {
         i.putExtra("lastChapter", b.lastChapter);
 
         i.putExtra("sourceType", b.sourceType);
-        getContext().startActivity(i);
+        ctx.startActivity(i);
     }
 
     private class ResultAdapter extends BaseAdapter {

@@ -18,6 +18,7 @@ public class MusicTrack {
     public long durationMs;
     public String coverUrl = "";
     public String playUrl = "";
+    public String playKind = "";
     public String lyricsUrl = "";
     public String lyricsUri = "";
     public long likedAt;
@@ -32,6 +33,18 @@ public class MusicTrack {
 
     public boolean isOnline() {
         return kind == KIND_ONLINE;
+    }
+
+    public String availability() {
+        if (!isOnline()) return "本地";
+        if (MusicV3.isPreview(playKind)) return "试听";
+        if ("full".equalsIgnoreCase(playKind) || "完整".equals(playKind)
+                || "整曲".equals(playKind)) return "整曲";
+        return "待确认";
+    }
+
+    public String playbackArtist() {
+        return isOnline() ? availability() + " · " + displayArtist() : displayArtist();
     }
 
     public String displayArtist() {
@@ -57,6 +70,7 @@ public class MusicTrack {
         t.durationMs = durationMs;
         t.coverUrl = coverUrl;
         t.playUrl = playUrl;
+        t.playKind = playKind;
         t.lyricsUrl = lyricsUrl;
         t.lyricsUri = lyricsUri;
         t.likedAt = likedAt;

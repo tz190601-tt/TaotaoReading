@@ -372,13 +372,20 @@ public final class MusicUi {
             int size = Dimen.dp(ctx, 36);
             row.addView(state, new LinearLayout.LayoutParams(size, size));
         }
-        if (track.durationMs > 0) {
-            TextView duration = Widgets.text(ctx, MusicLogic.formatTime(track.durationMs),
-                    Design.TEXT_META, Design.textTertiary, false);
+        if (track.isOnline() || track.durationMs > 0) {
+            String status = track.isOnline() ? track.availability() : MusicLogic.formatTime(track.durationMs);
+            TextView duration = Widgets.text(ctx, status, Design.TEXT_META,
+                    MusicV3.isPreview(track.playKind) ? Design.accent : Design.textSecondary, false);
+            if (track.isOnline()) {
+                duration.setBackground(Widgets.chipBg(ctx, MusicV3.isPreview(track.playKind)));
+                duration.setPadding(Dimen.dp(ctx, 8), Dimen.dp(ctx, 4),
+                        Dimen.dp(ctx, 8), Dimen.dp(ctx, 4));
+            }
             LinearLayout.LayoutParams durLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
             durLp.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
+            durLp.rightMargin = Dimen.dp(ctx, 6);
             row.addView(duration, durLp);
         }
         if (moreListener != null) {
@@ -409,6 +416,17 @@ public final class MusicUi {
         return new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(Design.dark ? 0x33FFFFFF : 0x20102040),
                 primary ? circle : null, primary ? null : circle);
+    }
+
+    public static void findOnSpotify(Context ctx, MusicTrack track) {
+        String query = (track.displayTitle() + " " + track.artist).trim();
+        android.net.Uri uri = android.net.Uri.parse("https://open.spotify.com/search/")
+                .buildUpon().appendPath(query).build();
+        try {
+            ctx.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri));
+        } catch (android.content.ActivityNotFoundException e) {
+            Widgets.toast(ctx, "未找到可打开 Spotify 的应用");
+        }
     }
 
     public static int averageColor(Bitmap bitmap, int fallback) {

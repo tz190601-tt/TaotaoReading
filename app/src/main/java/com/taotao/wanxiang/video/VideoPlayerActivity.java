@@ -60,6 +60,9 @@ import java.util.Map;
 
 public class VideoPlayerActivity extends Activity {
 
+    public static final String EXTRA_CONTINUE = "continueHistory";
+    private final com.taotao.wanxiang.data.PlaybackTime watching =
+            new com.taotao.wanxiang.data.PlaybackTime("video");
     public static final String EXTRA_SITE_KEY = "siteKey";
     public static final String EXTRA_VOD_ID = "vodId";
     public static final String EXTRA_LINE_INDEX = "lineIndex";
@@ -87,6 +90,7 @@ public class VideoPlayerActivity extends Activity {
     private final java.util.HashSet<Integer> triedLines = new java.util.HashSet<>();
     private final PlaybackSession session = new PlaybackSession();
     private ResumeResolver.Snapshot faultSnapshot;
+    private ResumeResolver.Snapshot requestedResume;
     private ResumeResolver.Decision resumeDecision;
     private final java.util.concurrent.ExecutorService progressWriter =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -582,6 +586,7 @@ public class VideoPlayerActivity extends Activity {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
+                watching.update(VideoPlayerActivity.this, isPlaying && !destroyed);
                 playPauseButton.setImageDrawable(Icons.of(VideoPlayerActivity.this,
                         isPlaying ? Icons.PAUSE : Icons.PLAY, Color.WHITE, 24));
                 if (isPlaying) {
@@ -697,7 +702,21 @@ public class VideoPlayerActivity extends Activity {
                     showError("该片暂无播放线路");
                     return;
                 }
-                resolveStartPosition(history);
+                if (getIntent().getBooleanExtra(EXTRA_CONTINUE, false)) {
+                    ContinueTarget target = ContinueTarget.resolve(history, lines);
+                    if (target == null) {
+                        Widgets.toast(this, "请重新选择剧集");
+                        startActivity(new Intent(this, VideoDetailActivity.class)
+                                .putExtra(EXTRA_SITE_KEY, siteKey).putExtra(EXTRA_VOD_ID, vodId));
+                        finish();
+                        return;
+                    }
+                    lineIndex = target.line;
+                    episodeIndex = target.episode;
+                    requestedResume = target.resume;
+                } else {
+                    resolveStartPosition(history);
+                }
                 titleView.setText(item.name);
                 resetFailover();
                 playEpisode(lineIndex, episodeIndex, false);
@@ -1221,7 +1240,8 @@ public class VideoPlayerActivity extends Activity {
                 }
             }
         }
-        ResumeResolver.Snapshot snapshot = faultSnapshot;
+        ResumeResolver.Snapshot snapshot = faultSnapshot != null ? faultSnapshot : requestedResume;
+        requestedResume = null;
         faultSnapshot = null;
         resumeDecision = ResumeResolver.resolve(new ArrayList<>(progress.values()),
                 siteKey, vodId, ep.name, line.name, snapshot);
@@ -1595,6 +1615,7 @@ public class VideoPlayerActivity extends Activity {
     }
 
     private void saveProgress(boolean ended) {
+        watching.update(this, !destroyed && !ended && player != null && player.isPlaying());
         if (player == null || item == null) {
             return;
         }
@@ -1624,9 +1645,15 @@ public class VideoPlayerActivity extends Activity {
         history.positionMs = position;
         history.durationMs = duration;
         history.updateTime = p.updateTime;
+        int line = session.loadedLine();
+        int next = session.loadedEpisode() + 1;
+        String nextName = line >= 0 && line < lines.size() && next > 0
+                && next < lines.get(line).episodes.size()
+                ? lines.get(line).episodes.get(next).name : "";
         progressWriter.execute(() -> {
             repository.dao().upsertEpisodeProgress(p);
             repository.dao().upsertHistory(history);
+            com.taotao.wanxiang.data.ResumeState.rememberNext(this, history, nextName);
         });
     }
 
@@ -2355,6 +2382,7 @@ public class VideoPlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        watching.update(this, false);
         destroyed = true;
         com.taotao.wanxiang.music.AudioOwnership.removeListener(ownershipListener);
         handler.removeCallbacksAndMessages(null);

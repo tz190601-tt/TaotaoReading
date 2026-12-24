@@ -486,7 +486,7 @@ public class VideoDao {
             cv.put("episode_name", entry.episodeName);
             cv.put("position_ms", entry.positionMs);
             cv.put("duration_ms", entry.durationMs);
-            cv.put("update_time", System.currentTimeMillis());
+            cv.put("update_time", entry.updateTime > 0 ? entry.updateTime : System.currentTimeMillis());
             BookDao.db().insertWithOnConflict("watch_history", null, cv,
                     SQLiteDatabase.CONFLICT_REPLACE);
         }

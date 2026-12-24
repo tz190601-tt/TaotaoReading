@@ -201,10 +201,11 @@ public final class MusicProvider {
         }
         MusicSourceParser.PlayResult result = new MusicSourceParser.PlayResult();
         result.url = url;
+        result.playKind = MusicSourceParser.declaredKind(source, track.playKind);
         if (cached != null && url.equals(cached.url)) {
             result.expiresAtMs = cached.expiresAtMs;
             result.expiresAt = cached.expiresAtMs;
-            result.playKind = cached.playKind;
+            if (!cached.playKind.isEmpty()) result.playKind = cached.playKind;
             result.version = cached.version;
             result.lyricsUrl = cached.lyricsUrl;
         }

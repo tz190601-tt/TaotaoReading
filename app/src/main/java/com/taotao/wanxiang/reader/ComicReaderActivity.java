@@ -1114,9 +1114,19 @@ public class ComicReaderActivity extends Activity {
         final int ci = chapterIndex;
         final int pg = currentPage;
         final float r = ratio;
+        final int pages = pageUrls.size();
+        final boolean scrolledToEnd = mode == MODE_SCROLL && pages > 0 && slots.size() == pages
+                && slots.get(pages - 1).loaded && scrollView.getHeight() > 0
+                && !scrollView.canScrollVertically(1);
+        final int lastVisible = scrolledToEnd ? pages - 1
+                : mode == MODE_DUAL ? Math.min(pages - 1, pg + 1) : pg;
+        final boolean end = scrolledToEnd || (mode != MODE_SCROLL && lastVisible == pages - 1
+                && pageImage.getDrawable() != null
+                && (lastVisible == pg || pageImage2.getDrawable() != null));
 
         progressSaver.submit(() -> {
             bookDao.updateProgress(bookId, ci, 0);
+            com.taotao.wanxiang.data.ResumeState.save(this, bookId, ci, 0, lastVisible, pages, end);
             Prefs.putString(ComicReaderActivity.this, posKey(ci),
                     ComicProgress.encode(pg, r));
         });

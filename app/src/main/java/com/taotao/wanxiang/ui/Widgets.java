@@ -117,8 +117,13 @@ public final class Widgets {
 
     public static GradientDrawable chipBg(Context ctx, boolean emphasized) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(emphasized ? Design.accentSoft
-                : (Design.dark ? 0x14FFFFFF : 0x0D000000));
+        int hue = Design.accent & 0x00FFFFFF;
+        d.setOrientation(GradientDrawable.Orientation.TL_BR);
+        d.setColors(emphasized
+                ? new int[]{hue | (Design.dark ? 0x47000000 : 0x30000000), Design.accentSoft,
+                        hue | (Design.dark ? 0x32000000 : 0x21000000)}
+                : Design.dark ? new int[]{0x21FFFFFF, 0x0FFFFFFF, 0x19FFFFFF}
+                : new int[]{0x88FFFFFF, 0x0B617392, 0x4DFFFFFF});
         d.setCornerRadius(Dimen.dp(ctx, Design.RADIUS_PILL));
         int stroke = emphasized
                 ? android.graphics.Color.argb(0x59, android.graphics.Color.red(Design.accent),

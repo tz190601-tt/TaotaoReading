@@ -22,8 +22,11 @@ public final class HomeLogic {
     public static final String SECTION_CONTINUE = "continue";
     public static final String SECTION_RECENT = "recent";
     public static final String SECTION_FAVORITES = "favorites";
+    public static final String SECTION_READING = "reading";
+    public static final String SECTION_SHOWS = "shows";
+    public static final String SECTION_TODAY = "today";
     public static final String[] DEFAULT_SECTIONS =
-            {SECTION_CONTINUE, SECTION_RECENT, SECTION_FAVORITES};
+            {SECTION_CONTINUE, SECTION_READING, SECTION_SHOWS, SECTION_RECENT, SECTION_FAVORITES, SECTION_TODAY};
     public static final int MAX_SEARCH_HISTORY = 10;
     public static final int MAX_SEARCH_QUERY_LEN = 60;
 
@@ -42,14 +45,25 @@ public final class HomeLogic {
         public long trackId;
         public long playlistId;
         public boolean finished;
+        public int progress = -1;
+        public String progressLabel = "";
+        public Runnable openResult;
         public String sourceKey = "";
         public String uri = "";
         public int kind;
         public java.util.List<com.taotao.wanxiang.music.MusicTrack> coverTracks;
     }
 
-    public static boolean isBookFinished(int totalChapters, int lastChapterIndex) {
-        return totalChapters > 0 && lastChapterIndex >= totalChapters - 1;
+    public static boolean isBookFinished(int total, int chapter, boolean reachedEnd) {
+        return total > 0 && chapter == total - 1 && reachedEnd;
+    }
+
+    public static int bookProgress(int total, int chapter, int page, int pages, boolean end) {
+        if (total <= 0 || chapter < 0 || chapter >= total) return -1;
+        if (isBookFinished(total, chapter, end)) return 100;
+        double fraction = pages > 0 && page >= 0 && page < pages
+                ? (page + 1d) / pages : 0;
+        return Math.min(99, (int) Math.floor(100 * (chapter + fraction) / total));
     }
 
     public static boolean isVideoFinished(long positionMs, long durationMs) {
@@ -191,33 +205,33 @@ public final class HomeLogic {
 
     public static int searchRank(Item item, String query) {
         if (query == null || query.trim().isEmpty()) return 0;
-        String q = SearchText.normalize(query);
+        return rank(item, SearchText.normalize(query));
+    }
+
+    private static int rank(Item item, String q) {
+        if (q.isEmpty()) return 0;
         String title = SearchText.normalize(item.title);
-        String sub = SearchText.normalize(item.subtitle);
         if (title.equals(q)) return 0;
         if (title.startsWith(q)) return 1;
         if (title.contains(q)) return 2;
-        if (sub.contains(q)) return 3;
+        if (SearchText.normalize(item.subtitle).contains(q)) return 3;
         return -1;
     }
 
     public static List<Item> filterSearch(List<Item> items, String query, int typeFilter) {
-        List<Item> out = new ArrayList<>();
+        String q = query == null ? "" : SearchText.normalize(query);
+        List<List<Item>> buckets = new ArrayList<>();
+        for (int i = 0; i < 4; i++) buckets.add(new ArrayList<>());
         for (Item item : items) {
             if (!typeMatches(item.type, typeFilter)) continue;
-            if (searchRank(item, query) >= 0) out.add(item);
+            int match = rank(item, q);
+            if (match >= 0) buckets.get(match).add(item);
         }
-        Collections.sort(out, new Comparator<Item>() {
-            @Override
-            public int compare(Item a, Item b) {
-                int ra = searchRank(a, query);
-                int rb = searchRank(b, query);
-                if (ra != rb) return Integer.compare(ra, rb);
-                return Long.compare(b.time, a.time);
-            }
-        });
-        if (out.size() > 100) {
-            return new ArrayList<>(out.subList(0, 100));
+        List<Item> out = new ArrayList<>();
+        for (List<Item> bucket : buckets) {
+            bucket.sort((a, b) -> Long.compare(b.time, a.time));
+            out.addAll(bucket.subList(0, Math.min(100 - out.size(), bucket.size())));
+            if (out.size() == 100) break;
         }
         return out;
     }
@@ -277,11 +291,15 @@ public final class HomeLogic {
 
     public static boolean isSection(String section) {
         return SECTION_CONTINUE.equals(section) || SECTION_RECENT.equals(section)
-                || SECTION_FAVORITES.equals(section);
+                || SECTION_FAVORITES.equals(section) || SECTION_READING.equals(section)
+                || SECTION_SHOWS.equals(section) || SECTION_TODAY.equals(section);
     }
 
     public static String sectionTitle(String section) {
         if (SECTION_CONTINUE.equals(section)) return "继续";
+        if (SECTION_READING.equals(section)) return "最近阅读";
+        if (SECTION_SHOWS.equals(section)) return "正在追看";
+        if (SECTION_TODAY.equals(section)) return "今日足迹";
         if (SECTION_RECENT.equals(section)) return "最近播放";
         if (SECTION_FAVORITES.equals(section)) return "我的收藏";
         return section;
@@ -404,8 +422,10 @@ public final class HomeLogic {
     public static List<Item> recentExcluding(List<Item> recent,
                                              List<Item> continueItems, int cap) {
         Set<Long> shown = new HashSet<>();
+        Set<String> keys = new HashSet<>();
         if (continueItems != null) {
             for (Item item : continueItems) {
+                if (item != null && item.key != null && !item.key.isEmpty()) keys.add(item.key);
                 if (item != null && item.type == TYPE_MUSIC && item.trackId > 0) {
                     shown.add(item.trackId);
                 }
@@ -414,7 +434,7 @@ public final class HomeLogic {
         List<Item> out = new ArrayList<>();
         if (recent != null) {
             for (Item item : recent) {
-                if (item == null || shown.contains(item.trackId)) continue;
+                if (item == null || keys.contains(item.key) || shown.contains(item.trackId)) continue;
                 out.add(item);
                 if (cap > 0 && out.size() >= cap) break;
             }

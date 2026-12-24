@@ -5,7 +5,9 @@ public final class GlassRimTest {
         String shader = GlassShaders.HIGHLIGHT_AGSL;
         if (!shader.contains("float inset = -sdRoundedRect(centeredCoord, halfSize, radius)")
                 || !shader.contains("smoothstep(0.0, max(1.0, radius * 0.32), inset)")
-                || !shader.contains("mix(floorLevel * 0.55, intensity, rim * rim)")
+                || !shader.contains("mix(floorLevel * 0.36, intensity * side, rim * rim)")
+                || !shader.contains("radius * 0.075")
+                || !shader.contains("mix(light, max(light, intensity), glint)")
                 || !shader.contains("color.rgb * color.a")) {
             throw new AssertionError("高光必须沿真实圆角衰减，输出预乘颜色");
         }

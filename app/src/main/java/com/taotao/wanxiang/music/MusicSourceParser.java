@@ -269,6 +269,7 @@ public final class MusicSourceParser {
             t.sourceKey = MusicLogic.onlineSourceKey(source.id, id);
             t.title = capField(title);
             t.artist = capField(artist);
+            t.playKind = declaredKind(source, Json.getString(item, "playKind", ""));
             t.album = capField(Json.getString(item, "album", "").trim());
             t.version = capField(Json.getString(item, "version", "").trim());
             Object dur = item.get("durationMs");
@@ -307,6 +308,8 @@ public final class MusicSourceParser {
             t.artist = capField(MusicMapping.asText(MusicMapping.eval(o, m.artist)));
             t.album = capField(MusicMapping.asText(MusicMapping.eval(o, m.album)));
             t.version = capField(MusicMapping.asText(MusicMapping.eval(o, m.version)));
+            t.playKind = declaredKind(source, m.playKind == null || m.playKind.isEmpty()
+                    ? "" : MusicMapping.asText(MusicMapping.eval(o, m.playKind)));
             t.durationMs = m.durationMs(MusicMapping.eval(o, m.duration));
             String cover = MusicMapping.asText(MusicMapping.eval(o, m.coverUrl));
             if (MusicLogic.hostAllowed(cover, source.baseUrl, source.mediaHosts)) {
@@ -331,6 +334,16 @@ public final class MusicSourceParser {
             if (seenKeys.add(t.sourceKey)) result.tracks.add(t);
         }
         return result;
+    }
+
+    static String declaredKind(MusicSource source, String value) {
+        String kind = MusicV3.normalizePlayKind(value);
+        if (!kind.isEmpty()) return kind;
+        String mapping = source.mapping == null ? "" : String.valueOf(source.mapping.playUrl);
+        String name = String.valueOf(source.name);
+        if (mapping.toLowerCase(java.util.Locale.ROOT).contains("previewurl")
+                || name.contains("试听") || name.contains("試聽")) return "preview";
+        return "";
     }
 
     public static PlayResult parsePlay(String text, MusicSource source) {
@@ -392,7 +405,7 @@ public final class MusicSourceParser {
         result.expiresAtMs = MusicMapping.normalizeExpiresMs(expiresValue,
                 expiresUnit);
         result.expiresAt = result.expiresAtMs;
-        result.playKind = MusicV3.normalizePlayKind(playKind);
+        result.playKind = declaredKind(source, playKind);
         result.version = capField(versionText);
         if (MusicLogic.hostAllowed(lyrics, source.baseUrl, source.mediaHosts)) {
             result.lyricsUrl = lyrics;

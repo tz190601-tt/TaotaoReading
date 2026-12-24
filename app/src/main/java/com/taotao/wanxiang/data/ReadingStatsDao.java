@@ -41,6 +41,16 @@ public class ReadingStatsDao {
         }
     }
 
+    public long todaySeconds() {
+        long day = ReadingStats.epochDayOfMillis(System.currentTimeMillis(),
+                java.util.TimeZone.getDefault());
+        try (Cursor c = BookDao.db().rawQuery(
+                "SELECT SUM(seconds) FROM reading_time WHERE day = ?",
+                new String[]{String.valueOf(day)})) {
+            return c.moveToFirst() ? c.getLong(0) : 0;
+        }
+    }
+
     public List<ReadingStats.Segment> loadAll() {
         List<ReadingStats.Segment> out = new ArrayList<>();
         synchronized (ReadingStatsDao.class) {

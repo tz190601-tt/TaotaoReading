@@ -77,7 +77,7 @@ public class PolishV2370Test {
         check("toggle uses playWhenReady",
                 service.contains("player.getPlayWhenReady()"));
         check("error skip respects userPaused",
-                service.contains("if (!userPaused\n                && skipStreak"));
+                service.replace("\r\n", "\n").contains("if (!userPaused\n                && skipStreak"));
         String repo = new String(Files.readAllBytes(Paths.get(
                 "app/src/main/java/com/taotao/wanxiang/video/"
                         + "VideoRepository.java")), StandardCharsets.UTF_8);

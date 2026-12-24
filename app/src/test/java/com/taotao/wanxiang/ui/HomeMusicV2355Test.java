@@ -76,18 +76,18 @@ public final class HomeMusicV2355Test {
     }
 
     public static void main(String[] args) {
-        check("首页默认三板块顺序",
+        check("首页默认六板块顺序",
                 HomeLogic.visibleSections("", "").equals(Arrays.asList(
-                        "continue", "recent", "favorites")));
+                        "continue", "reading", "shows", "recent", "favorites", "today")));
         check("旧顺序插入最近播放",
                 HomeLogic.allSectionsInOrder("favorites,continue").equals(
-                        Arrays.asList("favorites", "continue", "recent")));
+                        Arrays.asList("favorites", "today", "continue", "reading", "shows", "recent")));
         check("旧顺序最近播放居中",
                 HomeLogic.allSectionsInOrder("continue,favorites").equals(
-                        Arrays.asList("continue", "recent", "favorites")));
+                        Arrays.asList("continue", "reading", "shows", "recent", "favorites", "today")));
         check("隐藏最近播放",
                 HomeLogic.visibleSections("", "recent").equals(
-                        Arrays.asList("continue", "favorites")));
+                        Arrays.asList("continue", "reading", "shows", "favorites", "today")));
         check("至少保留一个板块",
                 !HomeLogic.canHideSection(
                         Arrays.asList("continue"), "continue")
@@ -256,9 +256,9 @@ public final class HomeMusicV2355Test {
                         && home.contains("PREF_SEARCH_HISTORY")
                         && home.contains("MosaicCoverView"));
         String gradle = read("app/build.gradle");
-        check("versionCode 128", gradle.contains("versionCode = 128"));
-        check("versionName 2.3.72",
-                gradle.contains("versionName = \"2.3.72\""));
+        check("versionCode 129", gradle.contains("versionCode = 129"));
+        check("versionName 2.4.0",
+                gradle.contains("versionName = \"2.4.0\""));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURES");

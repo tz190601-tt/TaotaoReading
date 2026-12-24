@@ -96,7 +96,10 @@ public final class GlassShaders {
             "    float2 normal = float2(cos(angle), sin(angle));\n" +
             "    float d = dot(grad, normal);\n" +
             "    float intensity = floorLevel + (1.0 - floorLevel) * pow(abs(d), falloff);\n" +
-            "    float light = mix(floorLevel * 0.55, intensity, rim * rim);\n" +
+            "    float side = 0.74 + 0.26 * smoothstep(-0.7, 0.7, d);\n" +
+            "    float glint = 1.0 - smoothstep(0.0, max(1.0, radius * 0.075), inset);\n" +
+            "    float light = mix(floorLevel * 0.36, intensity * side, rim * rim);\n" +
+            "    light = mix(light, max(light, intensity), glint);\n" +
             "    return half4(color.rgb * color.a, color.a) * light;\n" +
             "}";
 }

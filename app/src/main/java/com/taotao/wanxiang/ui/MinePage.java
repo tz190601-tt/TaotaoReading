@@ -96,6 +96,11 @@ public class MinePage extends PageView {
         Widgets.rowValue(ctx, aggregateRow, "");
         aggregateRow.setOnClickListener(v -> startAggregateImport());
         sourceGroup.addView(aggregateRow);
+        sourceGroup.addView(Widgets.insetDivider(ctx, 62));
+        LinearLayout health = cardRow(ctx, Icons.REFRESH, "源健康", 0xFF219887);
+        Widgets.rowValue(ctx, health, "");
+        health.setOnClickListener(SourceOverview::show);
+        sourceGroup.addView(health);
 
         LinearLayout appearance = addGroup(ctx, root, "外观");
         LinearLayout themeRow = cardRow(ctx, Icons.SUN, "主题", 0xFFE8A13A);
@@ -211,8 +216,15 @@ public class MinePage extends PageView {
                 android.graphics.Color.red(color),
                 android.graphics.Color.green(color),
                 android.graphics.Color.blue(color));
-        row.addView(Widgets.iconTile(ctx, iconType, color,
-                tileColor, Design.ICON_TILE, 22));
+        if (iconType == Icons.INFO) {
+            android.widget.ImageView logo = new android.widget.ImageView(ctx);
+            logo.setImageDrawable(ctx.getApplicationInfo().loadIcon(ctx.getPackageManager()));
+            int side = Dimen.dp(ctx, Design.ICON_TILE);
+            row.addView(logo, new LinearLayout.LayoutParams(side, side));
+        } else {
+            row.addView(Widgets.iconTile(ctx, iconType, color,
+                    tileColor, Design.ICON_TILE, 22));
+        }
         TextView label = Widgets.text(ctx, title, Design.TEXT_BODY,
                 Design.textPrimary, false);
         label.setSingleLine(true);

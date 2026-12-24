@@ -30,16 +30,17 @@ public class HomeLogicTest {
         check("rank", found.size() == 3 && found.get(0).type == 2
                 && found.get(2).type == 1);
         check("type filter", HomeLogic.filterSearch(pool, "活着", 0).size() == 1);
-        check("sections default", HomeLogic.visibleSections("", "").size() == 3);
+        check("sections default", HomeLogic.visibleSections("", "").size() == 6);
         check("sections hidden", HomeLogic.visibleSections(
-                "favorites,continue", "continue").size() == 2);
+                "favorites,continue", "continue").size() == 5);
         check("sections order", HomeLogic.SECTION_FAVORITES.equals(
                 HomeLogic.visibleSections("favorites,continue", "").get(0)));
-        check("move", HomeLogic.SECTION_RECENT.equals(HomeLogic.move(
+        check("move", HomeLogic.SECTION_READING.equals(HomeLogic.move(
                 HomeLogic.allSectionsInOrder(""), 0, 1).get(0)));
-        check("book finished", HomeLogic.isBookFinished(10, 9)
-                && !HomeLogic.isBookFinished(10, 8)
-                && !HomeLogic.isBookFinished(0, 0));
+        check("book finished", HomeLogic.isBookFinished(10, 9, true)
+                && !HomeLogic.isBookFinished(10, 9, false)
+                && !HomeLogic.isBookFinished(10, 8, true)
+                && !HomeLogic.isBookFinished(0, 0, true));
         check("video finished", HomeLogic.isVideoFinished(3570000, 3600000)
                 && !HomeLogic.isVideoFinished(1800000, 3600000)
                 && !HomeLogic.isVideoFinished(59000, 60000)

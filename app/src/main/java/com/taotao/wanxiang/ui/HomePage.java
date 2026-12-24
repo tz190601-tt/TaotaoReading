@@ -16,6 +16,12 @@ import android.widget.TextView;
 
 import com.taotao.wanxiang.MainActivity;
 import com.taotao.wanxiang.data.Book;
+import com.taotao.wanxiang.data.PlaybackTime;
+import com.taotao.wanxiang.data.ReadingStats;
+import com.taotao.wanxiang.data.ReadingStatsDao;
+import com.taotao.wanxiang.data.ResumeState;
+import com.taotao.wanxiang.music.MusicLogic;
+import com.taotao.wanxiang.video.VideoPlayerActivity;
 import com.taotao.wanxiang.data.BookDao;
 import com.taotao.wanxiang.data.VideoDao;
 import com.taotao.wanxiang.music.MusicDao;
@@ -55,6 +61,13 @@ public class HomePage extends PageView {
     private List<HomeLogic.Item> continueItems = new ArrayList<>();
     private List<HomeLogic.Item> favoriteItems = new ArrayList<>();
     private List<HomeLogic.Item> recentItems = new ArrayList<>();
+    private final long[] today = new long[3];
+    private List<HomeLogic.Item> reading = new ArrayList<>();
+    private List<HomeLogic.Item> shows = new ArrayList<>();
+    private GlobalSearch online;
+    private int localLimit = 12;
+    private int filterGeneration;
+    private List<HomeLogic.Item> cachedHits;
     private List<HomeLogic.Item> searchPool = new ArrayList<>();
     private boolean hasAnyContent;
     private Runnable pendingSearch;
@@ -79,6 +92,12 @@ public class HomePage extends PageView {
         LinearLayout titleRow = new LinearLayout(ctx);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView brand = new ImageView(ctx);
+        brand.setImageDrawable(ctx.getApplicationInfo().loadIcon(ctx.getPackageManager()));
+        int mark = Dimen.dp(ctx, 30);
+        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(mark, mark);
+        brandLp.rightMargin = Dimen.dp(ctx, 9);
+        titleRow.addView(brand, brandLp);
         titleRow.addView(Widgets.pageTitle(ctx, "万象"), new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         ImageView editButton = Widgets.headerAction(ctx, Icons.EDIT, "编辑首页");
@@ -101,6 +120,7 @@ public class HomePage extends PageView {
 
             @Override
             public void afterTextChanged(Editable s) {
+                resetSearch();
                 if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
                 pendingSearch = HomePage.this::render;
                 handler.postDelayed(pendingSearch, 250);
@@ -113,6 +133,7 @@ public class HomePage extends PageView {
             final int index = i;
             filterChips[i] = Widgets.chip(ctx, FILTERS[i], i == 0);
             filterChips[i].setOnClickListener(v -> {
+                resetSearch();
                 typeFilter = index == 0 ? -1 : index - 1;
                 render();
             });
@@ -209,10 +230,15 @@ public class HomePage extends PageView {
         final int generation = loadGeneration.incrementAndGet();
         final Context ctx = getContext().getApplicationContext();
         App.io().execute(() -> {
+            long[] times = {0, PlaybackTime.today(ctx, "video"), PlaybackTime.today(ctx, "music")};
             List<HomeLogic.Item> continueRaw = new ArrayList<>();
             List<HomeLogic.Item> favorites = new ArrayList<>();
             List<HomeLogic.Item> pool = new ArrayList<>();
             boolean any = false;
+            try {
+                times[0] = new ReadingStatsDao(ctx).todaySeconds();
+            } catch (Exception ignored) {
+            }
             try {
                 for (Book book : new BookDao(ctx).listAll()) {
                     any = true;
@@ -244,7 +270,19 @@ public class HomePage extends PageView {
                 List<MusicTrack> recent = musicDao.listRecentPlayed(10);
                 if (!recent.isEmpty()) {
                     any = true;
-                    continueRaw.add(musicItem(recent.get(0)));
+                    HomeLogic.Item now = musicItem(recent.get(0));
+                    now.time = recent.get(0).lastPlayedAt;
+                    continueRaw.add(now);
+                    MusicDao.QueueSnapshot snap = musicDao.loadQueue();
+                    if (snap != null && snap.positionMs > 0) {
+                        int at = snap.entryIds.indexOf(snap.currentEntryId);
+                        if (at >= 0 && at < snap.trackIds.size() && snap.trackIds.get(at) == now.trackId) {
+                            now.progressLabel = "听至 " + MusicLogic.formatTime(snap.positionMs);
+                            if (!recent.get(0).isOnline() && recent.get(0).durationMs > 0) {
+                                now.progress = (int) Math.min(100, snap.positionMs * 100 / recent.get(0).durationMs);
+                            }
+                        }
+                    }
                     for (MusicTrack track : recent) {
                         recentRaw.add(musicItem(track));
                     }
@@ -266,8 +304,12 @@ public class HomePage extends PageView {
                     Prefs.getString(ctx, PREF_HIDDEN_ITEMS, ""));
             final List<HomeLogic.Item> continueFinal =
                     HomeLogic.continueVisible(continueRaw, hiddenItems, 8);
-            final List<HomeLogic.Item> recentFinal =
-                    HomeLogic.recentExcluding(recentRaw, continueFinal, 10);
+            List<HomeLogic.Item> books = new ArrayList<>();
+            List<HomeLogic.Item> videos = new ArrayList<>();
+            for (HomeLogic.Item item : HomeLogic.sortByTimeDesc(continueRaw)) {
+                if (item.type == HomeLogic.TYPE_BOOK && books.size() < 9) books.add(item);
+                if (item.type == HomeLogic.TYPE_VIDEO && videos.size() < 9 && !item.finished) videos.add(item);
+            }
             List<HomeLogic.Item> favoritesSorted =
                     HomeLogic.sortByTimeDesc(favorites);
             final List<HomeLogic.Item> favoritesFinal = favoritesSorted.size() > 50
@@ -278,10 +320,14 @@ public class HomePage extends PageView {
             final boolean anyFinal = any;
             App.onMain(() -> {
                 if (generation != loadGeneration.get()) return;
+                System.arraycopy(times, 0, today, 0, 3);
+                reading = books;
+                shows = videos;
                 continueItems = continueFinal;
-                recentItems = recentFinal;
+                recentItems = recentRaw;
                 favoriteItems = favoritesFinal;
                 searchPool = poolFinal;
+                cachedHits = null;
                 hasAnyContent = anyFinal;
                 if (isShown()) render();
             });
@@ -302,8 +348,13 @@ public class HomePage extends PageView {
         item.coverUrl = book.coverUrl == null ? "" : book.coverUrl;
         item.time = Math.max(book.lastReadTime, book.addTime);
         item.bookId = book.id;
-        item.finished = HomeLogic.isBookFinished(book.totalChapters,
-                book.lastChapterIndex);
+        if (book.lastReadTime > 0) {
+            item.time = book.lastReadTime;
+            item.progress = ResumeState.progress(getContext(), book);
+            item.finished = item.progress == 100;
+            item.progressLabel = item.finished ? "已读完" : "第 " + (book.lastChapterIndex + 1)
+                    + " 章" + (item.progress >= 0 ? " · " + item.progress + "%" : "");
+        }
         return item;
     }
 
@@ -317,8 +368,15 @@ public class HomePage extends PageView {
         item.time = entry.updateTime;
         item.siteKey = entry.siteKey;
         item.vodId = entry.vodId;
-        item.finished = HomeLogic.isVideoFinished(entry.positionMs,
-                entry.durationMs);
+        if (HomeLogic.isVideoFinished(entry.positionMs, entry.durationMs)) {
+            String next = ResumeState.next(getContext(), entry);
+            item.finished = next != null && next.isEmpty();
+            item.progressLabel = next == null ? "查看后续" : item.finished ? "已看完" : "接着看 · " + next;
+        } else if (entry.positionMs > 0) {
+            item.progress = entry.durationMs > 0 ? entry.progressPercent() : -1;
+            item.progressLabel = MusicLogic.formatTime(entry.positionMs)
+                    + (entry.durationMs > 0 ? " / " + MusicLogic.formatTime(entry.durationMs) : "");
+        }
         return item;
     }
 
@@ -327,7 +385,7 @@ public class HomePage extends PageView {
         item.type = HomeLogic.TYPE_MUSIC;
         item.key = "music:" + track.sourceKey;
         item.title = track.displayTitle();
-        item.subtitle = track.displayArtist();
+        item.subtitle = track.playbackArtist();
         item.coverUrl = track.coverUrl == null ? "" : track.coverUrl;
         item.time = Math.max(track.lastPlayedAt, track.likedAt);
         item.trackId = track.id;
@@ -371,18 +429,10 @@ public class HomePage extends PageView {
         listRoot.removeAllViews();
         String q = query();
         if (!q.isEmpty() || typeFilter >= 0) {
-            List<HomeLogic.Item> results =
-                    HomeLogic.filterSearch(searchPool, q, typeFilter);
-            if (results.isEmpty()) {
-                listRoot.addView(Widgets.emptyState(getContext(), Icons.SEARCH,
-                        UiCopy.noResult(q), null));
-                listRoot.addView(noResultEntries());
-                return;
-            }
-            listRoot.addView(groupedRows(results, false));
+            renderSearch(q);
             return;
         }
-        if (!hasAnyContent) {
+        if (!hasAnyContent && today[0] + today[1] + today[2] == 0) {
             renderEmpty();
             return;
         }
@@ -390,12 +440,25 @@ public class HomePage extends PageView {
                 Prefs.getString(getContext(), PREF_ORDER, ""),
                 Prefs.getString(getContext(), PREF_HIDDEN, ""));
         boolean rendered = false;
+        boolean hasHero = sections.contains(HomeLogic.SECTION_CONTINUE) && !continueItems.isEmpty();
         for (String section : sections) {
+            if (HomeLogic.SECTION_TODAY.equals(section)) {
+                if (today[0] + today[1] + today[2] > 0) {
+                    listRoot.addView(sectionHeader(section));
+                    listRoot.addView(todayCard());
+                    rendered = true;
+                }
+                continue;
+            }
             List<HomeLogic.Item> items;
             if (HomeLogic.SECTION_CONTINUE.equals(section)) {
                 items = continueItems;
+            } else if (HomeLogic.SECTION_READING.equals(section) || HomeLogic.SECTION_SHOWS.equals(section)) {
+                items = HomeLogic.SECTION_READING.equals(section) ? reading : shows;
+                if (hasHero) items = HomeLogic.recentExcluding(items, continueItems.subList(0, 1), 8);
             } else if (HomeLogic.SECTION_RECENT.equals(section)) {
-                items = recentItems;
+                items = hasHero ? HomeLogic.recentExcluding(recentItems,
+                        java.util.Collections.singletonList(continueItems.get(0)), 10) : recentItems;
             } else {
                 items = favoriteItems;
             }
@@ -404,12 +467,16 @@ public class HomePage extends PageView {
             listRoot.addView(sectionHeader(section));
             if (HomeLogic.SECTION_CONTINUE.equals(section)) {
                 listRoot.addView(heroCard(items.get(0)));
-                if (items.size() > 1) {
-                    listRoot.addView(groupedRows(
-                            items.subList(1, items.size()), true));
+                List<HomeLogic.Item> more = new ArrayList<>();
+                for (HomeLogic.Item item : items.subList(1, items.size())) {
+                    if (item.type == HomeLogic.TYPE_MUSIC && sections.contains(HomeLogic.SECTION_RECENT)) continue;
+                    if (item.type == HomeLogic.TYPE_BOOK && sections.contains(HomeLogic.SECTION_READING)) continue;
+                    if (item.type == HomeLogic.TYPE_VIDEO && sections.contains(HomeLogic.SECTION_SHOWS)) continue;
+                    more.add(item);
                 }
+                if (!more.isEmpty()) listRoot.addView(groupedRows(more, true));
             } else {
-                listRoot.addView(groupedRows(items, false));
+                listRoot.addView(shelf(items));
             }
         }
         if (!rendered) {
@@ -429,6 +496,191 @@ public class HomePage extends PageView {
             return;
         }
         listRoot.addView(quickEntries());
+    }
+
+    private void resetSearch() {
+        if (online != null) online.cancel();
+        online = null;
+        localLimit = 12;
+        cachedHits = null;
+        filterGeneration++;
+    }
+
+    public void stopOnlineSearch() {
+        if (online != null && online.running()) resetSearch();
+    }
+
+    private TextView heading(String title) {
+        TextView label = Widgets.text(getContext(), title, 17f, Design.textPrimary, true);
+        int gap = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        label.setPadding(gap, gap, gap, gap / 2);
+        return label;
+    }
+
+    private TextView action(String title) {
+        TextView button = Widgets.ghostButton(getContext(), title);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.topMargin = Dimen.dp(getContext(), 10);
+        button.setLayoutParams(lp);
+        return button;
+    }
+
+    private void renderSearch(String q) {
+        if (!q.isEmpty()) {
+            TextView button = action(online == null ? "搜索在线源" : online.status());
+            button.setOnClickListener(v -> {
+                if (online != null && online.noSources()) {
+                    SourceOverview.show(v);
+                    return;
+                }
+                if (online != null && online.running()) {
+                    resetSearch();
+                } else {
+                    recordSearchHistory();
+                    online = new GlobalSearch(getContext(), HomeLogic.cleanSearchQuery(q), typeFilter,
+                            () -> {
+                                if (isShown()) render();
+                            });
+                }
+                render();
+            });
+            listRoot.addView(button);
+        }
+        if (online != null) {
+            String[] labels = {"在线书漫", "在线影视", "在线音乐"};
+            for (int type = 0; type < labels.length; type++) {
+                List<HomeLogic.Item> items = online.items(type);
+                if (items.isEmpty()) continue;
+                listRoot.addView(heading(labels[type]));
+                listRoot.addView(groupedRows(items, false));
+            }
+        }
+        int generation = ++filterGeneration;
+        List<HomeLogic.Item> pool = searchPool;
+        int filter = typeFilter;
+        if (cachedHits != null) {
+            showLocal(cachedHits, q);
+            return;
+        }
+        App.io().execute(() -> {
+            List<HomeLogic.Item> results = HomeLogic.filterSearch(pool, q, filter);
+            App.onMain(() -> {
+                if (generation != filterGeneration || !isShown()) return;
+                cachedHits = results;
+                showLocal(results, q);
+            });
+        });
+    }
+
+    private void showLocal(List<HomeLogic.Item> results, String q) {
+        if (results.isEmpty()) {
+            if (online == null) {
+                listRoot.addView(Widgets.emptyState(getContext(), Icons.SEARCH,
+                        q.isEmpty() ? UiCopy.noResult(q) : "本地暂无匹配", null));
+                listRoot.addView(noResultEntries());
+            }
+            return;
+        }
+        if (!q.isEmpty()) listRoot.addView(heading("本地"));
+        listRoot.addView(groupedRows(results.subList(0, Math.min(localLimit, results.size())), false));
+        if (results.size() > localLimit) {
+            TextView more = action("显示更多");
+            more.setOnClickListener(v -> {
+                localLimit += 12;
+                render();
+            });
+            listRoot.addView(more);
+        }
+    }
+
+    private void resume(HomeLogic.Item item) {
+        if (item.type == HomeLogic.TYPE_VIDEO) {
+            Intent intent = new Intent(getContext(), VideoPlayerActivity.class)
+                    .putExtra(VideoPlayerActivity.EXTRA_SITE_KEY, item.siteKey)
+                    .putExtra(VideoPlayerActivity.EXTRA_VOD_ID, item.vodId)
+                    .putExtra(VideoPlayerActivity.EXTRA_CONTINUE, true);
+            getContext().startActivity(intent);
+        } else {
+            openItem(item);
+        }
+    }
+
+    private View todayCard() {
+        Context ctx = getContext();
+        LinearLayout card = Widgets.groupCard(ctx);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        int gap = Dimen.dp(ctx, Design.SPACE_PAGE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.leftMargin = lp.rightMargin = gap;
+        card.setLayoutParams(lp);
+        String[] labels = {"阅读", "观影", "听歌"};
+        for (int i = 0; i < today.length; i++) {
+            LinearLayout col = new LinearLayout(ctx);
+            col.setGravity(Gravity.CENTER);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(0, gap, 0, gap);
+            TextView name = Widgets.text(ctx, labels[i], Design.TEXT_SUB, Design.textSecondary, false);
+            name.setGravity(Gravity.CENTER);
+            col.addView(name);
+            TextView value = Widgets.text(ctx, ReadingStats.formatDuration(today[i]),
+                    Design.TEXT_BODY, Design.textPrimary, true);
+            value.setGravity(Gravity.CENTER);
+            col.addView(value);
+            card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        return card;
+    }
+
+    private View shelf(List<HomeLogic.Item> items) {
+        Context ctx = getContext();
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(ctx);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(ctx);
+        int gap = Dimen.dp(ctx, Design.SPACE_PAGE);
+        strip.setPadding(gap, 0, gap, 0);
+        scroll.addView(strip);
+        for (HomeLogic.Item item : items) {
+            LinearLayout tile = new LinearLayout(ctx);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Design.accentSoft), null,
+                    new android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE)));
+            boolean square = item.type == HomeLogic.TYPE_PLAYLIST || item.type == HomeLogic.TYPE_MUSIC;
+            int h = Dimen.dp(ctx, 126);
+            int w = square ? h : item.type == HomeLogic.TYPE_BOOK ? h * 3 / 4 : h * 2 / 3;
+            tile.addView(coverFor(item, null), new LinearLayout.LayoutParams(w, h));
+            TextView title = Widgets.text(ctx, item.title, Design.TEXT_BODY, Design.textPrimary, true);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setPadding(0, Dimen.dp(ctx, 6), 0, 0);
+            tile.addView(title);
+            String caption = item.progressLabel.isEmpty() ? item.subtitle : item.progressLabel;
+            if (item.type == HomeLogic.TYPE_VIDEO) {
+                if (caption.startsWith("接着看 · ")) caption = caption.substring("接着看 · ".length()) + " · 待看";
+                else if (!item.subtitle.isEmpty() && !item.progressLabel.isEmpty() && item.progress >= 0) {
+                    caption = item.subtitle + " · " + item.progress + "%";
+                }
+            }
+            TextView sub = Widgets.text(ctx, caption, Design.TEXT_SUB, Design.textSecondary, false);
+            sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tile.addView(sub);
+            tile.setOnClickListener(v -> {
+                if (item.type == HomeLogic.TYPE_VIDEO && !item.progressLabel.isEmpty()) resume(item);
+                else openItem(item);
+            });
+            if (item.type == HomeLogic.TYPE_VIDEO) {
+                tile.setOnLongClickListener(v -> {
+                    openItem(item);
+                    return true;
+                });
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, -2);
+            if (strip.getChildCount() > 0) lp.leftMargin = Dimen.dp(ctx, 14);
+            strip.addView(tile, lp);
+        }
+        return scroll;
     }
 
     private LinearLayout groupedRows(List<HomeLogic.Item> items, boolean inContinue) {
@@ -660,6 +912,45 @@ public class HomePage extends PageView {
         historyRow.addView(clear, clearLp);
     }
 
+    private View coverFor(HomeLogic.Item item, java.util.function.Consumer<android.graphics.Bitmap> tint) {
+        if (item.type == HomeLogic.TYPE_PLAYLIST
+                && item.coverTracks != null && !item.coverTracks.isEmpty()) {
+            MusicUi.MosaicCoverView mosaic =
+                    new MusicUi.MosaicCoverView(getContext());
+            mosaic.setTracks(item.coverTracks);
+            return mosaic;
+        } else if (item.type == HomeLogic.TYPE_MUSIC
+                || item.type == HomeLogic.TYPE_PLAYLIST) {
+            MusicUi.CoverView cover = new MusicUi.CoverView(getContext());
+            MusicTrack track = new MusicTrack();
+            track.id = item.trackId;
+            track.title = item.title;
+            track.artist = item.subtitle;
+            track.coverUrl = item.coverUrl;
+            track.sourceKey = item.sourceKey;
+            track.uri = item.uri;
+            track.kind = item.kind;
+            cover.setBitmapListener(tint);
+            cover.setTrack(track);
+            return cover;
+        } else if (item.type == HomeLogic.TYPE_VIDEO) {
+            VideoPosterView poster = new VideoPosterView(getContext());
+            poster.setBitmapListener(tint);
+            poster.setPoster(item.coverUrl, item.title);
+            return poster;
+        } else {
+            CoverView cover = new CoverView(getContext());
+            Book book = new Book();
+            book.id = item.bookId;
+            book.name = item.title;
+            book.author = item.subtitle;
+            book.coverUrl = item.coverUrl;
+            cover.setBitmapListener(tint);
+            cover.setBook(book);
+            return cover;
+        }
+    }
+
     private LinearLayout itemRow(HomeLogic.Item item, boolean inContinue) {
         return itemRow(item, inContinue, false);
     }
@@ -682,39 +973,10 @@ public class HomePage extends PageView {
         row.setContentDescription(item.subtitle == null
                 || item.subtitle.isEmpty()
                 ? item.title : item.title + " " + item.subtitle);
-        if (item.type == HomeLogic.TYPE_PLAYLIST
-                && item.coverTracks != null && !item.coverTracks.isEmpty()) {
-            MusicUi.MosaicCoverView mosaic =
-                    new MusicUi.MosaicCoverView(getContext());
-            mosaic.setTracks(item.coverTracks);
-            row.addView(mosaic, new LinearLayout.LayoutParams(coverW, coverH));
-        } else if (item.type == HomeLogic.TYPE_MUSIC
-                || item.type == HomeLogic.TYPE_PLAYLIST) {
-            MusicUi.CoverView cover = new MusicUi.CoverView(getContext());
-            MusicTrack track = new MusicTrack();
-            track.id = item.trackId;
-            track.title = item.title;
-            track.artist = item.subtitle;
-            track.coverUrl = item.coverUrl;
-            track.sourceKey = item.sourceKey;
-            track.uri = item.uri;
-            track.kind = item.kind;
-            cover.setTrack(track);
-            row.addView(cover, new LinearLayout.LayoutParams(coverW, coverH));
-        } else if (item.type == HomeLogic.TYPE_VIDEO) {
-            VideoPosterView poster = new VideoPosterView(getContext());
-            poster.setPoster(item.coverUrl, item.title);
-            row.addView(poster, new LinearLayout.LayoutParams(coverW, coverH));
-        } else {
-            CoverView cover = new CoverView(getContext());
-            Book book = new Book();
-            book.id = item.bookId;
-            book.name = item.title;
-            book.author = item.subtitle;
-            book.coverUrl = item.coverUrl;
-            cover.setBook(book);
-            row.addView(cover, new LinearLayout.LayoutParams(coverW, coverH));
-        }
+        if (hero) GlassMotion.tint(row, Design.accent);
+        row.addView(coverFor(item, hero ? bitmap ->
+                GlassMotion.tint(row, MusicUi.averageColor(bitmap, Design.accent)) : null),
+                new LinearLayout.LayoutParams(coverW, coverH));
         LinearLayout texts = new LinearLayout(getContext());
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams textsLp = new LinearLayout.LayoutParams(
@@ -738,11 +1000,28 @@ public class HomePage extends PageView {
             subLp.topMargin = Dimen.dp(getContext(), 3);
             texts.addView(sub, subLp);
         }
+        if ((hero || inContinue) && !item.progressLabel.isEmpty()) {
+            TextView status = Widgets.text(getContext(), item.progressLabel, Design.TEXT_SUB,
+                    Design.accent, true);
+            status.setSingleLine(true);
+            status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            texts.addView(status);
+            if (item.progress >= 0) {
+                android.widget.ProgressBar progress = new android.widget.ProgressBar(getContext(),
+                        null, android.R.attr.progressBarStyleHorizontal);
+                progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Design.accent));
+                progress.setProgress(item.progress);
+                texts.addView(progress, new LinearLayout.LayoutParams(-1, Dimen.dp(getContext(), 8)));
+            }
+        }
         if (hero && item.type != HomeLogic.TYPE_BOOK) {
             ImageView play = new ImageView(getContext());
             play.setImageDrawable(Icons.ofFilled(getContext(), Icons.PLAY,
                     Design.accent, 28));
-            int playSize = Dimen.dp(getContext(), 40);
+            int playSize = Dimen.dp(getContext(), 48);
+            play.setContentDescription("继续播放 " + item.title);
+            play.setBackground(Widgets.glassPillBg(getContext()));
+            play.setOnClickListener(v -> resume(item));
             row.addView(play, new LinearLayout.LayoutParams(playSize, playSize));
         }
         ImageView chevron = new ImageView(getContext());
@@ -771,7 +1050,9 @@ public class HomePage extends PageView {
 
     private void openItem(HomeLogic.Item item) {
         recordSearchHistory();
-        if (item.type == HomeLogic.TYPE_BOOK) {
+        if (item.openResult != null) {
+            item.openResult.run();
+        } else if (item.type == HomeLogic.TYPE_BOOK) {
             ReaderRouter.open(getContext(), item.bookId);
         } else if (item.type == HomeLogic.TYPE_VIDEO) {
             Intent intent = new Intent(getContext(), VideoDetailActivity.class);

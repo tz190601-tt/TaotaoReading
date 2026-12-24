@@ -122,7 +122,6 @@ public class MusicPlaybackService extends MediaBrowserService {
     private long preloadExpiresAtMs;
     private boolean preloadRefreshed;
     private String lastResolvedUrl = "";
-    private String currentPlayKind = "";
     private long preloadGeneration;
     private long queueGeneration;
     private long prepareGeneration;
@@ -147,6 +146,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     private volatile boolean destroyed;
     private int resolveRetry;
     private boolean resolving;
+    private long requestedPosition;
     private int skipStreak;
     private long sleepAtElapsed = -1;
     private boolean sleepAtTrackEnd;
@@ -692,6 +692,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     @Override
     public void onDestroy() {
+        listening.update(this, false);
         destroyed = true;
         saveState();
         handler.removeCallbacks(tick);
@@ -898,6 +899,8 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void prepareCurrent(long positionMs, boolean autoplay) {
         prepareGeneration++;
+        resolving = false;
+        requestedPosition = 0;
         cancelCrossfade();
         MusicTrack track = currentTrack();
         if (track == null) return;
@@ -907,6 +910,8 @@ public class MusicPlaybackService extends MediaBrowserService {
             if (player != null) {
                 player.setPlayWhenReady(false);
                 player.pause();
+                player.stop();
+                player.clearMediaItems();
             }
             resolveAndPrepare(track, positionMs, autoplay);
         } else {
@@ -920,6 +925,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         final long gen = ownershipGeneration;
         final long prepGen = prepareGeneration;
         final long trackId = track.id;
+        requestedPosition = Math.max(0, positionMs);
         resolving = true;
         MusicPlayer.state().buffering = true;
         syncState();
@@ -950,11 +956,12 @@ public class MusicPlaybackService extends MediaBrowserService {
                         return;
                     }
                     lastResolvedUrl = result.url;
-                    currentPlayKind = result.playKind;
-                    MusicPlayer.state().lyricsUrl = result.lyricsUrl;
-                    if (result.isPreview()) {
-                        MusicPlayer.state().error = "试听片段";
+                    if (!result.playKind.isEmpty() && !result.playKind.equals(current.playKind)) {
+                        current.playKind = result.playKind;
+                        MusicTrack saved = current.copy();
+                        App.io().execute(() -> dao.rememberKind(saved));
                     }
+                    MusicPlayer.state().lyricsUrl = result.lyricsUrl;
                     prepareUri(current, result.url, positionMs,
                             autoplay && !userPaused, fresh);
                 });
@@ -1074,7 +1081,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (player.getPlaybackState() == Player.STATE_ENDED) {
             prepareCurrent(0, true);
         } else if (player.getPlaybackState() == Player.STATE_IDLE) {
-            prepareCurrent(player.getCurrentPosition(), true);
+            prepareCurrent(resolving ? requestedPosition : player.getCurrentPosition(), true);
         } else {
             player.setPlayWhenReady(true);
             player.play();
@@ -1169,6 +1176,8 @@ public class MusicPlaybackService extends MediaBrowserService {
     private void stopAndClearInternal() {
         queueGeneration++;
         prepareGeneration++;
+        resolving = false;
+        requestedPosition = 0;
         cancelCrossfade();
         if (altPlayer != null && altPlayer != player) {
             altPlayer.stop();
@@ -1534,13 +1543,17 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (!queueOrder.equals(queue.trackIds)) queueOrder = new ArrayList<>(queue.trackIds);
         final List<Long> ids = queueOrder;
         final int index = queue.currentIndex;
-        final long pos = positionOverrideMs >= 0 ? positionOverrideMs
+        final long pos = positionOverrideMs >= 0 ? positionOverrideMs : resolving ? requestedPosition
                 : (player == null ? 0 : Math.max(0, player.getCurrentPosition()));
         final int mode = queue.mode;
         QUEUE_IO.execute(() -> dao.saveQueue(ids, index, pos, mode));
     }
 
+    private final com.taotao.wanxiang.data.PlaybackTime listening =
+            new com.taotao.wanxiang.data.PlaybackTime("music");
+
     private void syncState() {
+        listening.update(this, !destroyed && player != null && player.isPlaying());
         MusicPlayer.State state = MusicPlayer.state();
         MusicTrack track = currentTrack();
         state.current = track;
@@ -1561,10 +1574,10 @@ public class MusicPlaybackService extends MediaBrowserService {
                     && player.getPlaybackState() != Player.STATE_IDLE;
             state.buffering = resolving
                     || player.getPlaybackState() == Player.STATE_BUFFERING;
-            state.positionMs = Math.max(0, player.getCurrentPosition());
+            state.positionMs = resolving ? requestedPosition : Math.max(0, player.getCurrentPosition());
             long duration = player.getDuration();
-            state.durationMs = duration > 0 ? duration
-                    : (track == null ? 0 : track.durationMs);
+            state.durationMs = resolving ? 0 : duration > 0 ? duration
+                    : (track == null || track.isOnline() ? 0 : track.durationMs);
         }
         updateSession();
         MusicPlayer.notifyChanged();

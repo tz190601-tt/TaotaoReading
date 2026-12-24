@@ -14,9 +14,11 @@ import java.util.List;
 public class MusicDao {
 
     private final DbHelper helper;
+    private final Context context;
     private QueueSnapshot savedQueue;
 
     public MusicDao(Context context) {
+        this.context = context.getApplicationContext();
         helper = DbHelper.shared(context);
     }
 
@@ -61,10 +63,12 @@ public class MusicDao {
         if (existing > 0) {
             db.update("music_tracks", v, "id=?", new String[]{String.valueOf(existing)});
             t.id = existing;
+            rememberKind(t);
             return existing;
         }
         long id = db.insert("music_tracks", null, v);
         t.id = id;
+        rememberKind(t);
         return id;
     }
 
@@ -104,10 +108,12 @@ public class MusicDao {
         if (existing > 0) {
             db.update("music_tracks", v, "id=?", new String[]{String.valueOf(existing)});
             t.id = existing;
+            rememberKind(t);
             return existing;
         }
         long id = db.insert("music_tracks", null, v);
         t.id = id;
+        rememberKind(t);
         return id;
     }
 
@@ -136,11 +142,23 @@ public class MusicDao {
         return v;
     }
 
-    private static MusicTrack readTrack(Cursor c) {
+    void rememberKind(MusicTrack track) {
+        if (!track.isOnline() || track.id <= 0) return;
+        android.content.SharedPreferences prefs = context.getSharedPreferences("music_availability", 0);
+        String key = track.id + ":" + track.sourceKey.hashCode();
+        if (track.playKind.isEmpty()) prefs.edit().remove(key).apply();
+        else prefs.edit().putString(key, track.playKind).apply();
+    }
+
+    private MusicTrack readTrack(Cursor c) {
         MusicTrack t = new MusicTrack();
         t.id = c.getLong(c.getColumnIndexOrThrow("id"));
         t.kind = c.getInt(c.getColumnIndexOrThrow("kind"));
         t.sourceKey = str(c, "source_key");
+        if (t.isOnline()) {
+            t.playKind = context.getSharedPreferences("music_availability", 0)
+                    .getString(t.id + ":" + t.sourceKey.hashCode(), "");
+        }
         t.sourceId = str(c, "source_id");
         t.trackId = str(c, "track_id");
         t.uri = str(c, "uri");

@@ -1362,7 +1362,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private void showTrackMenu(MusicTrack track, List<MusicTrack> contextList) {
         boolean liked = track.likedAt > 0;
         String[] items = {"下一首播放", "加入队尾", liked ? "取消喜欢" : "喜欢",
-                "加入歌单", "换个来源", "文件信息", "移出曲库"};
+                "加入歌单", "换个来源", "文件信息", "移出曲库", "在 Spotify 搜索"};
         GlassDialog.menu(getContext(), track.displayTitle(), items, which -> {
             switch (which) {
                 case 0:
@@ -1384,7 +1384,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     showAlternateSources(track);
                     break;
                 case 5: {
-                    String info = track.displayTitle() + "\n" + track.displayArtist()
+                    String info = track.displayTitle() + "\n" + track.playbackArtist()
                             + (track.album == null || track.album.isEmpty()
                                     ? "" : "\n" + track.album)
                             + (track.durationMs > 0
@@ -1394,6 +1394,9 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     GlassDialog.info(getContext(), "文件信息", info);
                     break;
                 }
+                case 7:
+                    MusicUi.findOnSpotify(getContext(), track);
+                    break;
                 case 6:
                     GlassDialog.confirmDanger(getContext(), "移出曲库",
                             "移出「" + track.displayTitle()

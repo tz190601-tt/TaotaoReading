@@ -1007,13 +1007,19 @@ public class ReaderActivity extends Activity {
         final int ci = chapterIndex;
         final int off = readerView.getCurrentPageStartOffset();
         final String anchor = PositionAnchor.extract(currentChapterText, off);
+        final int page = readerView.getCurrentPageIndex();
+        final int pages = readerView.getPageCount();
         book.lastChapterIndex = ci;
         book.lastReadOffset = off;
         book.lastReadAnchor = anchor;
 
         progressSaver.submit(new Runnable() {
             @Override public void run() {
-                try { bookDao.updateProgress(bookId, ci, off, anchor); } catch (Exception ignored) {}
+                try {
+                    bookDao.updateProgress(bookId, ci, off, anchor);
+                    com.taotao.wanxiang.data.ResumeState.save(ReaderActivity.this, bookId,
+                            ci, off, page, pages, page == pages - 1);
+                } catch (Exception ignored) {}
             }
         });
     }

@@ -30,6 +30,54 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String lastSignature;
     private boolean keyboardOpen;
+    private float originX;
+    private float originY;
+    private boolean swipe;
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        float dx = event.getX() - originX;
+        float dy = event.getY() - originY;
+        switch (event.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+                originX = event.getX();
+                originY = event.getY();
+                swipe = false;
+                break;
+            case android.view.MotionEvent.ACTION_MOVE:
+                if (!swipe && Math.abs(dx) > Dimen.dp(getContext(), 16)
+                        && Math.abs(dx) > 1.6f * Math.abs(dy)) {
+                    swipe = true;
+                    android.view.MotionEvent cancel = android.view.MotionEvent.obtain(event);
+                    cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                if (swipe) {
+                    if (com.taotao.wanxiang.ui.GlassMotion.enabled()) {
+                        float limit = Dimen.dp(getContext(), 20);
+                        setTranslationX(Math.max(-limit, Math.min(limit, dx * 0.22f)));
+                    }
+                    return true;
+                }
+                break;
+            case android.view.MotionEvent.ACTION_CANCEL:
+            case android.view.MotionEvent.ACTION_UP:
+                if (swipe) {
+                    swipe = false;
+                    animate().translationX(0f).setDuration(160).start();
+                    if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                            && Math.abs(dx) > Dimen.dp(getContext(), 56)
+                            && Math.abs(dx) > 1.4f * Math.abs(dy)) {
+                        if (dx < 0) MusicPlayer.next(getContext());
+                        else MusicPlayer.previous(getContext());
+                    }
+                    return true;
+                }
+                break;
+        }
+        return super.dispatchTouchEvent(event);
+    }
 
     public MiniPlayerBar(Context ctx) {
         super(ctx);
@@ -113,7 +161,7 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
                 state.current == null ? ""
                         : state.current.sourceKey + "|"
                         + state.current.displayTitle() + "|"
-                        + state.current.displayArtist(),
+                        + state.current.playbackArtist(),
                 state.playing, state.hasQueue());
         if (signature.equals(lastSignature)) {
             if (state.playing && getVisibility() == VISIBLE) invalidate();
@@ -127,7 +175,7 @@ public class MiniPlayerBar extends GlassPanelView implements MusicPlayer.Listene
         setVisibility(keyboardOpen ? GONE : VISIBLE);
         cover.setTrack(state.current);
         title.setText(state.current.displayTitle());
-        artist.setText(state.current.displayArtist());
+        artist.setText(state.current.playbackArtist());
         playButton.setImageDrawable(Icons.of(getContext(),
                 state.playing ? Icons.PAUSE : Icons.PLAY, Design.textPrimary, 22));
         playButton.setContentDescription(state.playing ? "暂停" : "播放");

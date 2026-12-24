@@ -51,6 +51,12 @@ public class VideoPosterView extends FrameLayout {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
+    private java.util.function.Consumer<Bitmap> listener;
+
+    public void setBitmapListener(java.util.function.Consumer<Bitmap> listener) {
+        this.listener = listener;
+    }
+
     public void setPoster(String url, String title) {
         currentUrl = url == null ? "" : url;
         image.setImageBitmap(null);
@@ -64,6 +70,7 @@ public class VideoPosterView extends FrameLayout {
         Bitmap hit = CoverLoader.peek(currentUrl);
         if (hit != null) {
             image.setImageBitmap(hit);
+            if (listener != null && hit != null) listener.accept(hit);
             fallback.setVisibility(GONE);
             return;
         }
@@ -75,6 +82,7 @@ public class VideoPosterView extends FrameLayout {
                     return;
                 }
                 image.setImageBitmap(bitmap);
+                if (listener != null && bitmap != null) listener.accept(bitmap);
                 fallback.setVisibility(GONE);
             }
         });

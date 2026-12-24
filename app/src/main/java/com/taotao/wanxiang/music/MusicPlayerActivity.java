@@ -53,6 +53,8 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
     private TextView positionView;
     private TextView durationView;
     private ScrollView lyricScroll;
+    private TextView lyricMode;
+    private boolean expandedLyrics;
     private LinearLayout lyricRoot;
     private LinearLayout lyricEmpty;
     private TextView lyricEmptyButton;
@@ -161,15 +163,22 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
                     ? View.GONE : View.VISIBLE);
             queueSignature = Long.MIN_VALUE;
             renderQueue();
+            if (queueScroll.getVisibility() == View.VISIBLE) {
+                queueScroll.post(() -> scroll.smoothScrollTo(0, queueScroll.getTop()));
+            }
         });
         header.addView(queueButton);
         content.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        int coverSize = Dimen.dp(this, 280);
+        int coverSize = Math.min(Dimen.dp(this, 280), Math.max(Dimen.dp(this, 168),
+                getResources().getDisplayMetrics().widthPixels - padH * 2));
         cover = new MusicUi.CoverView(this);
         cover.setBitmapListener(this::applyCoverBackdrop);
+        cover.setOnClickListener(v -> {
+            if (!lyrics.isEmpty()) setExpandedLyrics(true);
+        });
         LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverSize, coverSize);
         coverLp.topMargin = Dimen.dp(this, Design.SPACE_SECTION);
         content.addView(cover, coverLp);
@@ -198,6 +207,22 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        actions.setPadding(0, Dimen.dp(this, 8), 0, 0);
+        lyricMode = Widgets.chip(this, "展开歌词", false);
+        lyricMode.setVisibility(View.GONE);
+        lyricMode.setOnClickListener(v -> setExpandedLyrics(!expandedLyrics));
+        actions.addView(lyricMode);
+        TextView spotify = Widgets.chip(this, "在 Spotify 搜索", false);
+        spotify.setOnClickListener(v -> {
+            MusicTrack current = MusicPlayer.state().current;
+            if (current != null) MusicUi.findOnSpotify(this, current);
+        });
+        LinearLayout.LayoutParams spotifyLp = new LinearLayout.LayoutParams(-2, -2);
+        spotifyLp.leftMargin = Dimen.dp(this, 8);
+        actions.addView(spotify, spotifyLp);
+        content.addView(actions);
         lyricScroll = new ScrollView(this);
         lyricScroll.setClipToPadding(false);
         lyricScroll.setVerticalScrollBarEnabled(false);
@@ -732,14 +757,15 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         backdropColor = target;
         backdropAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f);
         backdropAnimator.setDuration(300);
+        android.graphics.drawable.GradientDrawable glow = new android.graphics.drawable.GradientDrawable();
+        glow.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM);
+        backdrop.setBackground(glow);
         backdropAnimator.addUpdateListener(animator -> {
             float ratio = (Float) animator.getAnimatedValue();
             int color = MusicLogic.blendColor(from, target, ratio);
             int top = (color & 0x00FFFFFF)
                     | ((Design.dark ? 0xD9 : 0xB3) << 24);
-            backdrop.setBackground(new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{top, Design.bg & 0x00FFFFFF}));
+            glow.setColors(new int[]{top, (color & 0x00FFFFFF) | 0x66000000, Design.bg & 0x00FFFFFF});
         });
         backdropAnimator.start();
     }
@@ -784,6 +810,8 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         }
         if (current.id != shownTrackId) {
             shownTrackId = current.id;
+            if (expandedLyrics) setExpandedLyrics(false);
+            com.taotao.wanxiang.ui.GlassMotion.enter(cover, 1);
             animateBackdrop(Design.bg);
             cover.setTrack(current);
             lyrics = new ArrayList<>();
@@ -793,7 +821,7 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
             rebuildLyricRows();
         }
         titleView.setText(current.displayTitle());
-        artistView.setText(current.displayArtist());
+        artistView.setText(current.playbackArtist());
         likeButton.setImageDrawable(Icons.of(this, Icons.HEART,
                 current.likedAt > 0 ? Design.accent : Design.textSecondary, 28));
         playButton.setImageDrawable(Icons.of(this,
@@ -806,12 +834,12 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
                         ? Design.textSecondary : Design.accent, 28));
         modeButton.setContentDescription(MODE_LABELS[state.mode]);
         if (!seeking) {
-            long duration = state.durationMs > 0 ? state.durationMs : current.durationMs;
+            long duration = state.durationMs > 0 ? state.durationMs : current.isOnline() ? 0 : current.durationMs;
             seekBar.setEnabled(duration > 0);
             seekBar.setProgress(duration > 0
                     ? (int) Math.min(1000, state.positionMs * 1000 / duration) : 0);
             positionView.setText(MusicLogic.formatTime(state.positionMs));
-            durationView.setText(MusicLogic.formatTime(duration));
+            durationView.setText(duration > 0 ? MusicLogic.formatTime(duration) : "–:––");
         }
         if (state.error != null && !state.error.isEmpty()) {
             errorView.setText(state.error);
@@ -913,8 +941,32 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         }
     }
 
+    private void setExpandedLyrics(boolean expand) {
+        expandedLyrics = expand;
+        cover.setVisibility(expand ? View.GONE : View.VISIBLE);
+        lyricMode.setText(expand ? "显示封面" : "展开歌词");
+        int height = expand ? Math.max(Dimen.dp(this, 260),
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.48f)) : Dimen.dp(this, 220);
+        lyricScroll.getLayoutParams().height = height;
+        int inset = Math.max(0, height / 2 - Dimen.dp(this, 22));
+        lyricRoot.setPadding(0, inset, 0, inset);
+        lyricScroll.requestLayout();
+        com.taotao.wanxiang.ui.GlassMotion.enter(expand ? lyricScroll : cover, 0);
+        shownLyricChars = -1;
+        int selected = MusicLogic.lrcIndexAt(lyrics, MusicPlayer.state().positionMs);
+        if (selected >= 0 && selected < lyricRows.size()) {
+            View line = lyricRows.get(selected);
+            lyricScroll.post(() -> lyricScroll.scrollTo(0, Math.max(0,
+                    line.getTop() + (line.getHeight() - lyricScroll.getHeight()) / 2)));
+        }
+    }
+
     private void renderLyrics(MusicPlayer.State state, MusicTrack current) {
         boolean has = !lyrics.isEmpty();
+        if (!has && expandedLyrics) setExpandedLyrics(false);
+        lyricMode.setVisibility(has ? View.VISIBLE : View.GONE);
+        cover.setClickable(has);
+        cover.setContentDescription(has ? "展开歌词" : "专辑封面");
         lyricScroll.setVisibility(has ? View.VISIBLE : View.GONE);
         lyricEmpty.setVisibility(!has && lyricsLoaded ? View.VISIBLE : View.GONE);
         if (!has) {

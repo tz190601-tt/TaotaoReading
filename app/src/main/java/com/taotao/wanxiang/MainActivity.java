@@ -464,6 +464,7 @@ public class MainActivity extends Activity {
         if (currentPage >= 0) {
             PageView old = pages[currentPage];
             final FrameLayout oldSlot = pageSlots[currentPage];
+            if (old instanceof HomePage) ((HomePage) old).stopOnlineSearch();
             old.animate().cancel();
             old.setEnabled(false);
             old.animate().alpha(0f).setDuration(120).withEndAction(() -> {
@@ -480,8 +481,7 @@ public class MainActivity extends Activity {
         next.animate().cancel();
         next.setEnabled(true);
         next.setVisibility(View.VISIBLE);
-        next.setAlpha(0f);
-        next.animate().alpha(1f).setDuration(180).start();
+        com.taotao.wanxiang.ui.GlassMotion.enter(next, Integer.compare(index, currentPage));
         currentPage = index;
         refreshBadges();
         if (tabBar != null && tabBar.getSelected() != index) tabBar.setSelected(index, true);
