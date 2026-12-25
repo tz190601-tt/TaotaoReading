@@ -2,7 +2,12 @@
 
 [![Android build](https://github.com/tz190601-tt/TaotaoReading/actions/workflows/android.yml/badge.svg)](https://github.com/tz190601-tt/TaotaoReading/actions/workflows/android.yml)
 
-涛涛的专属 Android 书漫影视音乐聚合软件（Java + 原生 View 自绘；影视播放引入 Media3）。
+[![License Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-32845a.svg)](app/build.gradle)
+
+涛涛万象是一款 Android 阅读与影音应用。你可以在同一页接着读小说、看漫画、追剧或听歌，也可以按需导入内容源。项目采用 Java、原生 Android View 和 Media3。
+
+[下载安装包](https://github.com/tz190601-tt/TaotaoReading/releases) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/tz190601-tt/TaotaoReading/issues) · [开源许可](LICENSE)
 
 - 包名：`com.taotao.wanxiang`（v2.3.36 起改名换包，与旧版涛涛阅读并存、数据不迁移）
 - 当前版本：`2.4.1`（versionCode 130），主线分支 `main`
@@ -13,8 +18,8 @@
 
 ## 功能
 
-- 万象、书架、影视、音乐、我的五栏：万象综合首页（本地统一搜索、继续、我的收藏、可编辑板块），书架只放书本与漫画，影视页只搜影视，音乐中心管本地与在线歌曲；记录与书源、影视源、音乐源管理收进「我的」，启动页可自选（默认万象）
-- 音乐：本地音频文件/目录导入（SAF 授权、去重、元数据），歌曲/专辑/歌手/歌单/我喜欢，播放队列四种模式、迷你播放栏、全屏播放器、歌词、定时关闭、锁屏与耳机控制、后台播放；音乐源声明式 JSON 协议 v1/v2/v3（v2 字段映射适配不同曲库接口形状，v3 结构化 search/resolve 操作支持受控 POST JSON、过期刷新、试听标识与换个来源；文件/链接/粘贴三路导入，预览列操作与媒体域名后同事务写入，不内置音乐源，不执行脚本、不保存登录凭证）
+- 万象、书架、影视、音乐、我的五栏：万象综合首页（本地搜索、手动在线搜索、继续、收藏、今日足迹、可编辑板块），书架只放书本与漫画，影视页只搜影视，音乐中心管本地与在线歌曲；记录与书源、影视源、音乐源管理收进「我的」，启动页可自选（默认万象）
+- 音乐：本地音频文件/目录导入（SAF 授权、去重、元数据），歌曲/专辑/歌手/歌单/我喜欢，播放队列四种模式、迷你播放栏、全屏播放器、歌词、定时关闭、锁屏与耳机控制、后台播放；音乐源声明式 JSON 协议 v1/v2/v3（v2 字段映射适配不同曲库接口形状，v3 结构化 search/resolve 操作支持受控 POST JSON、过期刷新、过滤试听与换个来源；文件/链接/粘贴三路导入，预览列操作与媒体域名后同事务写入，不内置音乐源，不执行脚本、不保存登录凭证）
 - Canvas 排版分页阅读器：仿真卷页（OpenGL）、滑动翻页，两端对齐排版
 - TXT / EPUB 本地导入与智能分章
 - Legado 书源兼容：Default / CSS / XPath / JSONPath / Regex / JS 规则引擎，多源并发搜索、换源、整本下载
@@ -53,11 +58,21 @@
 - `docs/SIGNING.md`：发布签名密钥管理
 - `docs/PERFORMANCE.md`：性能与内存基线
 
-## 合规
+## 开源许可
 
-不内置任何书源、影视源或音乐源、不提供源合集；各类源均由用户自行导入管理。应用定位为书漫影视音乐聚合工具。
+Copyright 2026 tz190601-tt and contributors
+
+本项目的原创软件代码采用 [Apache License 2.0](LICENSE)，允许商用、修改及闭源分发。再分发时须附上许可证，保留适用的版权和[署名声明](NOTICE)，并标明对文件的修改。涛涛万象名称和潮汐图标另见[品牌使用说明](docs/BRANDING.md)。
 
 ## 第三方致谢与许可证
 
-- **android-pagecurl**（Harri Sarsa / harism）：仿真翻页的 OpenGL 卷页实现，核心类以原包名 `fi.harism.curl` 原样收录、未作改动。许可证 **Apache License 2.0**，全文与 NOTICE 存于 `docs/third-party/android-pagecurl/`。
-- 液态玻璃 AGSL 着色器移植自 Kyant0/AndroidLiquidGlass，版权行保留于 `GlassShaders` 文件头。
+- [android-pagecurl](https://github.com/harism/android-pagecurl) 提供 OpenGL 卷页实现。保留 [原始声明](docs/third-party/android-pagecurl/NOTICE) 和 [Apache 2.0 许可](docs/third-party/android-pagecurl/LICENSE)。
+- [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 提供 AGSL 着色器。详见[移植和高光调整记录](docs/third-party/android-liquid-glass/NOTICES.md)。
+- [BlurView](https://github.com/Dimezis/BlurView) 提供背景模糊组件。项目调整了包名、资源引用及视图集成，沿用 Apache 2.0。
+- [组件版本与许可清单](app/src/main/assets/licenses/Components.txt) · [MIT 与 BSD 声明](app/src/main/assets/licenses/MIT-BSD.txt) · [Rhino 许可和附加声明](app/src/main/assets/licenses/Rhino.txt)
+
+本次提交之后构建的安装包支持在「我的 → 关于涛涛万象 → 开源许可」离线查看这些材料。
+
+## 内容与服务
+
+项目不内置书源、影视源或音乐源，不提供源合集。软件许可不授予第三方书籍、漫画、影视、音乐、封面或服务的使用权。请仅导入有权使用的内容和来源，并遵守相应服务条款。

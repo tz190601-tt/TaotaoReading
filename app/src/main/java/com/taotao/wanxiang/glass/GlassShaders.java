@@ -1,5 +1,6 @@
 /*
  * Copyright 2025 Kyant
+ * Modified by TaotaoReading contributors: Java integration, directional rim lighting and edge falloff.
  * Licensed under the Apache License, Version 2.0. See
  * docs/third-party/android-liquid-glass/NOTICES.md in this project.
  */

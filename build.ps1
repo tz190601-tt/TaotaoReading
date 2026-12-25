@@ -236,6 +236,7 @@ $manifestText = $manifestText -replace '(<manifest\b)', ('$1 package="' + $appli
 $manualManifestRelative = [IO.Path]::GetRelativePath($projectRoot, $manualManifest)
 & (Join-Path $buildTools.FullName "aapt2.exe") link -o $baseApkRelative -I $androidJar `
     --manifest $manualManifestRelative `
+    -A "app/src/main/assets" `
     --min-sdk-version $minSdk --target-sdk-version $targetSdk `
     --java $genDirRelative $resZipRelative
 if ($LASTEXITCODE -ne 0) {

@@ -9,8 +9,8 @@
 
 ### What was ported
 
-The AGSL shader sources in `app/src/main/java/com/taotao/reading/glass/GlassShaders.java` are
-reproduced **verbatim** from:
+The AGSL shaders in `app/src/main/java/com/taotao/wanxiang/glass/GlassShaders.java`
+are adapted from the following upstream sources.
 
 - `backdrop/src/commonMain/kotlin/com/kyant/backdrop/internal/Shaders.kt`
   - `RoundedRectSDF` (rounded-rect signed distance field + gradient)
@@ -33,6 +33,9 @@ The original Kotlin sources as fetched are kept in `upstream-Shaders.kt.txt`
 for reference.
 
 ### What was changed / not ported
+
+- The project modified the highlight shader to limit illumination to the
+  rounded rim and added directional shading and a narrow edge glint.
 
 - The library itself is Compose Multiplatform (Kotlin) and was **not** used;
   only the platform-neutral AGSL shader code was ported, driven from plain

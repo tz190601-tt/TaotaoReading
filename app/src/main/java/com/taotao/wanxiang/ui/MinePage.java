@@ -506,7 +506,10 @@ public class MinePage extends PageView {
     private void showAbout() {
         Context ctx = getContext();
         String msg = "涛涛万象 v" + versionName();
-        GlassDialog.info(ctx, "关于涛涛万象", msg);
+        new GlassDialog.Builder(ctx).title("关于涛涛万象").message(msg)
+                .negative("关闭", null)
+                .positive("开源许可", () -> OpenSourceNotices.show(this))
+                .show();
     }
 
     private String versionName() {

@@ -1,0 +1,45 @@
+涛涛万象 / TaotaoReading
+Copyright 2026 tz190601-tt and contributors
+https://github.com/tz190601-tt/TaotaoReading
+
+Original software in this project is licensed under the Apache License, Version 2.0.
+Third-party components retain their respective licenses and notices.
+See docs/BRANDING.md for the separate treatment of the name and launcher artwork.
+
+AndroidLiquidGlass (Backdrop) · Apache License 2.0
+Copyright 2025 Kyant
+https://github.com/Kyant0/AndroidLiquidGlass
+Adapted AGSL shaders for Android Views. Changed edge highlights and light falloff.
+
+BlurView · Apache License 2.0
+https://github.com/Dimezis/BlurView
+The project adapted the package, resource references and integration for its glass views.
+
+android-pagecurl · Apache License 2.0
+Copyright 2012 Harri Smatt
+https://github.com/harism/android-pagecurl
+Original distribution notice follows.
+
+Copyright 2011 Harri Smått
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Exceptions to Apache Licence:
+* Images used in the demo as they are randomly selected from Google Images. They may or may not be copyrighted.
+* Application icon is borrowed from deviantART. http://browse.deviantart.com/customization/icons/dock/#/dz0w8n
+
+Apache Commons Lang
+Copyright 2001-2025 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (https://www.apache.org/).
