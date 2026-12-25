@@ -10,7 +10,7 @@
 [下载安装包](https://github.com/tz190601-tt/TaotaoReading/releases) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/tz190601-tt/TaotaoReading/issues) · [开源许可](LICENSE)
 
 - 包名：`com.taotao.wanxiang`（v2.3.36 起改名换包，与旧版涛涛阅读并存、数据不迁移）
-- 当前版本：`2.4.1`（versionCode 130），主线分支 `main`
+- 当前版本：`2.4.2`（versionCode 131），主线分支 `main`
 
 ## 下载
 
@@ -35,9 +35,9 @@
 
 ## 最近更新
 
+- v2.4.2 音乐队列与源健康修复：冷启动插播不吞恢复队列、随机上一首与空态残留修复、抽查直链失效自动刷新、聚合试听源防复活
 - v2.4.1 移除音乐试听：聚合导入清理 iTunes/Deezer 试听源，搜索过滤试听结果
 - v2.4.0 万象首页与跨媒体搜索、智能续读续播、音乐歌词视图、液态玻璃及源健康
-- v2.3.72：新图标「潮汐」——蓝青渐变播放键+波峰圆环，三彩珠去细纹，日夜与单色层同步
 
 全部版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 

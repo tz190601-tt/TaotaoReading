@@ -79,7 +79,9 @@ public final class AggregateImporter {
                     }
                 }
             }
-            sb.append("\n导入只覆盖同名源，不删除已有源。");
+            sb.append("\n导入只覆盖同名源，不删除已有源"
+                    + "（例外：已移除的 iTunes/Deezer 试听源会被清理，"
+                    + "包内同类试听源不会导入）。");
             if (!errors.isEmpty()) {
                 sb.append("\n").append(String.join("\n", errors));
             }
@@ -248,10 +250,19 @@ public final class AggregateImporter {
         }
         for (String musicJson : preview.sections.musicJsons) {
             MusicSourceParser.Result parsed = MusicSourceParser.parseConfig(musicJson);
-            preview.musicSources.addAll(parsed.sources);
+            for (MusicSource s : parsed.sources) {
+                if (!isRemovedPreviewSource(s.id)) {
+                    preview.musicSources.add(s);
+                }
+            }
             preview.errors.addAll(parsed.errors);
         }
         return preview;
+    }
+
+    private static boolean isRemovedPreviewSource(String id) {
+        return id != null && ("itunes".equalsIgnoreCase(id)
+                || "deezer".equalsIgnoreCase(id));
     }
 
     private static List<BookSource> dedupBooks(List<BookSource> sources) {
@@ -308,21 +319,21 @@ public final class AggregateImporter {
             }
         }
 
-        if (!preview.musicSources.isEmpty()) {
-            try {
-                MusicDao dao = new MusicDao(ctx);
-                dao.deleteSource("itunes");
-                dao.deleteSource("deezer");
+        try {
+            MusicDao dao = new MusicDao(ctx);
+            dao.deleteSource("itunes");
+            dao.deleteSource("deezer");
+            if (!preview.musicSources.isEmpty()) {
                 MusicDao.ImportOutcome outcome =
                         dao.importSources(preview.musicSources, "");
                 report.musicAdded = outcome.added;
                 report.musicUpdated = outcome.updated;
                 report.notes.addAll(outcome.conflicts);
-            } catch (RuntimeException e) {
-                report.failedSections++;
-                report.notes.add("音乐段导入失败："
-                        + (e.getMessage() == null ? "未知错误" : e.getMessage()));
             }
+        } catch (RuntimeException e) {
+            report.failedSections++;
+            report.notes.add("音乐段导入失败："
+                    + (e.getMessage() == null ? "未知错误" : e.getMessage()));
         }
         for (String error : preview.errors) {
             if (!report.notes.contains(error)) {

@@ -44,11 +44,53 @@ public final class GuardedFetch {
                 connectMs, readMs, true, null);
     }
 
+    public static Result fetchResult(String url, Map<String, String> optionHeaders,
+                                     boolean httpsOnly, boolean relaxSsl,
+                                     int maxBytes) throws Exception {
+        return fetchResult(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+                10000, 12000, null);
+    }
+
+    public static Result fetchResult(String url, Map<String, String> optionHeaders,
+                                     boolean httpsOnly, boolean relaxSsl,
+                                     int maxBytes, int connectMs, int readMs)
+            throws Exception {
+        return fetchResult(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+                connectMs, readMs, null);
+    }
+
+    public static Result fetchResult(String url, Map<String, String> optionHeaders,
+                                     boolean httpsOnly, boolean relaxSsl,
+                                     int maxBytes, int connectMs, int readMs,
+                                     java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
+        return fetchInternalResult(url, optionHeaders, httpsOnly, relaxSsl,
+                maxBytes, connectMs, readMs, false, hostAllowed);
+    }
+
     private static byte[] fetchInternal(String url, Map<String, String> optionHeaders,
                                         boolean httpsOnly, boolean relaxSsl,
                                         int maxBytes, int connectMs, int readMs,
                                         boolean headOnly,
                                         java.util.function.Predicate<String> hostAllowed)
+            throws Exception {
+        Result result = fetchInternalResult(url, optionHeaders, httpsOnly,
+                relaxSsl, maxBytes, connectMs, readMs, headOnly, hostAllowed);
+        if (result.status / 100 != 2) {
+            return null;
+        }
+        if (result.truncated && !headOnly) {
+            return null;
+        }
+        return result.body;
+    }
+
+    private static Result fetchInternalResult(String url,
+                                              Map<String, String> optionHeaders,
+                                              boolean httpsOnly, boolean relaxSsl,
+                                              int maxBytes, int connectMs,
+                                              int readMs, boolean headOnly,
+                                              java.util.function.Predicate<String> hostAllowed)
             throws Exception {
         String curUrl = url;
         Map<String, String> curHeaders = new LinkedHashMap<>();
@@ -64,7 +106,7 @@ public final class GuardedFetch {
         for (int hop = 0; ; hop++) {
             SsrfGuard.checkUrl(curUrl);
             if (hostAllowed != null && !hostAllowed.test(curUrl)) {
-                return null;
+                return new Result();
             }
             HttpURLConnection conn = null;
             InputStream in = null;
@@ -82,22 +124,28 @@ public final class GuardedFetch {
                     conn.setRequestProperty(e.getKey(), e.getValue());
                 }
                 int code = conn.getResponseCode();
+                Result result = new Result();
+                result.status = code;
+                String ct = conn.getContentType();
+                result.contentType = ct == null ? "" : ct;
+                result.retryAfterSec = parseRetryAfter(
+                        conn.getHeaderField("Retry-After"));
                 if (code == 301 || code == 302 || code == 303
                         || code == 307 || code == 308) {
                     String location = conn.getHeaderField("Location");
                     if (location == null || location.trim().isEmpty() || hop >= 5) {
-                        return null;
+                        return result;
                     }
                     String nextUrl = new URL(new URL(curUrl), location.trim())
                             .toExternalForm();
                     String lower = nextUrl.toLowerCase(Locale.ROOT);
                     if (httpsOnly) {
                         if (!lower.startsWith("https://")) {
-                            return null;
+                            return result;
                         }
                     } else if (!lower.startsWith("http://")
                             && !lower.startsWith("https://")) {
-                        return null;
+                        return result;
                     }
                     if (!Http.sameOrigin(curUrl, nextUrl)) {
                         curHeaders.keySet().removeIf(Http::isCredentialHeader);
@@ -106,7 +154,7 @@ public final class GuardedFetch {
                     continue;
                 }
                 if (code / 100 != 2) {
-                    return null;
+                    return result;
                 }
                 in = conn.getInputStream();
                 ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -115,19 +163,22 @@ public final class GuardedFetch {
                 int total = 0;
                 while ((r = in.read(buf)) > 0) {
                     if (total + r > maxBytes) {
+                        result.truncated = true;
                         if (!headOnly) {
-                            return null;
+                            return result;
                         }
                         int keep = maxBytes - total;
                         if (keep > 0) {
                             bos.write(buf, 0, keep);
                         }
-                        return bos.toByteArray();
+                        result.body = bos.toByteArray();
+                        return result;
                     }
                     total += r;
                     bos.write(buf, 0, r);
                 }
-                return bos.toByteArray();
+                result.body = bos.toByteArray();
+                return result;
             } finally {
                 if (in != null) {
                     try {

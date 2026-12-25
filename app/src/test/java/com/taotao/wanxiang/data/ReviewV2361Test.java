@@ -270,17 +270,17 @@ public final class ReviewV2361Test {
                 backupStore.contains("d.delete(\"video_sites\""));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 130", gradle.contains("versionCode = 130"));
-        check("versionName 2.4.1",
-                gradle.contains("versionName = \"2.4.1\""));
+        check("versionCode 131", gradle.contains("versionCode = 131"));
+        check("versionName 2.4.2",
+                gradle.contains("versionName = \"2.4.2\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 130 2.4.1",
-                manifest.contains("android:versionCode=\"130\"")
+        check("manifest 131 2.4.2",
+                manifest.contains("android:versionCode=\"131\"")
                         && manifest.contains(
-                                "android:versionName=\"2.4.1\""));
+                                "android:versionName=\"2.4.2\""));
         String readme = read("../README.md");
         check("readme version",
-                readme.contains("`2.4.1`（versionCode 130）"));
+                readme.contains("`2.4.2`（versionCode 131）"));
         String changelog = read("../CHANGELOG.md");
         check("changelog head",
                 changelog.contains("## v2.3.67（versionCode 123）"));

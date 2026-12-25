@@ -23,8 +23,23 @@ public final class MusicV3 {
     private static final String[] DANGEROUS_KEYS = {
             "headers", "header", "script", "js", "javascript", "cookie",
             "cookies", "authorization", "token", "password", "passwd",
-            "secret", "auth", "credential", "credentials", "api_key",
-            "apikey", "api-key", "x-api-key",
+            "secret", "auth", "credential", "credentials", "apikey",
+            "sessionid", "bearer", "privatekey", "oauth",
+    };
+
+    private static final String[] DANGEROUS_CONTAINS = {
+            "cookie", "authorization", "authenticat", "password", "passwd",
+            "secret", "apikey", "privatekey", "sessionid", "sessionkey",
+            "bearer", "credential", "accesskey", "javascript",
+    };
+
+    private static final String[] DANGEROUS_SUFFIXES = {
+            "token", "auth", "header", "headers",
+    };
+
+    private static final String[] DANGEROUS_PREFIX_TAILS = {
+            "id", "value", "key", "code", "string", "url", "text",
+            "content", "data",
     };
 
     private static final String[][] VERSION_TAGS = {
@@ -47,12 +62,36 @@ public final class MusicV3 {
 
     public static boolean dangerousKey(String key) {
         if (key == null) return false;
-        String k = key.trim().toLowerCase(Locale.ROOT);
+        String k = normalizeKey(key);
+        if (k.isEmpty()) return false;
         for (String d : DANGEROUS_KEYS) {
             if (k.equals(d)) return true;
         }
-        return k.contains("cookie") || k.contains("authorization")
-                || k.contains("password") || k.contains("secret");
+        for (String d : DANGEROUS_CONTAINS) {
+            if (k.contains(d)) return true;
+        }
+        for (String d : DANGEROUS_SUFFIXES) {
+            if (k.length() > d.length() && k.endsWith(d)) return true;
+        }
+        for (String prefix : new String[]{"token", "auth", "script"}) {
+            if (k.startsWith(prefix) && k.length() > prefix.length()) {
+                String tail = k.substring(prefix.length());
+                for (String d : DANGEROUS_PREFIX_TAILS) {
+                    if (tail.equals(d)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String normalizeKey(String key) {
+        String lower = key.trim().toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(lower.length());
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (Character.isLetterOrDigit(c)) sb.append(c);
+        }
+        return sb.toString();
     }
 
     public static String findDangerousKey(Object node) {
@@ -313,20 +352,6 @@ public final class MusicV3 {
 
     public static boolean expiredOrNear(long expiresAtMs, long nowMs) {
         return expiresAtMs > 0 && expiresAtMs - nowMs <= EXPIRY_MARGIN_MS;
-    }
-
-    public static final class RefreshGate {
-        private boolean used;
-
-        public synchronized boolean tryRefresh() {
-            if (used) return false;
-            used = true;
-            return true;
-        }
-
-        public synchronized boolean used() {
-            return used;
-        }
     }
 
     public static final int DECIDE_DIRECT = 0;

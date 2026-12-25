@@ -75,6 +75,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private String groupTitle;
     private List<MusicTrack> groupTracks;
     private Long openPlaylistId;
+    private long playlistRenderGeneration;
     private boolean showLiked;
     private boolean showRecent;
     private boolean showMost;
@@ -538,6 +539,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     private void render() {
         if (listRoot == null) return;
+        playlistRenderGeneration++;
         for (int i = 0; i < tabChips.length; i++) {
             if (tabChips[i] != null) {
                 Widgets.styleFilterChip(tabChips[i], i == tabIndex && !onlineMode);
@@ -601,12 +603,15 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             }
             final long playlistId = openPlaylistId;
             final String playlistName = name;
+            final long generation = playlistRenderGeneration;
             addBackRow(playlistName,
                     () -> showPlaylistMenuById(playlistId, playlistName));
             App.io().execute(() -> {
                 List<MusicTrack> tracks = dao.playlistTracks(playlistId);
                 App.onMain(() -> {
-                    if (openPlaylistId != null && openPlaylistId == playlistId
+                    if (generation == playlistRenderGeneration
+                            && openPlaylistId != null
+                            && openPlaylistId == playlistId
                             && !onlineMode) {
                         listRoot.removeAllViews();
                         addBackRow(playlistName,

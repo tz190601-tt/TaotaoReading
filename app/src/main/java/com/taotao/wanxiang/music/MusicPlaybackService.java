@@ -142,6 +142,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     private long ownershipGeneration;
     private boolean userPaused;
     private boolean restored;
+    private boolean restoreInFlight;
+    private int queueBuildInFlight;
+    private final List<long[]> pendingInserts = new ArrayList<>();
+    private String fadePreviousLyricsUrl = "";
     private boolean foregroundStarted;
     private volatile boolean destroyed;
     private int resolveRetry;
@@ -687,7 +691,27 @@ public class MusicPlaybackService extends MediaBrowserService {
             default:
                 break;
         }
+        if (ACTION_STOP.equals(action) || exitIfIdleNoQueue()) {
+            return START_NOT_STICKY;
+        }
         return START_STICKY;
+    }
+
+    private boolean exitIfIdleNoQueue() {
+        if (destroyed || !queueTracks.isEmpty()
+                || queueBuildInFlight > 0 || restoreInFlight) {
+            return false;
+        }
+        coverKey = "";
+        coverBitmap = null;
+        lastQueueSignature = Long.MIN_VALUE;
+        updateSession();
+        if (foregroundStarted) {
+            stopForeground(true);
+            foregroundStarted = false;
+        }
+        stopSelf();
+        return true;
     }
 
     @Override
@@ -716,6 +740,8 @@ public class MusicPlaybackService extends MediaBrowserService {
         state.current = null;
         state.playing = false;
         state.buffering = false;
+        state.error = "";
+        state.lyricsUrl = "";
         state.queueSize = 0;
         state.queueIndex = -1;
         state.queueTracks = new ArrayList<>();
@@ -725,11 +751,81 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void restoreSnapshot() {
         restored = true;
+        restoreInFlight = true;
         final long request = queueGeneration;
         QUEUE_IO.execute(() -> {
-            MusicDao.QueueSnapshot snap = dao.loadQueue();
-            if (snap.trackIds.isEmpty()) return;
-            App.io().execute(() -> restoreTracks(snap, request));
+            try {
+                MusicDao.QueueSnapshot snap = dao.loadQueue();
+                if (snap.trackIds.isEmpty()) {
+                    App.onMain(() -> finishRestore(request));
+                    return;
+                }
+                App.io().execute(() -> restoreTracks(snap, request));
+            } catch (Exception e) {
+                App.onMain(() -> finishRestore(request));
+            }
+        });
+    }
+
+    private void finishRestore(long request) {
+        restoreInFlight = false;
+        if (destroyed) return;
+        drainPendingInserts();
+        exitIfIdleNoQueue();
+    }
+
+    private void drainPendingInserts() {
+        if (destroyed || restoreInFlight || pendingInserts.isEmpty()) return;
+        if (queueTracks.isEmpty()) {
+            if (queueBuildInFlight > 0) return;
+            List<Long> ids = new ArrayList<>();
+            for (long[] pending : pendingInserts) ids.add(pending[0]);
+            pendingInserts.clear();
+            setQueueAndPlay(ids, 0);
+            return;
+        }
+        final List<long[]> replay = new ArrayList<>(pendingInserts);
+        pendingInserts.clear();
+        final long request = queueGeneration;
+        queueBuildInFlight++;
+        App.io().execute(() -> {
+            List<MusicTrack> tracks = new ArrayList<>();
+            for (long[] pending : replay) {
+                MusicTrack loaded = null;
+                try {
+                    loaded = dao.trackById(pending[0]);
+                } catch (Exception ignored) {
+                }
+                tracks.add(loaded);
+            }
+            App.onMain(() -> {
+                queueBuildInFlight--;
+                if (destroyed || request != queueGeneration
+                        || queueTracks.isEmpty()) {
+                    drainPendingInserts();
+                    exitIfIdleNoQueue();
+                    return;
+                }
+                if (crossfade.isFading()) finishFade();
+                else cancelCrossfade();
+                boolean changed = false;
+                for (int i = 0; i < replay.size(); i++) {
+                    MusicTrack track = tracks.get(i);
+                    if (track == null) continue;
+                    int at = replay.get(i)[1] == 1
+                            ? queue.insertNext(track.id)
+                            : queue.append(track.id);
+                    if (at < 0 || at > queueTracks.size()) continue;
+                    queueTracks.add(at, track);
+                    changed = true;
+                }
+                if (changed) {
+                    saveState();
+                    syncState();
+                }
+                drainPendingInserts();
+                exitIfIdleNoQueue();
+            });
         });
     }
 
@@ -738,21 +834,33 @@ public class MusicPlaybackService extends MediaBrowserService {
         List<Long> ids = new ArrayList<>();
         List<Long> entries = new ArrayList<>();
         int index = 0;
-        for (int i = 0; i < snap.trackIds.size(); i++) {
-            MusicTrack t = dao.trackById(snap.trackIds.get(i));
-            if (t == null) continue;
-            if (i < snap.entryIds.size()
-                    && snap.entryIds.get(i) == snap.currentEntryId) {
-                index = tracks.size();
+        try {
+            for (int i = 0; i < snap.trackIds.size(); i++) {
+                MusicTrack t = dao.trackById(snap.trackIds.get(i));
+                if (t == null) continue;
+                if (i < snap.entryIds.size()
+                        && snap.entryIds.get(i) == snap.currentEntryId) {
+                    index = tracks.size();
+                }
+                tracks.add(t);
+                ids.add(t.id);
+                entries.add(i < snap.entryIds.size() ? snap.entryIds.get(i) : -1L);
             }
-            tracks.add(t);
-            ids.add(t.id);
-            entries.add(i < snap.entryIds.size() ? snap.entryIds.get(i) : -1L);
+        } catch (Exception e) {
+            App.onMain(() -> finishRestore(request));
+            return;
         }
-        if (tracks.isEmpty()) return;
+        if (tracks.isEmpty()) {
+            App.onMain(() -> finishRestore(request));
+            return;
+        }
         final int startIndex = index;
         App.onMain(() -> {
-            if (destroyed || request != queueGeneration || !queueTracks.isEmpty()) return;
+            if (destroyed || request != queueGeneration
+                    || !queueTracks.isEmpty()) {
+                finishRestore(request);
+                return;
+            }
             queueTracks.clear();
             queueTracks.addAll(tracks);
             queue.setQueue(entries, ids, startIndex);
@@ -761,6 +869,7 @@ public class MusicPlaybackService extends MediaBrowserService {
             prepareCurrent(entries.get(startIndex) == snap.currentEntryId
                     ? snap.positionMs : 0, false);
             syncState();
+            finishRestore(request);
         });
     }
 
@@ -770,22 +879,41 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void setQueueAndPlay(List<Long> trackIds, int startIndex,
                                  long positionMs) {
+        queueBuildInFlight++;
         final long gen = ++queueGeneration;
         App.io().execute(() -> {
             List<MusicTrack> tracks = new ArrayList<>();
             List<Long> ids = new ArrayList<>();
             int index = 0;
             for (int i = 0; i < trackIds.size(); i++) {
-                MusicTrack t = dao.trackById(trackIds.get(i));
+                MusicTrack t = null;
+                try {
+                    t = dao.trackById(trackIds.get(i));
+                } catch (Exception ignored) {
+                }
                 if (t == null) continue;
                 if (i == startIndex) index = tracks.size();
                 tracks.add(t);
                 ids.add(t.id);
             }
-            if (tracks.isEmpty()) return;
+            if (tracks.isEmpty()) {
+                App.onMain(() -> {
+                    queueBuildInFlight--;
+                    if (destroyed) return;
+                    drainPendingInserts();
+                    exitIfIdleNoQueue();
+                });
+                return;
+            }
             final int startAt = index;
             App.onMain(() -> {
-                if (destroyed || gen != queueGeneration) return;
+                queueBuildInFlight--;
+                if (destroyed) return;
+                if (gen != queueGeneration) {
+                    drainPendingInserts();
+                    exitIfIdleNoQueue();
+                    return;
+                }
                 int keepMode = queue.mode;
                 queueTracks.clear();
                 queueTracks.addAll(tracks);
@@ -799,25 +927,41 @@ public class MusicPlaybackService extends MediaBrowserService {
                 prepareCurrent(Math.max(0, positionMs), true);
                 saveState(Math.max(0, positionMs));
                 syncState();
+                drainPendingInserts();
             });
         });
     }
 
     private void insertTrack(long trackId, boolean next) {
         if (trackId <= 0) return;
+        if (restoreInFlight
+                || (queueTracks.isEmpty() && queueBuildInFlight > 0)) {
+            pendingInserts.add(new long[]{trackId, next ? 1 : 0});
+            return;
+        }
         if (queueTracks.isEmpty()) {
-            queueGeneration++;
             List<Long> ids = new ArrayList<>();
             ids.add(trackId);
             setQueueAndPlay(ids, 0);
             return;
         }
         final long request = queueGeneration;
+        queueBuildInFlight++;
         App.io().execute(() -> {
-            MusicTrack track = dao.trackById(trackId);
-            if (track == null) return;
+            MusicTrack track = null;
+            try {
+                track = dao.trackById(trackId);
+            } catch (Exception ignored) {
+            }
+            final MusicTrack loaded = track;
             App.onMain(() -> {
-                if (destroyed || request != queueGeneration) return;
+                queueBuildInFlight--;
+                if (destroyed) return;
+                if (loaded == null || request != queueGeneration) {
+                    drainPendingInserts();
+                    exitIfIdleNoQueue();
+                    return;
+                }
                 if (queueTracks.isEmpty()) {
                     List<Long> ids = new ArrayList<>();
                     ids.add(trackId);
@@ -827,10 +971,14 @@ public class MusicPlaybackService extends MediaBrowserService {
                 if (crossfade.isFading()) finishFade();
                 else cancelCrossfade();
                 int at = next ? queue.insertNext(trackId) : queue.append(trackId);
-                if (at < 0 || at > queueTracks.size()) return;
-                queueTracks.add(at, track);
+                if (at < 0 || at > queueTracks.size()) {
+                    exitIfIdleNoQueue();
+                    return;
+                }
+                queueTracks.add(at, loaded);
                 saveState();
                 syncState();
+                drainPendingInserts();
             });
         });
     }
@@ -872,15 +1020,24 @@ public class MusicPlaybackService extends MediaBrowserService {
                     player.clearMediaItems();
                 }
                 userPaused = true;
-                MusicPlayer.State state = MusicPlayer.state();
-                state.current = null;
-                state.playing = false;
-                state.positionMs = 0;
-                state.durationMs = 0;
                 queueGeneration++;
+                prepareGeneration++;
+                resolving = false;
+                requestedPosition = 0;
+                sleepAtElapsed = -1;
+                sleepAtTrackEnd = false;
+                restoreInFlight = false;
+                pendingInserts.clear();
+                clearPlaybackState();
+                AudioOwnership.release(AudioOwnership.OWNER_MUSIC);
                 clearSavedQueue();
-                syncState();
-                updateNotification();
+                updateSession();
+                MusicPlayer.notifyChanged();
+                if (foregroundStarted) {
+                    stopForeground(true);
+                    foregroundStarted = false;
+                }
+                stopSelf();
                 return;
             }
             prepareCurrent(0, wasPlaying && !userPaused);
@@ -994,8 +1151,32 @@ public class MusicPlaybackService extends MediaBrowserService {
     private void prepareUri(MusicTrack track, String uri, long positionMs,
                             boolean autoplay, MusicSource source) {
         if (uri == null || uri.isEmpty()) {
+            if (player != null) {
+                player.setPlayWhenReady(false);
+                player.pause();
+                player.stop();
+                player.clearMediaItems();
+            }
+            resolving = false;
+            MusicPlayer.state().buffering = false;
             MusicPlayer.state().error = "音频地址为空";
+            if (track != null) {
+                track.available = false;
+                final long trackId = track.id;
+                App.io().execute(() -> dao.setAvailable(trackId, false));
+            }
             syncState();
+            updateNotification();
+            if (autoplay && !userPaused) {
+                skipStreak++;
+                if (skipStreak < Math.max(1, queueTracks.size())
+                        && queue.nextIndex(true) >= 0
+                        && queue.nextIndex(true) != queue.currentIndex) {
+                    nextInternal(true);
+                } else {
+                    pauseInternal(false);
+                }
+            }
             return;
         }
         DataSource.Factory guarded = new GuardedHttpDataSource.Factory(null,
@@ -1173,6 +1354,27 @@ public class MusicPlaybackService extends MediaBrowserService {
         syncState();
     }
 
+    private void clearPlaybackState() {
+        MusicPlayer.State state = MusicPlayer.state();
+        state.current = null;
+        state.playing = false;
+        state.buffering = false;
+        state.error = "";
+        state.lyricsUrl = "";
+        state.queueSize = 0;
+        state.queueIndex = -1;
+        state.queueTracks = new ArrayList<>();
+        state.positionMs = 0;
+        state.durationMs = 0;
+        state.sleepRemainingMs = -1;
+        state.sleepAtTrackEnd = false;
+        lastStateQueueSignature = Long.MIN_VALUE;
+        lastQueueSignature = Long.MIN_VALUE;
+        coverKey = "";
+        coverBitmap = null;
+        fadePreviousLyricsUrl = "";
+    }
+
     private void stopAndClearInternal() {
         queueGeneration++;
         prepareGeneration++;
@@ -1191,17 +1393,12 @@ public class MusicPlaybackService extends MediaBrowserService {
         queue.setQueue(null, new ArrayList<Long>(), -1);
         sleepAtElapsed = -1;
         sleepAtTrackEnd = false;
-        MusicPlayer.State state = MusicPlayer.state();
-        state.current = null;
-        state.playing = false;
-        state.queueSize = 0;
-        state.queueIndex = -1;
-        state.positionMs = 0;
-        state.durationMs = 0;
-        state.sleepRemainingMs = -1;
-        state.sleepAtTrackEnd = false;
+        restoreInFlight = false;
+        pendingInserts.clear();
+        clearPlaybackState();
         AudioOwnership.release(AudioOwnership.OWNER_MUSIC);
         clearSavedQueue();
+        updateSession();
         MusicPlayer.notifyChanged();
         stopForeground(true);
         foregroundStarted = false;
@@ -1433,6 +1630,8 @@ public class MusicPlaybackService extends MediaBrowserService {
         player.play();
         MusicTrack incoming = currentTrack();
         MusicPlayer.state().error = "";
+        fadePreviousLyricsUrl = MusicPlayer.state().lyricsUrl == null
+                ? "" : MusicPlayer.state().lyricsUrl;
         MusicPlayer.state().lyricsUrl = preloadLyricsUrl;
         preloadTrack = null;
         preloadLyricsUrl = "";
@@ -1461,6 +1660,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
         preloadTrack = null;
         preloadLyricsUrl = "";
+        fadePreviousLyricsUrl = "";
         if (player != null) player.setVolume(mainGain);
         syncState();
         updateNotification();
@@ -1482,6 +1682,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
         if (outgoing == null
                 || outgoing.getPlaybackState() == Player.STATE_ENDED) {
+            fadePreviousLyricsUrl = "";
             if (player != null) player.setVolume(mainGain);
             onPlaybackError();
             return;
@@ -1502,6 +1703,8 @@ public class MusicPlaybackService extends MediaBrowserService {
         player.setVolume(mainGain);
         player.setPlayWhenReady(!userPaused);
         if (!userPaused) player.play();
+        MusicPlayer.state().lyricsUrl = fadePreviousLyricsUrl;
+        fadePreviousLyricsUrl = "";
         MusicTrack restored = currentTrack();
         if (restored != null) loadCover(restored);
         syncState();
@@ -1527,6 +1730,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         crossfade.reset();
         preloadTrack = null;
         preloadLyricsUrl = "";
+        fadePreviousLyricsUrl = "";
     }
 
     private void saveState() {
@@ -1593,7 +1797,12 @@ public class MusicPlaybackService extends MediaBrowserService {
                 + (track.coverUrl == null ? "" : track.coverUrl) + "|"
                 + track.displayTitle() + "|" + track.displayArtist() + "|"
                 + (track.album == null ? "" : track.album);
-        if (track != null && !metadataSignature.equals(lastMetadataSignature)) {
+        if (track == null) {
+            if (!"".equals(lastMetadataSignature)) {
+                lastMetadataSignature = "";
+                session.setMetadata(null);
+            }
+        } else if (!metadataSignature.equals(lastMetadataSignature)) {
             lastMetadataSignature = metadataSignature;
             MediaMetadata.Builder builder = new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_MEDIA_ID,
@@ -1711,7 +1920,10 @@ public class MusicPlaybackService extends MediaBrowserService {
             }
             final Bitmap result = bitmap;
             App.onMain(() -> {
-                if (key.equals(coverKey)) {
+                MusicTrack current = currentTrack();
+                if (current != null && key != null && !key.isEmpty()
+                        && key.equals(coverKey)
+                        && key.equals(current.sourceKey)) {
                     coverBitmap = result;
                     updateSession();
                     updateNotification();
@@ -1821,11 +2033,15 @@ public class MusicPlaybackService extends MediaBrowserService {
         long[] parsed = MusicLogic.parseMediaId(mediaId);
         if (parsed == null) return;
         ensureForeground();
+        queueBuildInFlight++;
         App.io().execute(() -> {
-            List<MusicTrack> tracks;
-            if (parsed[0] == 1) tracks = dao.listLiked();
-            else if (parsed[0] == 2) tracks = dao.playlistTracks(parsed[1]);
-            else tracks = dao.listTracks();
+            List<MusicTrack> tracks = new ArrayList<>();
+            try {
+                if (parsed[0] == 1) tracks = dao.listLiked();
+                else if (parsed[0] == 2) tracks = dao.playlistTracks(parsed[1]);
+                else tracks = dao.listTracks();
+            } catch (Exception ignored) {
+            }
             List<Long> ids = new ArrayList<>();
             int index = -1;
             for (MusicTrack t : tracks) {
@@ -1841,17 +2057,23 @@ public class MusicPlaybackService extends MediaBrowserService {
             final int startAt = index;
             App.onMain(() -> {
                 if (!destroyed) setQueueAndPlay(playIds, startAt);
+                queueBuildInFlight--;
+                if (!destroyed) exitIfIdleNoQueue();
             });
         });
     }
 
     private void playFromSearchInternal(String query) {
         ensureForeground();
+        queueBuildInFlight++;
         App.io().execute(() -> {
             String q = query == null ? "" : query.trim();
-            List<MusicTrack> pool = q.isEmpty() ? dao.listLiked()
-                    : dao.listTracks();
-            if (pool.isEmpty()) pool = dao.listTracks();
+            List<MusicTrack> pool = new ArrayList<>();
+            try {
+                pool = q.isEmpty() ? dao.listLiked() : dao.listTracks();
+                if (pool.isEmpty()) pool = dao.listTracks();
+            } catch (Exception ignored) {
+            }
             List<Long> ids = new ArrayList<>();
             for (MusicTrack t : pool) {
                 if (q.isEmpty() || MusicLogic.searchRank(
@@ -1859,9 +2081,15 @@ public class MusicPlaybackService extends MediaBrowserService {
                     ids.add(t.id);
                 }
             }
-            if (ids.isEmpty()) return;
             App.onMain(() -> {
-                if (!destroyed) setQueueAndPlay(ids, 0);
+                if (!destroyed && !ids.isEmpty()) {
+                    setQueueAndPlay(ids, 0);
+                }
+                queueBuildInFlight--;
+                if (!destroyed) {
+                    drainPendingInserts();
+                    exitIfIdleNoQueue();
+                }
             });
         });
     }
@@ -1973,7 +2201,9 @@ public class MusicPlaybackService extends MediaBrowserService {
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session == null ? null : session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));
-        if (coverBitmap != null) builder.setLargeIcon(coverBitmap);
+        if (track != null && coverBitmap != null) {
+            builder.setLargeIcon(coverBitmap);
+        }
         return builder.build();
     }
 }

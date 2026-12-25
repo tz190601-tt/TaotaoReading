@@ -113,7 +113,7 @@ public class VideoDao {
                                 new String[]{"enabled", "health_status",
                                         "health_ms", "health_time",
                                         "https_state", "effective_api",
-                                        "search_supported"},
+                                        "search_supported", "api"},
                                 "config_id=? AND key=?",
                                 new String[]{String.valueOf(configId), site.key},
                                 null, null, null);
@@ -122,9 +122,17 @@ public class VideoDao {
                             site.healthStatus = c.getInt(1);
                             site.healthMs = c.getInt(2);
                             site.healthTime = c.getLong(3);
-                            site.httpsState = c.getInt(4);
-                            site.effectiveApi = c.isNull(5) ? "" : c.getString(5);
-                            site.searchSupported = c.getInt(6);
+                            String oldApi = c.isNull(7) ? "" : c.getString(7);
+                            String newApi = site.api == null ? "" : site.api;
+                            if (oldApi.equals(newApi)) {
+                                site.httpsState = c.getInt(4);
+                                site.effectiveApi = c.isNull(5) ? "" : c.getString(5);
+                                site.searchSupported = c.getInt(6);
+                            } else {
+                                site.httpsState = VideoSite.HTTPS_UNKNOWN;
+                                site.effectiveApi = "";
+                                site.searchSupported = -1;
+                            }
                         }
                     } finally {
                         BookDao.closeQuietly(c);

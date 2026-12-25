@@ -804,8 +804,45 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
             sleepButton.setContentDescription(label);
         }
         if (current == null) {
+            shownTrackId = -1;
             titleView.setText("没有正在播放的歌曲");
             artistView.setText("");
+            if (expandedLyrics) setExpandedLyrics(false);
+            animateBackdrop(Design.bg);
+            cover.setTrack(null);
+            cover.setClickable(false);
+            cover.setContentDescription("专辑封面");
+            lyrics = new ArrayList<>();
+            lyricsForUrl = "";
+            lyricsForKey = "";
+            lyricsLoaded = false;
+            rebuildLyricRows();
+            lyricMode.setVisibility(View.GONE);
+            lyricScroll.setVisibility(View.GONE);
+            lyricEmpty.setVisibility(View.GONE);
+            seeking = false;
+            seekBar.setEnabled(false);
+            seekBar.setProgress(0);
+            positionView.setText(MusicLogic.formatTime(0));
+            durationView.setText("–:––");
+            playButton.setImageDrawable(Icons.of(this, Icons.PLAY,
+                    Widgets.onAccentColor(), 36));
+            playButton.setContentDescription("播放");
+            likeButton.setImageDrawable(Icons.of(this, Icons.HEART,
+                    Design.textSecondary, 28));
+            int modeIcon = state.mode == MusicLogic.MODE_SHUFFLE
+                    ? Icons.SHUFFLE : Icons.REPEAT;
+            modeButton.setImageDrawable(Icons.of(this, modeIcon,
+                    state.mode == MusicLogic.MODE_SEQUENCE
+                            ? Design.textSecondary : Design.accent, 28));
+            if (state.mode >= 0 && state.mode < MODE_LABELS.length) {
+                modeButton.setContentDescription(MODE_LABELS[state.mode]);
+            }
+            errorView.setText("");
+            errorView.setVisibility(View.GONE);
+            queueRoot.removeAllViews();
+            queueSignature = Long.MIN_VALUE;
+            queueScroll.setVisibility(View.GONE);
             return;
         }
         if (current.id != shownTrackId) {

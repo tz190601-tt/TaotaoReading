@@ -96,8 +96,6 @@ public class MusicV3Test {
         check("fixture expired nested", expired.url.endsWith("/old")
                 && expired.expiresAtMs == 1799999999000L
                 && MusicV3.expiredOrNear(expired.expiresAtMs, clockMs));
-        MusicV3.RefreshGate gate = new MusicV3.RefreshGate();
-        check("refresh once", gate.tryRefresh() && !gate.tryRefresh());
         check("expired decide refresh", MusicV3.decideResolve(true, true,
                 true, false) == MusicV3.DECIDE_REFRESH);
         check("expired no fallback", !MusicV3.mayFallbackToDirect(true, false)
@@ -272,10 +270,10 @@ public class MusicV3Test {
                 && service.contains("prepGen != prepareGeneration"));
         String gradle = read("app/build.gradle");
         String manifest = read("app/src/main/AndroidManifest.xml");
-        check("version 122", gradle.contains("versionCode = 130")
-                && gradle.contains("versionName = \"2.4.1\"")
-                && manifest.contains("android:versionCode=\"130\"")
-                && manifest.contains("android:versionName=\"2.4.1\""));
+        check("version 122", gradle.contains("versionCode = 131")
+                && gradle.contains("versionName = \"2.4.2\"")
+                && manifest.contains("android:versionCode=\"131\"")
+                && manifest.contains("android:versionName=\"2.4.2\""));
 
         System.out.println("MusicV3Test failed=" + failed);
         if (failed > 0) System.exit(1);

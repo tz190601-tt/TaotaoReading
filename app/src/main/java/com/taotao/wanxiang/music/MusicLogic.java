@@ -239,9 +239,10 @@ public final class MusicLogic {
         }
 
         public boolean movePrevious() {
-            if (!history.isEmpty()) {
+            while (!history.isEmpty()) {
                 int prev = history.remove(history.size() - 1);
-                if (prev >= 0 && prev < trackIds.size()) {
+                if (prev >= 0 && prev < trackIds.size()
+                        && prev != currentIndex) {
                     currentIndex = prev;
                     if (mode == MODE_SHUFFLE) {
                         int pos = shuffleOrder.indexOf(prev);
@@ -249,6 +250,22 @@ public final class MusicLogic {
                     }
                     return true;
                 }
+            }
+            if (mode == MODE_SHUFFLE) {
+                int anchor = shufflePos;
+                if (anchor < 0 || anchor >= shuffleOrder.size()
+                        || shuffleOrder.get(anchor) != currentIndex) {
+                    anchor = shuffleOrder.indexOf(currentIndex);
+                }
+                if (anchor <= 0) return false;
+                int prev = shuffleOrder.get(anchor - 1);
+                if (prev < 0 || prev >= trackIds.size()
+                        || prev == currentIndex) {
+                    return false;
+                }
+                currentIndex = prev;
+                shufflePos = anchor - 1;
+                return true;
             }
             if (currentIndex > 0) {
                 currentIndex--;

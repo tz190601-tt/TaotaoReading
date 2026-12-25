@@ -65,11 +65,21 @@ public final class MusicProvider {
             }
             return new String(result.body, StandardCharsets.UTF_8);
         }
-        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
-                maxBytes, 6000, 8000,
+        return getText(source, url, maxBytes, "请求失败");
+    }
+
+    private static String getText(MusicSource source, String url, int maxBytes,
+                                  String failureMessage) throws Exception {
+        GuardedFetch.Result result = GuardedFetch.fetchResult(url, null, true,
+                false, maxBytes, 6000, 8000,
                 u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
-        if (bytes == null) throw new IllegalStateException("请求失败");
-        return new String(bytes, StandardCharsets.UTF_8);
+        if (result.status == 429) {
+            throw new RateLimitedException(result.retryAfterSec);
+        }
+        if (result.status / 100 != 2 || result.truncated) {
+            throw new IllegalStateException(failureMessage);
+        }
+        return new String(result.body, StandardCharsets.UTF_8);
     }
 
     public static MusicSourceParser.SearchResult search(MusicSource source, String query,
@@ -83,12 +93,8 @@ public final class MusicProvider {
         if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
             throw new IllegalArgumentException("搜索地址不在源域名内");
         }
-        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
-                MAX_SEARCH_BYTES, 6000, 8000,
-                u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
-        if (bytes == null) throw new IllegalStateException("搜索请求失败");
         return filterPreview(MusicSourceParser.parseSearch(
-                new String(bytes, StandardCharsets.UTF_8), source));
+                getText(source, url, MAX_SEARCH_BYTES, "搜索请求失败"), source));
     }
 
     private static MusicSourceParser.SearchResult filterPreview(
@@ -111,11 +117,7 @@ public final class MusicProvider {
             if (!MusicLogic.hostAllowed(url, source.baseUrl, null)) {
                 throw new IllegalArgumentException("播放地址不在源域名内");
             }
-            byte[] bytes = GuardedFetch.fetch(url, null, true, false,
-                    MAX_PLAY_BYTES, 6000, 8000,
-                    u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
-            if (bytes == null) throw new IllegalStateException("播放解析失败");
-            text = new String(bytes, StandardCharsets.UTF_8);
+            text = getText(source, url, MAX_PLAY_BYTES, "播放解析失败");
         }
         MusicSourceParser.PlayResult result = MusicSourceParser.parsePlay(text, source);
         if (result.url.isEmpty()) {
@@ -152,10 +154,6 @@ public final class MusicProvider {
             return direct;
         }
         if (hasEndpoint) {
-            MusicV3.RefreshGate gate = new MusicV3.RefreshGate();
-            if (!gate.tryRefresh()) {
-                throw new IllegalStateException("播放地址刷新次数已用完");
-            }
             try {
                 MusicSourceParser.PlayResult fresh = resolve(source, track.trackId);
                 if (knownBadUrl != null && knownBadUrl.equals(fresh.url)) {
@@ -288,6 +286,7 @@ public final class MusicProvider {
         int limit = Math.min(3, result.tracks.size());
         boolean sawPreview = false;
         boolean sawInvalid = false;
+        boolean healthRefreshed = false;
         for (int i = 0; i < limit; i++) {
             check.sampled++;
             MusicTrack track = result.tracks.get(i);
@@ -303,38 +302,73 @@ public final class MusicProvider {
                 sawInvalid = true;
                 continue;
             }
-            GuardedFetch.Result probe;
-            try {
-                probe = GuardedFetch.fetchRange(play.url, PROBE_BYTES, 6000, 8000,
-                        u -> MusicLogic.hostAllowed(u, source.baseUrl,
-                                source.mediaHosts));
-            } catch (IOException e) {
-                check.countsAsHealth = false;
-                check.message = "网络不可用，未计入源故障";
-                return check;
-            } catch (Exception e) {
+            boolean refreshedForTrack = false;
+            while (true) {
+                GuardedFetch.Result probe = null;
+                int media;
+                try {
+                    probe = GuardedFetch.fetchRange(play.url, PROBE_BYTES,
+                            6000, 8000,
+                            u -> MusicLogic.hostAllowed(u, source.baseUrl,
+                                    source.mediaHosts));
+                    media = MusicV3.classifyMedia(probe.status,
+                            probe.contentType, probe.body, play.playKind);
+                } catch (IOException e) {
+                    check.countsAsHealth = false;
+                    check.message = "网络不可用，未计入源故障";
+                    return check;
+                } catch (Exception e) {
+                    media = MusicV3.MEDIA_INVALID;
+                }
+                if (media == MusicV3.MEDIA_AUDIO) {
+                    check.status = 3;
+                    check.message = "音频可读";
+                    return check;
+                }
+                if (media == MusicV3.MEDIA_MANIFEST) {
+                    if (MusicV3.isPreview(play.playKind)) {
+                        sawPreview = true;
+                        break;
+                    }
+                    check.status = 3;
+                    check.message = "清单可读";
+                    return check;
+                }
+                if (media == MusicV3.MEDIA_RATE_LIMITED) {
+                    check.retryAfterSec = probe.retryAfterSec;
+                    check.countsAsHealth = false;
+                    check.message = probe.retryAfterSec > 0
+                            ? "请求太频繁，请 " + probe.retryAfterSec
+                                    + " 秒后重试"
+                            : "请求太频繁，请稍后重试";
+                    return check;
+                }
+                if (media == MusicV3.MEDIA_PREVIEW) {
+                    sawPreview = true;
+                    break;
+                }
+                if (!healthRefreshed && MusicV3.hasResolve(source)) {
+                    healthRefreshed = true;
+                    refreshedForTrack = true;
+                    try {
+                        play = resolve(source, track, true, play.url);
+                        continue;
+                    } catch (RateLimitedException e) {
+                        check.retryAfterSec = e.retryAfterSec;
+                        check.countsAsHealth = false;
+                        check.message = e.getMessage();
+                        return check;
+                    } catch (Exception e) {
+                        RESOLVED.remove(cacheKey(source, track));
+                        sawInvalid = true;
+                        break;
+                    }
+                }
+                if (refreshedForTrack) {
+                    RESOLVED.remove(cacheKey(source, track));
+                }
                 sawInvalid = true;
-                continue;
-            }
-            int media = MusicV3.classifyMedia(probe.status, probe.contentType,
-                    probe.body, play.playKind);
-            if (media == MusicV3.MEDIA_AUDIO) {
-                check.status = 3;
-                check.message = "音频可读";
-                return check;
-            }
-            if (media == MusicV3.MEDIA_RATE_LIMITED) {
-                check.retryAfterSec = probe.retryAfterSec;
-                check.countsAsHealth = false;
-                check.message = probe.retryAfterSec > 0
-                        ? "请求太频繁，请 " + probe.retryAfterSec + " 秒后重试"
-                        : "请求太频繁，请稍后重试";
-                return check;
-            }
-            if (media == MusicV3.MEDIA_PREVIEW) {
-                sawPreview = true;
-            } else {
-                sawInvalid = true;
+                break;
             }
         }
         check.previewOnly = sawPreview && !sawInvalid;
