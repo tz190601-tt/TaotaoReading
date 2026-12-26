@@ -816,11 +816,16 @@ public class VideoHomePage extends PageView {
                     loading = false;
                     page = result.page;
                     pageCount = result.pageCount;
+                    Set<String> blocked = new HashSet<>(blockedCategoryIds);
+                    blocked.addAll(CmsCategory.blockedIds(
+                            CmsCategory.buildTree(result.categories)));
+                    List<VodItem> visible = CmsCategory.filterBlockedItems(
+                            result.items, blocked);
                     if (append) {
-                        items.addAll(result.items);
+                        items.addAll(visible);
                     } else {
                         items.clear();
-                        items.addAll(result.items);
+                        items.addAll(visible);
                     }
                     adapter.notifyDataSetChanged();
                     hideState();

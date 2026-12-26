@@ -198,7 +198,13 @@ public final class MusicProvider {
                                                                MusicSourceParser.PlayResult cached) {
         if (track == null) return null;
         String url = track.playUrl == null ? "" : track.playUrl.trim();
-        if (url.isEmpty() && cached != null) url = cached.url;
+        if (cached != null && cached.url != null && !cached.url.trim().isEmpty()
+                && !MusicV3.expiredOrNear(cached.expiresAtMs,
+                        System.currentTimeMillis())
+                && MusicLogic.hostAllowed(cached.url.trim(), source.baseUrl,
+                        source.mediaHosts)) {
+            url = cached.url.trim();
+        }
         if (url.isEmpty()) return null;
         if (!MusicLogic.hostAllowed(url, source.baseUrl, source.mediaHosts)) {
             return null;

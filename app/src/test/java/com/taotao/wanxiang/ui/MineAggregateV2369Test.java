@@ -35,8 +35,8 @@ public final class MineAggregateV2369Test {
         String glass = read("src/main/java/com/taotao/wanxiang/ui/GlassDialog.java");
         check("dialog status bar safe margin", glass.contains("status_bar_height")
                 && glass.contains("plp.topMargin") && glass.contains("0.62f"));
-        check("version 131 2.4.2", gradle.contains("versionCode = 131")
-                && gradle.contains("versionName = \"2.4.2\""));
+        check("version 132 2.4.3", gradle.contains("versionCode = 132")
+                && gradle.contains("versionName = \"2.4.3\""));
         System.out.println("MineAggregateV2369Test failed=" + failures);
         if (failures > 0) System.exit(1);
     }

@@ -106,7 +106,9 @@ public final class AggregateImporter {
         }
 
         public String summary() {
-            StringBuilder sb = new StringBuilder("聚合源导入完成");
+            StringBuilder sb = new StringBuilder(allFailed()
+                    ? "聚合源导入失败"
+                    : failedSections > 0 ? "聚合源部分导入完成" : "聚合源导入完成");
             sb.append("\n书源 ").append(bookSaved);
             if (bookComic > 0) {
                 sb.append("（含漫画 ").append(bookComic).append("）");
@@ -248,15 +250,17 @@ public final class AggregateImporter {
                 preview.errors.add("影视段解析失败：" + e.getMessage());
             }
         }
+        Map<String, MusicSource> musicById = new LinkedHashMap<>();
         for (String musicJson : preview.sections.musicJsons) {
             MusicSourceParser.Result parsed = MusicSourceParser.parseConfig(musicJson);
             for (MusicSource s : parsed.sources) {
                 if (!isRemovedPreviewSource(s.id)) {
-                    preview.musicSources.add(s);
+                    musicById.put(s.id == null ? "" : s.id, s);
                 }
             }
             preview.errors.addAll(parsed.errors);
         }
+        preview.musicSources.addAll(musicById.values());
         return preview;
     }
 
@@ -298,8 +302,22 @@ public final class AggregateImporter {
                 rows.add(row);
                 if (s.isComic()) comics++;
             }
-            report.bookSaved = new SourceDao(ctx).upsertAll(rows);
+            boolean bookFailed = false;
+            try {
+                report.bookSaved = new SourceDao(ctx).upsertAll(rows);
+            } catch (RuntimeException e) {
+                report.bookSaved = 0;
+                bookFailed = true;
+                report.failedSections++;
+                report.notes.add("书源段导入失败："
+                        + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+            }
             report.bookComic = Math.min(comics, report.bookSaved);
+            if (!bookFailed && report.bookSaved < rows.size()) {
+                report.failedSections++;
+                report.notes.add("书源段导入失败：成功 " + report.bookSaved
+                        + "，共 " + rows.size());
+            }
             String compat = SourceCompatibility.summarizeBatch(books);
             if (!compat.isEmpty()) {
                 report.notes.add(compat);

@@ -80,25 +80,39 @@ public final class MusicLogic {
             }
         }
         if (trimmed.substring(8, authorityEnd).contains("@")) return false;
-        String host = hostOf(url);
+        String host = normalizeHost(hostOf(url));
         if (host.isEmpty()) return false;
-        if (host.equals(hostOf(baseUrl))) return true;
+        String baseHost = normalizeHost(hostOf(baseUrl));
+        if (!baseHost.isEmpty() && host.equals(baseHost)) return true;
         if (mediaHosts != null) {
             for (String h : mediaHosts) {
                 if (h == null) continue;
                 String entry = h.trim().toLowerCase(Locale.ROOT);
                 if (entry.equals("*")) return true;
-                if (entry.startsWith("*.") && entry.length() > 2) {
-                    String suffix = entry.substring(1);
+                if (entry.startsWith("*.")) {
+                    String suffixHost = normalizeHost(entry.substring(2));
+                    if (suffixHost.isEmpty()) continue;
+                    String suffix = "." + suffixHost;
                     if (host.endsWith(suffix) && host.length() > suffix.length()) {
                         return true;
                     }
-                } else if (host.equals(entry)) {
+                } else if (host.equals(normalizeHost(entry))) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private static String normalizeHost(String host) {
+        if (host == null) return "";
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        if (h.isEmpty() || h.startsWith(".") || h.endsWith(".")
+                || h.contains("..")) {
+            return "";
+        }
+        return h;
     }
 
     public static boolean validMediaHost(String entry) {
@@ -221,7 +235,7 @@ public final class MusicLogic {
             }
             if (currentIndex + 1 < n) return currentIndex + 1;
             if (mode == MODE_LOOP_ALL) return 0;
-            return auto ? -1 : currentIndex;
+            return -1;
         }
 
         public boolean moveNext(boolean auto) {

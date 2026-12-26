@@ -113,7 +113,7 @@ public class VideoRepository {
         }
         ImportReport report = new ImportReport();
         report.configId = configId;
-        report.accepted = dao.countConfigSites(configId);
+        report.accepted = parsed.sites.size();
         report.skippedSpider = parsed.skippedSpider;
         report.skippedUnknown = parsed.skippedUnknown;
         report.skippedInvalid = parsed.skippedInvalid;

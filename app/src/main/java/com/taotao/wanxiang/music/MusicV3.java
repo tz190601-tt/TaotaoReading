@@ -386,7 +386,8 @@ public final class MusicV3 {
         if (status / 100 != 2) return MEDIA_INVALID;
         if (body == null || body.length < 4) return MEDIA_INVALID;
         String head = new String(body, 0, Math.min(body.length, 512),
-                StandardCharsets.UTF_8).trim().toLowerCase(Locale.ROOT);
+                StandardCharsets.UTF_8).replace("\uFEFF", "").trim()
+                .toLowerCase(Locale.ROOT);
         String ct = contentType == null ? ""
                 : contentType.toLowerCase(Locale.ROOT);
         if (ct.contains("text/html") || head.startsWith("<!doctype")
@@ -413,18 +414,43 @@ public final class MusicV3 {
 
     public static boolean looksLikeAudio(byte[] b) {
         if (b == null || b.length < 4) return false;
-        if (b[0] == 'I' && b[1] == 'D' && b[2] == '3') return true;
-        if (b[0] == 'O' && b[1] == 'g' && b[2] == 'g' && b[3] == 'S') return true;
-        if (b[0] == 'f' && b[1] == 'L' && b[2] == 'a' && b[3] == 'C') return true;
-        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F') return true;
-        if (b.length >= 8 && b[4] == 'f' && b[5] == 't' && b[6] == 'y'
-                && b[7] == 'p') return true;
-        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xE0) == 0xE0) return true;
-        if (b[0] == '#' && b.length > 7) {
-            String head = new String(b, 0, 7, StandardCharsets.UTF_8);
-            if (head.equalsIgnoreCase("#EXTM3U")) return false;
+        if (hasMagic(b, 0, 'I', 'D', '3')) return true;
+        if (hasMagic(b, 0, 'O', 'g', 'g', 'S')) return true;
+        if (hasMagic(b, 0, 'f', 'L', 'a', 'C')) return true;
+        if (hasMagic(b, 0, 'R', 'I', 'F', 'F')
+                && hasMagic(b, 8, 'W', 'A', 'V', 'E')) return true;
+        if (hasMagic(b, 4, 'f', 't', 'y', 'p')) return true;
+        if (hasMagic(b, 0, 0x1A, 0x45, 0xDF, 0xA3)) return true;
+        if (hasMagic(b, 0, '#', '!', 'A', 'M', 'R', '\n')) return true;
+        if (hasMagic(b, 0, '#', '!', 'A', 'M', 'R', '-', 'W', 'B', '\n')) {
+            return true;
         }
+        if (hasMagic(b, 0, 0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
+                0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C)) return true;
+        if (hasMagic(b, 0, 'F', 'O', 'R', 'M')
+                && (hasMagic(b, 8, 'A', 'I', 'F', 'F')
+                || hasMagic(b, 8, 'A', 'I', 'F', 'C'))) return true;
+        if (hasMagic(b, 0, 'c', 'a', 'f', 'f')) return true;
+        if (hasMagic(b, 0, '.', 's', 'n', 'd')) return true;
+        if (hasMagic(b, 0, 'w', 'v', 'p', 'k')) return true;
+        if (hasMagic(b, 0, 'M', 'A', 'C', ' ')) return true;
+        if (hasMagic(b, 0, 'M', 'P', 'C', 'K')) return true;
+        if (hasMagic(b, 0, 'T', 'T', 'A', '1')) return true;
+        if (hasMagic(b, 0, 'D', 'S', 'D', ' ')) return true;
+        if (hasMagic(b, 0, '.', 'r', 'a', 0xFD)) return true;
+        if (hasMagic(b, 0, 0x0B, 0x77)) return true;
+        if (hasMagic(b, 0, 0x7F, 0xFE, 0x80, 0x01)) return true;
+        if (hasMagic(b, 0, 0xFE, 0x7F, 0x01, 0x80)) return true;
+        if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xE0) == 0xE0) return true;
         return false;
+    }
+
+    private static boolean hasMagic(byte[] b, int offset, int... magic) {
+        if (b.length < offset + magic.length) return false;
+        for (int i = 0; i < magic.length; i++) {
+            if ((b[offset + i] & 0xFF) != magic[i]) return false;
+        }
+        return true;
     }
 
     public static boolean isPreview(String playKind) {

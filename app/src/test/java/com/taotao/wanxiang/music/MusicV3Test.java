@@ -270,10 +270,10 @@ public class MusicV3Test {
                 && service.contains("prepGen != prepareGeneration"));
         String gradle = read("app/build.gradle");
         String manifest = read("app/src/main/AndroidManifest.xml");
-        check("version 122", gradle.contains("versionCode = 131")
-                && gradle.contains("versionName = \"2.4.2\"")
-                && manifest.contains("android:versionCode=\"131\"")
-                && manifest.contains("android:versionName=\"2.4.2\""));
+        check("version 122", gradle.contains("versionCode = 132")
+                && gradle.contains("versionName = \"2.4.3\"")
+                && manifest.contains("android:versionCode=\"132\"")
+                && manifest.contains("android:versionName=\"2.4.3\""));
 
         System.out.println("MusicV3Test failed=" + failed);
         if (failed > 0) System.exit(1);

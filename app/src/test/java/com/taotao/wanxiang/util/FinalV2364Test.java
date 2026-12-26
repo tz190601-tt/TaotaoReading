@@ -103,20 +103,20 @@ public final class FinalV2364Test {
                         && mine.contains("Locale.ROOT"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 131", gradle.contains("versionCode = 131"));
-        check("versionName 2.4.2",
-                gradle.contains("versionName = \"2.4.2\""));
+        check("versionCode 132", gradle.contains("versionCode = 132"));
+        check("versionName 2.4.3",
+                gradle.contains("versionName = \"2.4.3\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 131 2.4.2",
-                manifest.contains("android:versionCode=\"131\"")
+        check("manifest 132 2.4.3",
+                manifest.contains("android:versionCode=\"132\"")
                         && manifest.contains(
-                                "android:versionName=\"2.4.2\""));
+                                "android:versionName=\"2.4.3\""));
         String readme = read("../README.md");
         check("readme version",
-                readme.contains("`2.4.2`（versionCode 131）"));
-        check("readme recent three", readme.contains("- v2.4.2 ")
+                readme.contains("`2.4.3`（versionCode 132）"));
+        check("readme recent three", readme.contains("- v2.4.3 ")
+                && readme.contains("- v2.4.2 ")
                 && readme.contains("- v2.4.1 ")
-                && readme.contains("- v2.4.0 ")
                 && !readme.contains("- v2.3.72："));
         String changelog = read("../CHANGELOG.md");
         check("changelog head",

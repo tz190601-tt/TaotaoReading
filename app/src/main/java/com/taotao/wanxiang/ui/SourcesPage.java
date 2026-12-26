@@ -98,6 +98,8 @@ public class SourcesPage extends PageView {
     private ListView list;
     private SourceAdapter adapter;
     private LinearLayout emptyView;
+    private LinearLayout filterEmptyView;
+    private boolean sourcesLoaded;
     private LinearLayout header;
 
     private TextView healthBtn;
@@ -213,6 +215,11 @@ public class SourcesPage extends PageView {
 
         root.addView(emptyView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        filterEmptyView = Widgets.emptyState(ctx, Icons.TAB_SOURCE, "暂无此类书源", null);
+        filterEmptyView.setVisibility(GONE);
+        root.addView(filterEmptyView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
     @Override
@@ -254,6 +261,7 @@ public class SourcesPage extends PageView {
             refreshFilterChips();
             rebuildDisplay();
             adapter.notifyDataSetChanged();
+            updateEmptyState();
         });
         return t;
     }
@@ -264,6 +272,17 @@ public class SourcesPage extends PageView {
         for (int i = 0; i < chips.length; i++) {
             Widgets.styleFilterChip(chips[i], typeFilter == i);
         }
+    }
+
+    private void updateEmptyState() {
+        if (!sourcesLoaded || emptyView == null || filterEmptyView == null
+                || list == null) {
+            return;
+        }
+        emptyView.setVisibility(rows.isEmpty() ? VISIBLE : GONE);
+        filterEmptyView.setVisibility(
+                !rows.isEmpty() && display.isEmpty() ? VISIBLE : GONE);
+        list.setVisibility(display.isEmpty() ? GONE : VISIBLE);
     }
 
     private boolean isComicRow(SourceDao.SourceRow r) {
@@ -319,8 +338,8 @@ public class SourcesPage extends PageView {
                 if (!healthRunning.get()) {
                     setHealthStatus(healthSummaryText(all, stats));
                 }
-                emptyView.setVisibility(all.isEmpty() ? VISIBLE : GONE);
-                list.setVisibility(all.isEmpty() ? GONE : VISIBLE);
+                sourcesLoaded = true;
+                updateEmptyState();
             });
         });
     }

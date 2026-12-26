@@ -131,10 +131,10 @@ public final class VideoConfigParser {
             result.sites.add(site);
         }
         List<Object> parses = Json.asArray(map.get("parses"));
-        if (parses == null) {
+        if (parses.isEmpty()) {
             parses = Json.asArray(map.get("parse"));
         }
-        if (parses != null) {
+        if (!parses.isEmpty()) {
             for (Object o : parses) {
                 Map<String, Object> p = Json.asObject(o);
                 if (p == null) {

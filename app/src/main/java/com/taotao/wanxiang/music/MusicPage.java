@@ -1260,7 +1260,11 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                             System.currentTimeMillis()) || !onlineMode) {
                         return;
                     }
-                    onlineResults = new ArrayList<>(collected);
+                    List<MusicTrack> snapshot;
+                    synchronized (collected) {
+                        snapshot = new ArrayList<>(collected);
+                    }
+                    onlineResults = snapshot;
                     if (last || !onlineResults.isEmpty()) {
                         onlineLoading = false;
                     }

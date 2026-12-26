@@ -256,9 +256,9 @@ public final class HomeMusicV2355Test {
                         && home.contains("PREF_SEARCH_HISTORY")
                         && home.contains("MosaicCoverView"));
         String gradle = read("app/build.gradle");
-        check("versionCode 131", gradle.contains("versionCode = 131"));
-        check("versionName 2.4.2",
-                gradle.contains("versionName = \"2.4.2\""));
+        check("versionCode 132", gradle.contains("versionCode = 132"));
+        check("versionName 2.4.3",
+                gradle.contains("versionName = \"2.4.3\""));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURES");

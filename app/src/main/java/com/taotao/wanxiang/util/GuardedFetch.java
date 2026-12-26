@@ -235,48 +235,79 @@ public final class GuardedFetch {
                                   int connectMs, int readMs,
                                   java.util.function.Predicate<String> hostAllowed)
             throws Exception {
-        if (!postAllowed(url, hostAllowed)) {
-            throw new IllegalArgumentException("POST 地址不在源域名内");
-        }
-        SsrfGuard.checkUrl(url);
         byte[] payload = (jsonBody == null ? "{}" : jsonBody)
                 .getBytes(StandardCharsets.UTF_8);
         if (payload.length > 64 * 1024) {
             throw new IllegalArgumentException("请求体超过上限");
         }
-        HttpURLConnection conn = null;
-        InputStream in = null;
-        try {
-            conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(url.trim()))
-                    .openConnection();
-            conn.setConnectTimeout(connectMs);
-            conn.setReadTimeout(readMs);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setFixedLengthStreamingMode(payload.length);
-            OutputStream out = conn.getOutputStream();
-            out.write(payload);
-            out.close();
-            Result result = new Result();
-            result.status = conn.getResponseCode();
-            String ct = conn.getContentType();
-            result.contentType = ct == null ? "" : ct;
-            result.retryAfterSec = parseRetryAfter(conn.getHeaderField("Retry-After"));
-            if (result.status / 100 == 2) {
-                in = conn.getInputStream();
-                result.body = readCapped(in, maxBytes, result);
-                if (result.truncated) result.body = new byte[0];
+        String curUrl = url == null ? "" : url.trim();
+        boolean post = true;
+        for (int hop = 0; ; hop++) {
+            if (!postAllowed(curUrl, hostAllowed)) {
+                throw new IllegalArgumentException("POST 地址不在源域名内");
             }
-            return result;
-        } finally {
-            if (in != null) {
-                try { in.close(); } catch (Exception ignored) {}
+            SsrfGuard.checkUrl(curUrl);
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            try {
+                conn = (HttpURLConnection) new URL(
+                        Http.encodeUrlForRequest(curUrl)).openConnection();
+                conn.setConnectTimeout(connectMs);
+                conn.setReadTimeout(readMs);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
+                conn.setRequestProperty("Accept", "application/json");
+                if (post) {
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type",
+                            "application/json; charset=utf-8");
+                    conn.setFixedLengthStreamingMode(payload.length);
+                    OutputStream out = conn.getOutputStream();
+                    out.write(payload);
+                    out.close();
+                }
+                Result result = new Result();
+                result.status = conn.getResponseCode();
+                String ct = conn.getContentType();
+                result.contentType = ct == null ? "" : ct;
+                result.retryAfterSec = parseRetryAfter(
+                        conn.getHeaderField("Retry-After"));
+                if (result.status == 301 || result.status == 302
+                        || result.status == 303 || result.status == 307
+                        || result.status == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty()
+                            || hop >= 5) {
+                        return result;
+                    }
+                    String nextUrl = new URL(new URL(curUrl), location.trim())
+                            .toExternalForm();
+                    boolean keepBody = result.status == 307
+                            || result.status == 308;
+                    if (!postAllowed(nextUrl, hostAllowed)) {
+                        return result;
+                    }
+                    if (keepBody && post
+                            && !Http.sameOrigin(curUrl, nextUrl)) {
+                        return result;
+                    }
+                    if (!keepBody) post = false;
+                    curUrl = nextUrl;
+                    continue;
+                }
+                if (result.status / 100 == 2) {
+                    in = conn.getInputStream();
+                    result.body = readCapped(in, maxBytes, result);
+                    if (result.truncated) result.body = new byte[0];
+                }
+                return result;
+            } finally {
+                if (in != null) {
+                    try { in.close(); } catch (Exception ignored) {}
+                }
+                if (conn != null) conn.disconnect();
             }
-            if (conn != null) conn.disconnect();
         }
     }
 

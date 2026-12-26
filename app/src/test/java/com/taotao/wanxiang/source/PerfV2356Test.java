@@ -184,12 +184,12 @@ public final class PerfV2356Test {
         check("shelf comic cache wired", shelf.contains("isComicCached"));
 
         String gradle = read("app/build.gradle");
-        check("versionCode 131", gradle.contains("versionCode = 131"));
-        check("versionName 2.4.2",
-                gradle.contains("versionName = \"2.4.2\""));
+        check("versionCode 132", gradle.contains("versionCode = 132"));
+        check("versionName 2.4.3",
+                gradle.contains("versionName = \"2.4.3\""));
         String manifest = read("app/src/main/AndroidManifest.xml");
-        check("manifest 131 2.4.2", manifest.contains("android:versionCode=\"131\"")
-                && manifest.contains("android:versionName=\"2.4.2\""));
+        check("manifest 132 2.4.3", manifest.contains("android:versionCode=\"132\"")
+                && manifest.contains("android:versionName=\"2.4.3\""));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURES");
