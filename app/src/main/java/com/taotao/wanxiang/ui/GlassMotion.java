@@ -12,7 +12,7 @@ public final class GlassMotion {
     private GlassMotion() {}
 
     public static boolean enabled() {
-        return android.os.Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled();
+        return ValueAnimator.areAnimatorsEnabled();
     }
 
     public static void enter(View view, int direction) {

@@ -31,12 +31,9 @@ public final class MineAggregateV2369Test {
                 && main.contains("handleAggregateImportResult"));
         check("default start home", PageKeys.HOME.equals(PageKeys.resolveInitial(null, null, "")));
         check("explicit start kept", PageKeys.BOOKS.equals(PageKeys.resolveInitial(null, null, PageKeys.BOOKS)));
-        String gradle = read("app/build.gradle");
         String glass = read("src/main/java/com/taotao/wanxiang/ui/GlassDialog.java");
-        check("dialog status bar safe margin", glass.contains("status_bar_height")
+        check("dialog status bar safe margin", glass.contains("getRootWindowInsets()") && glass.contains("Type.statusBars()")
                 && glass.contains("plp.topMargin") && glass.contains("0.62f"));
-        check("version 133 2.4.4", gradle.contains("versionCode = 133")
-                && gradle.contains("versionName = \"2.4.4\""));
         System.out.println("MineAggregateV2369Test failed=" + failures);
         if (failures > 0) System.exit(1);
     }

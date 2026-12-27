@@ -70,8 +70,7 @@ public final class MusicProvider {
 
     private static String getText(MusicSource source, String url, int maxBytes,
                                   String failureMessage) throws Exception {
-        GuardedFetch.Result result = GuardedFetch.fetchResult(url, null, true,
-                false, maxBytes, 6000, 8000,
+        GuardedFetch.Result result = GuardedFetch.fetchResult(url, null, true, maxBytes, 6000, 8000,
                 u -> MusicLogic.hostAllowed(u, source.baseUrl, null));
         if (result.status == 429) {
             throw new RateLimitedException(result.retryAfterSec);
@@ -97,6 +96,16 @@ public final class MusicProvider {
                 getText(source, url, MAX_SEARCH_BYTES, "搜索请求失败"), source));
     }
 
+    static final class PreviewException extends IllegalStateException {
+        PreviewException() {
+            super("仅提供试听，请换个来源");
+        }
+    }
+
+    static void requirePlayable(String kind) {
+        if (MusicV3.isPreview(kind)) throw new PreviewException();
+    }
+
     private static MusicSourceParser.SearchResult filterPreview(
             MusicSourceParser.SearchResult result) {
         result.tracks.removeIf(t -> MusicV3.isPreview(t.playKind));
@@ -120,6 +129,7 @@ public final class MusicProvider {
             text = getText(source, url, MAX_PLAY_BYTES, "播放解析失败");
         }
         MusicSourceParser.PlayResult result = MusicSourceParser.parsePlay(text, source);
+        requirePlayable(result.playKind);
         if (result.url.isEmpty()) {
             throw new IllegalStateException("源未返回可播地址或域名未声明");
         }
@@ -138,10 +148,12 @@ public final class MusicProvider {
                                                          boolean preferEndpoint,
                                                          String knownBadUrl)
             throws Exception {
+        if (track != null) requirePlayable(track.playKind);
         boolean hasEndpoint = MusicV3.hasResolve(source);
         MusicSourceParser.PlayResult cached = track == null ? null
                 : RESOLVED.get(cacheKey(source, track));
         MusicSourceParser.PlayResult direct = directResult(source, track, cached);
+        if (direct != null) requirePlayable(direct.playKind);
         boolean directBad = direct != null && knownBadUrl != null
                 && !knownBadUrl.isEmpty() && knownBadUrl.equals(direct.url);
         boolean directExpired = direct != null && cached != null
@@ -162,6 +174,7 @@ public final class MusicProvider {
                 remember(source, track, fresh);
                 return fresh;
             } catch (Exception e) {
+                if (e instanceof PreviewException) throw e;
                 if (direct != null && MusicV3.mayFallbackToDirect(
                         directExpired, directBad)) {
                     return direct;
@@ -231,7 +244,7 @@ public final class MusicProvider {
         if (!MusicLogic.isHttps(url)) {
             throw new IllegalArgumentException("配置链接必须是 HTTPS");
         }
-        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
+        byte[] bytes = GuardedFetch.fetch(url, null, true,
                 MusicSourceParser.MAX_CONFIG_BYTES, 8000, 10000,
                 u -> MusicLogic.hostAllowed(u, url, null));
         if (bytes == null) throw new IllegalStateException("配置拉取失败");
@@ -242,7 +255,7 @@ public final class MusicProvider {
         if (!MusicLogic.hostAllowed(url, source.baseUrl, source.mediaHosts)) {
             throw new IllegalArgumentException("地址域名未声明");
         }
-        byte[] bytes = GuardedFetch.fetch(url, null, true, false,
+        byte[] bytes = GuardedFetch.fetch(url, null, true,
                 512 * 1024, 6000, 8000,
                 u -> MusicLogic.hostAllowed(u, source.baseUrl, source.mediaHosts));
         if (bytes == null) throw new IllegalStateException("请求失败");
@@ -299,6 +312,9 @@ public final class MusicProvider {
             MusicSourceParser.PlayResult play;
             try {
                 play = resolve(source, track, false);
+            } catch (PreviewException e) {
+                sawPreview = true;
+                continue;
             } catch (RateLimitedException e) {
                 check.retryAfterSec = e.retryAfterSec;
                 check.countsAsHealth = false;
@@ -364,6 +380,9 @@ public final class MusicProvider {
                         check.countsAsHealth = false;
                         check.message = e.getMessage();
                         return check;
+                    } catch (PreviewException e) {
+                        sawPreview = true;
+                        break;
                     } catch (Exception e) {
                         RESOLVED.remove(cacheKey(source, track));
                         sawInvalid = true;

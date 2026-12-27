@@ -85,7 +85,7 @@ public final class ParseFallback {
             return new ArrayList<>();
         }
         try {
-            byte[] body = GuardedFetch.fetchHead(https, siteHeaders, true, false,
+            byte[] body = GuardedFetch.fetchHead(https, siteHeaders, true,
                     524288, 3000, 4000);
             if (body == null || body.length == 0) {
                 return new ArrayList<>();

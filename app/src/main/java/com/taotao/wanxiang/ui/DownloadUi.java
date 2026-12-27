@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.ui;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
@@ -179,8 +180,10 @@ public final class DownloadUi {
                 if (act.isFinishing() || act.isDestroyed() || !dialog.isShowing()) return;
                 if (total > 0) {
                     bar.setProgress(DownloadLogic.percent(total, done));
-                    status.setText("已下载 " + done + " / " + total + " " + unit
-                            + (failedCount > 0 ? "（失败 " + failedCount + " " + unit + "）" : ""));
+                    status.setText(status.getContext().getString(R.string.download_summary,
+                            done, total, unit,
+                            failedCount > 0 ?
+                                    status.getContext().getString(R.string.download_failed, failedCount, unit) : ""));
                 }
             }
 

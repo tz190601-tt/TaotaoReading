@@ -1,6 +1,9 @@
 package com.taotao.wanxiang;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -41,6 +44,8 @@ public final class SelfTestRunner {
             throw new IllegalStateException("未发现任何 *Test 类，拒绝 0 tests 绿灯");
         }
         List<String> failed = new ArrayList<String>();
+        List<String> skipped = new ArrayList<>();
+        int skippedScenarios = 0;
         long started = System.currentTimeMillis();
         String osName = System.getProperty("os.name", "").toLowerCase();
         String javaBinary = Paths.get(System.getProperty("java.home"), "bin",
@@ -57,7 +62,23 @@ public final class SelfTestRunner {
                 cmd.add(System.getProperty("java.class.path"));
                 cmd.add(name);
                 File workDir = new File(System.getProperty("selftest.workdir", "."));
-                Process p = new ProcessBuilder(cmd).directory(workDir).inheritIO().start();
+                Process p = new ProcessBuilder(cmd).directory(workDir).inheritIO()
+                        .redirectOutput(ProcessBuilder.Redirect.PIPE).start();
+                int skippedHere = 0;
+                try (BufferedReader output = new BufferedReader(
+                        new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = output.readLine()) != null) {
+                        System.out.println(line);
+                        if (line.startsWith("[SKIP] ") || line.startsWith("SKIP - ")) {
+                            skippedHere++;
+                        }
+                    }
+                }
+                if (skippedHere > 0) {
+                    skippedScenarios += skippedHere;
+                    skipped.add(name + " (" + skippedHere + ")");
+                }
                 int rc = p.waitFor();
                 if (rc != 0) {
                     failed.add(name);
@@ -72,6 +93,7 @@ public final class SelfTestRunner {
             }
         }
         long elapsed = System.currentTimeMillis() - started;
+        System.out.println("JVM skipped scenarios: " + skippedScenarios + " " + skipped);
         System.out.println("JVM self-tests: " + (names.size() - failed.size()) + "/" + names.size()
                 + " passed in " + elapsed + "ms");
         if (!failed.isEmpty()) {

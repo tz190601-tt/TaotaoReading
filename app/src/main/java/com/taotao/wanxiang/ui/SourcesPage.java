@@ -147,38 +147,25 @@ public class SourcesPage extends PageView {
         header.addView(titleRow);
         root.addView(header);
 
-        LinearLayout buttons = new LinearLayout(ctx);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        ActionRows buttons = new ActionRows(ctx);
         TextView fileBtn = Widgets.primaryButton(ctx, "从文件导入");
         fileBtn.setOnClickListener(v -> startFileImport());
         TextView pasteBtn = Widgets.ghostButton(ctx, "粘贴导入");
         pasteBtn.setOnClickListener(v -> showPasteDialog());
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        b2.leftMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
-        buttons.addView(fileBtn, b1);
-        buttons.addView(pasteBtn, b2);
+        buttons.addView(fileBtn);
+        buttons.addView(pasteBtn);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         blp.topMargin = Dimen.dp(ctx, Design.SPACE_ITEM);
         header.addView(buttons, blp);
 
-        LinearLayout actionRow = new LinearLayout(ctx);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        ActionRows actionRow = new ActionRows(ctx);
         filterAllBtn = filterChip(ctx, "全部", 0);
         filterTextBtn = filterChip(ctx, "文字", 1);
         filterComicBtn = filterChip(ctx, "漫画", 2);
         actionRow.addView(filterAllBtn);
-        LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        f2.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        actionRow.addView(filterTextBtn, f2);
-        LinearLayout.LayoutParams f3 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        f3.leftMargin = Dimen.dp(ctx, Design.SPACE_SM);
-        actionRow.addView(filterComicBtn, f3);
-        actionRow.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+        actionRow.addView(filterTextBtn);
+        actionRow.addView(filterComicBtn);
         healthBtn = Widgets.text(ctx, "书源体检", Design.TEXT_SUB, Design.textPrimary, false);
         healthBtn.setGravity(Gravity.CENTER);
         healthBtn.setSingleLine(true);

@@ -2,6 +2,8 @@ package com.taotao.wanxiang.video;
 
 import android.net.Uri;
 
+import androidx.annotation.OptIn;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.C;
 import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
@@ -17,6 +19,7 @@ import java.net.URL;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+@OptIn(markerClass = UnstableApi.class)
 public class GuardedHttpDataSource extends BaseDataSource {
 
     public static class Factory implements DataSource.Factory {

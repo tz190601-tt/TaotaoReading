@@ -31,7 +31,7 @@ public final class LineProber {
     }
 
     public static Fetcher guardedFetcher() {
-        return (url, headers) -> GuardedFetch.fetchHead(url, headers, true, false,
+        return (url, headers) -> GuardedFetch.fetchHead(url, headers, true,
                 HEAD_BYTES, CONNECT_MS, READ_MS);
     }
 

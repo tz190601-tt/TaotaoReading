@@ -54,6 +54,10 @@ public final class MusicUi {
     public static class CoverView extends View {
         private Bitmap bitmap;
         private String key = "";
+        private final Path clip = new Path();
+        private final RectF coverBounds = new RectF();
+        private android.graphics.drawable.Drawable placeholder;
+        private int placeholderColor;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private java.util.function.Consumer<Bitmap> bitmapListener;
         private boolean squareCorners;
@@ -179,8 +183,8 @@ public final class MusicUi {
             if (w <= 0 || h <= 0) return;
             float radius = squareCorners ? 0f
                     : Dimen.dp(getContext(), Design.RADIUS_COVER);
-            Path clip = new Path();
-            clip.addRoundRect(new RectF(0, 0, w, h), radius, radius, Path.Direction.CW);
+            clip.rewind();
+            clip.addRoundRect(0, 0, w, h, radius, radius, Path.Direction.CW);
             canvas.save();
             canvas.clipPath(clip);
             paint.setStyle(Paint.Style.FILL);
@@ -190,17 +194,18 @@ public final class MusicUi {
                 float scale = Math.max(w / bitmap.getWidth(), h / bitmap.getHeight());
                 float dw = bitmap.getWidth() * scale;
                 float dh = bitmap.getHeight() * scale;
-                canvas.drawBitmap(bitmap, null,
-                        new RectF((w - dw) / 2, (h - dh) / 2,
-                                (w + dw) / 2, (h + dh) / 2), paint);
+                coverBounds.set((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2);
+                canvas.drawBitmap(bitmap, null, coverBounds, paint);
             } else {
-                android.graphics.drawable.Drawable icon = Icons.of(getContext(),
-                        Icons.TAB_MUSIC, Design.textTertiary, 24);
+                if (placeholder == null || placeholderColor != Design.textTertiary) {
+                    placeholderColor = Design.textTertiary;
+                    placeholder = Icons.of(getContext(), Icons.TAB_MUSIC, placeholderColor, 24);
+                }
                 int size = Dimen.dp(getContext(), 24);
                 int left = (int) ((w - size) / 2);
                 int top = (int) ((h - size) / 2);
-                icon.setBounds(left, top, left + size, top + size);
-                icon.draw(canvas);
+                placeholder.setBounds(left, top, left + size, top + size);
+                placeholder.draw(canvas);
             }
             canvas.restore();
         }

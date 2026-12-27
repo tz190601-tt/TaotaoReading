@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.reader;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
@@ -600,7 +601,8 @@ public class ChapterOverviewActivity extends Activity {
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 t.setTextColor(cur ? Design.accent : Design.textPrimary);
-                if (cur) t.setText("▶ " + titles.get(pos));
+                if (cur) t.setText(t.getContext().getString(R.string.chapter_current,
+                        titles.get(pos)));
                 return t;
             }
         };

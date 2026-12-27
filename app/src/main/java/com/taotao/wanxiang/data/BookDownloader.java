@@ -81,7 +81,6 @@ public final class BookDownloader {
     private volatile boolean taskRunning;
 
     private final Object startLock = new Object();
-    private Context pendingCtx;
     private Book pendingBook;
     private Listener pendingListener;
     private volatile boolean pauseRequested = false;
@@ -154,7 +153,6 @@ public final class BookDownloader {
             Queued q;
             while ((q = queue.poll()) != null) dropped.add(q);
             pendingBook = null;
-            pendingCtx = null;
             pendingListener = null;
             f = currentTask;
             running = taskRunning;
@@ -245,7 +243,6 @@ public final class BookDownloader {
             if (activeBookId == book.id) {
                 if (cancelRequested) {
 
-                    pendingCtx = ctx.getApplicationContext();
                     pendingBook = book;
                     pendingListener = l;
                 } else {
@@ -533,16 +530,14 @@ public final class BookDownloader {
                     Book nb = next.book;
                     currentTask = exec.submit(() -> run(nc, nb));
                 } else if (pendingBook != null) {
-                    Context pc = pendingCtx;
                     Book pb = pendingBook;
-                    pendingCtx = null;
                     pendingBook = null;
                     listener = pendingListener;
                     pendingListener = null;
                     cancelRequested = false;
                     pauseRequested = false;
                     activeBookId = pb.id;
-                    currentTask = exec.submit(() -> run(pc, pb));
+                    currentTask = exec.submit(() -> run(ctx, pb));
                 }
             }
             final Result r = result;

@@ -271,11 +271,13 @@ public final class GlassDialog {
                 plp.gravity = Gravity.CENTER;
                 plp.topMargin = plp.bottomMargin = Dimen.dp(ctx, 36);
             }
-            int statusBarId = ctx.getResources().getIdentifier(
-                    "status_bar_height", "dimen", "android");
-            int statusBarPx = statusBarId > 0
-                    ? ctx.getResources().getDimensionPixelSize(statusBarId)
-                    : Dimen.dp(ctx, 24);
+            android.view.WindowInsets insets = host == null || host.getWindow() == null
+                    ? null : host.getWindow().getDecorView().getRootWindowInsets();
+            int statusBarPx = insets == null ? Dimen.dp(ctx, 24)
+                    : android.os.Build.VERSION.SDK_INT >= 30
+                    ? insets.getInsets(android.view.WindowInsets.Type.statusBars()
+                            | android.view.WindowInsets.Type.displayCutout()).top
+                    : insets.getSystemWindowInsetTop();
             plp.topMargin = statusBarPx + Dimen.dp(ctx, 16);
             if (!bottomSheet) plp.bottomMargin = Dimen.dp(ctx, 16);
             handle.panelLayoutParams = plp;

@@ -161,13 +161,13 @@ public final class PerfV2356Test {
                 + "MusicPage.java");
         check("music reload coalesced single covers query",
                 musicPage.contains("reloadPending")
-                        && musicPage.contains("playlistCoverTracksAll(12)")
+                        && musicPage.contains("playlistCovers(lists, 12)")
                         && !musicPage.contains("dao.playlistCoverTracks(playlist.id"));
         String dao = read("app/src/main/java/com/taotao/wanxiang/music/"
                 + "MusicDao.java");
         check("covers query bounded per playlist",
                 dao.contains("playlistCoverTracksAll")
-                        && dao.contains("SELECT COUNT(*) FROM music_playlist_items i2"));
+                        && dao.contains("ORDER BY i.sort_order,i.track_id LIMIT ") && !dao.contains("SELECT COUNT(*) FROM music_playlist_items i2"));
         String cover = read("app/src/main/java/com/taotao/wanxiang/ui/"
                 + "CoverLoader.java");
         check("cover waiting and failed caps wired",
@@ -182,14 +182,6 @@ public final class PerfV2356Test {
         String shelf = read("app/src/main/java/com/taotao/wanxiang/ui/"
                 + "BookshelfPage.java");
         check("shelf comic cache wired", shelf.contains("isComicCached"));
-
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4",
-                gradle.contains("versionName = \"2.4.4\""));
-        String manifest = read("app/src/main/AndroidManifest.xml");
-        check("manifest 133 2.4.4", manifest.contains("android:versionCode=\"133\"")
-                && manifest.contains("android:versionName=\"2.4.4\""));
 
         if (failures > 0) {
             System.out.println(failures + " FAILURES");

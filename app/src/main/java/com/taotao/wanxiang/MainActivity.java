@@ -285,6 +285,11 @@ public class MainActivity extends Activity {
         tabLp.bottomMargin = Dimen.dp(this, Design.SPACE_ITEM);
         tabLp.gravity = android.view.Gravity.BOTTOM;
         root.addView(tabBar, tabLp);
+        tabBar.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (t != oldT || b != oldB) {
+                updateBottomSpace(Dimen.dp(this, GlassTabBar.HEIGHT_DP + Design.SPACE_ITEM + Design.SPACE_PAGE));
+            }
+        });
         for (int i = 0; i < badgeViews.length; i++) {
             View badge = new View(this);
             android.graphics.drawable.GradientDrawable dot =
@@ -300,7 +305,7 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams badgeLp =
                     new FrameLayout.LayoutParams(dotSize, dotSize);
             badgeLp.gravity = android.view.Gravity.TOP
-                    | android.view.Gravity.LEFT;
+                    | android.view.Gravity.START;
             root.addView(badge, badgeLp);
         }
         tabBar.addOnLayoutChangeListener((v, left, top, right, bottom,
@@ -380,13 +385,32 @@ public class MainActivity extends Activity {
             explicitKey = PageKeys.fromLegacyIndex(
                     getIntent().getIntExtra("showPage", -1));
         }
+        boolean voice = savedInstanceState == null && isMusicSearch(getIntent());
+        if (voice) explicitKey = PageKeys.MUSIC;
         String initialKey = PageKeys.resolveInitial(explicitKey, restoredKey,
                 Prefs.getString(this, PageKeys.PREF_START_PAGE, ""));
         int initialPage = PageKeys.indexOf(initialKey);
         showPage(initialPage);
         tabBar.setSelected(initialPage, false);
         MusicPlayer.addListener(bottomSpaceListener);
-        MusicPlayer.ensureRestored(this);
+        if (voice) playVoiceSearch(getIntent());
+        else MusicPlayer.ensureRestored(this);
+    }
+
+    private static boolean isMusicSearch(Intent intent) {
+        return intent != null && android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+                .equals(intent.getAction());
+    }
+
+    private void playVoiceSearch(Intent intent) {
+        String query = intent.getStringExtra(android.app.SearchManager.QUERY);
+        if (query == null || query.trim().isEmpty()) {
+            query = intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_TITLE);
+        }
+        if (query == null || query.trim().isEmpty()) {
+            query = intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ARTIST);
+        }
+        MusicPlayer.playFromSearch(this, query == null ? "" : query.trim());
     }
 
     private void applyChromeWidth(int windowWidthPx) {
@@ -465,6 +489,7 @@ public class MainActivity extends Activity {
             PageView old = pages[currentPage];
             final FrameLayout oldSlot = pageSlots[currentPage];
             if (old instanceof HomePage) ((HomePage) old).stopOnlineSearch();
+            if (old instanceof MusicPage) ((MusicPage) old).stopOnlineSearch();
             old.animate().cancel();
             old.setEnabled(false);
             old.animate().alpha(0f).setDuration(120).withEndAction(() -> {
@@ -500,6 +525,10 @@ public class MainActivity extends Activity {
         int extra = miniPlayerBar != null
                 && miniPlayerBar.getVisibility() == View.VISIBLE
                 ? Dimen.dp(this, MiniPlayerBar.HEIGHT_DP + Design.SPACE_SM) : 0;
+        if (tabBar != null && tabBar.getHeight() > 0) {
+            tabReserve = Math.max(tabReserve, tabBar.getHeight() + Dimen.dp(this,
+                    Design.SPACE_ITEM + Design.SPACE_PAGE));
+        }
         int newBottomSpace = imeBottomInset > navBottomInset
                 ? imeBottomInset + Dimen.dp(this, Design.SPACE_ITEM)
                 : tabReserve + navBottomInset + extra;
@@ -592,6 +621,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (isMusicSearch(intent)) {
+            showPageKey(PageKeys.MUSIC);
+            playVoiceSearch(intent);
+            return;
+        }
         if (intent != null) {
             String key = intent.getStringExtra("pageKey");
             if (PageKeys.isValid(key)) {
@@ -695,8 +729,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < badgeViews.length; i++) {
             FrameLayout.LayoutParams lp =
                     (FrameLayout.LayoutParams) badgeViews[i].getLayoutParams();
-            lp.leftMargin = Math.round(tabBar.getLeft() + pad
+            int badgeX = Math.round(tabBar.getLeft() + pad
                     + itemWidth * (i + 0.5f) + Dimen.dp(this, 7));
+            lp.setMarginStart(tabBar.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+                    ? ((View) tabBar.getParent()).getWidth() - dotSize - badgeX : badgeX);
             lp.topMargin = tabBar.getTop() + Dimen.dp(this, 7);
             lp.width = dotSize;
             lp.height = dotSize;

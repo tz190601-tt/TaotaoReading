@@ -590,7 +590,8 @@ public class VideoDetailActivity extends Activity {
         int epIdx = episodeGrid == null ? 0 : Math.max(0, episodeGrid.getSelectedEpisode());
         if (lineIdx >= 0 && lineIdx < lines.size()
                 && epIdx < lines.get(lineIdx).episodes.size()) {
-            playButton.setText("播放 " + lines.get(lineIdx).episodes.get(epIdx).name);
+            playButton.setText(playButton.getContext().getString(R.string.play_episode,
+                    lines.get(lineIdx).episodes.get(epIdx).name));
         } else {
             playButton.setText("播放");
         }

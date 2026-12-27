@@ -29,6 +29,8 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 
+import androidx.annotation.OptIn;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -37,7 +39,6 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -60,6 +61,7 @@ import java.util.concurrent.Executors;
 
 public class MusicPlaybackService extends MediaBrowserService {
 
+    static final String ACTION_LIBRARY_SEARCH = "com.taotao.wanxiang.music.LIBRARY_SEARCH";
     public static final String ACTION_PLAY_QUEUE = "com.taotao.wanxiang.music.PLAY_QUEUE";
     public static final String ACTION_TOGGLE = "com.taotao.wanxiang.music.TOGGLE";
     public static final String ACTION_NEXT = "com.taotao.wanxiang.music.NEXT";
@@ -122,9 +124,9 @@ public class MusicPlaybackService extends MediaBrowserService {
     private long preloadExpiresAtMs;
     private boolean preloadRefreshed;
     private String lastResolvedUrl = "";
-    private long preloadGeneration;
+    private volatile long preloadGeneration;
     private long queueGeneration;
-    private long prepareGeneration;
+    private final PlaybackRequest requestState = new PlaybackRequest();
     private long fadeLastTickElapsed;
     private int crossfadeSec;
     private float speedRate = 1f;
@@ -138,7 +140,12 @@ public class MusicPlaybackService extends MediaBrowserService {
     private final List<MusicTrack> queueTracks = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final Executor QUEUE_IO = Executors.newSingleThreadExecutor();
-    private List<Long> queueOrder = Collections.emptyList();
+    private static java.lang.ref.WeakReference<MusicPlaybackService> active =
+            new java.lang.ref.WeakReference<>(null);
+    private final java.util.Set<Long> removedIds = new java.util.HashSet<>();
+    private final QueueRevision revision = new QueueRevision();
+    private long seenCatalog = MusicDao.catalogVersion();
+    private boolean refreshingMetadata;
     private long ownershipGeneration;
     private boolean userPaused;
     private boolean restored;
@@ -147,12 +154,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     private final List<long[]> pendingInserts = new ArrayList<>();
     private String fadePreviousLyricsUrl = "";
     private boolean foregroundStarted;
+    private int lastStartId;
     private volatile boolean destroyed;
     private int resolveRetry;
     private String preloadLastUrl = "";
-    private boolean preloadRetryClearCache;
-    private boolean resolving;
-    private long requestedPosition;
     private long pendingSeekMs = -1;
     private int skipStreak;
     private long sleepAtElapsed = -1;
@@ -172,7 +177,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 if (remaining <= 0) {
                     sleepAtElapsed = -1;
                     MusicPlayer.state().sleepRemainingMs = -1;
-                    pauseInternal(true);
+                    pauseInternal();
                 } else {
                     MusicPlayer.state().sleepRemainingMs = remaining;
                 }
@@ -228,10 +233,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     private final AudioOwnership.Listener ownershipListener = newOwner -> {
         if (newOwner != AudioOwnership.OWNER_MUSIC) {
             handler.post(() -> {
-                if (!destroyed && ((player != null
-                        && player.getPlayWhenReady())
+                if (!destroyed && !AudioOwnership.isCurrent(AudioOwnership.OWNER_MUSIC, ownershipGeneration)
+                        && (playingRequested()
                         || crossfade.isFading())) {
-                    pauseInternal(false);
+                    pauseInternal();
                 }
             });
         }
@@ -241,7 +246,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                pauseInternal(true);
+                pauseInternal();
             }
         }
     };
@@ -249,6 +254,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     @Override
     public void onCreate() {
         super.onCreate();
+        active = new java.lang.ref.WeakReference<>(this);
         dao = new MusicDao(this);
         createChannel();
         readFxSettings();
@@ -268,7 +274,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
             @Override
             public void onPause() {
-                pauseInternal(true);
+                pauseInternal();
             }
 
             @Override
@@ -336,6 +342,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 .build();
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private ExoPlayer createPlayer(boolean handleFocus) {
         ExoPlayer created = new ExoPlayer.Builder(this).build();
         created.setAudioAttributes(musicAttributes(), handleFocus);
@@ -369,6 +376,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         return created;
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private Equalizer createEqualizer(ExoPlayer target) {
         try {
             int sessionId = target.getAudioSessionId();
@@ -580,22 +588,22 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         String action = intent == null ? null : intent.getAction();
         if (action == null) return START_STICKY;
-        if (action.startsWith("com.taotao.wanxiang.music.")
-                && !commandToken(this).equals(
-                        intent.getStringExtra(EXTRA_CMD_TOKEN))) {
+        if (!commandToken(this).equals(intent.getStringExtra(EXTRA_CMD_TOKEN))) {
             if (!foregroundStarted) {
                 ensureForeground();
-                stopForeground(true);
-                foregroundStarted = false;
-                stopSelf();
+                stopLatestStart();
             }
             return START_NOT_STICKY;
         }
         if (!ACTION_RESTORE.equals(action)
                 && !ACTION_APPLY_FX.equals(action)) ensureForeground();
         switch (action) {
+            case ACTION_LIBRARY_SEARCH:
+                playFromSearchInternal(intent.getStringExtra(android.app.SearchManager.QUERY));
+                break;
             case ACTION_PLAY_QUEUE: {
                 long[] ids = intent.getLongArrayExtra(EXTRA_TRACK_IDS);
                 int index = intent.getIntExtra(EXTRA_INDEX, 0);
@@ -608,10 +616,8 @@ public class MusicPlaybackService extends MediaBrowserService {
                 break;
             }
             case ACTION_TOGGLE:
-                if (!userPaused && (resolving
-                        || (player.getPlayWhenReady()
-                        && player.getPlaybackState() != Player.STATE_ENDED))) {
-                    pauseInternal(true);
+                if (playingRequested()) {
+                    pauseInternal();
                 } else {
                     playInternal();
                 }
@@ -677,7 +683,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 editQueue(intent.getIntExtra(EXTRA_INDEX, -1), 0, 2);
                 break;
             case ACTION_PAUSE_EXTERNAL:
-                pauseInternal(false);
+                pauseInternal();
                 break;
             case ACTION_APPLY_FX:
                 applyFxSettings();
@@ -687,7 +693,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 String sid = intent.getStringExtra(EXTRA_SOURCE_ID);
                 if (cur != null && cur.isOnline() && sid != null
                         && sid.equals(cur.sourceId)) {
-                    pauseInternal(true);
+                    pauseInternal();
                 }
                 break;
             }
@@ -716,16 +722,22 @@ public class MusicPlaybackService extends MediaBrowserService {
         coverBitmap = null;
         lastQueueSignature = Long.MIN_VALUE;
         updateSession();
+        return stopLatestStart();
+    }
+
+    private boolean stopLatestStart() {
+        if (lastStartId > 0 && !stopSelfResult(lastStartId)) return false;
+        lastStartId = 0;
         if (foregroundStarted) {
             stopForeground(true);
             foregroundStarted = false;
         }
-        stopSelf();
         return true;
     }
 
     @Override
     public void onDestroy() {
+        if (active.get() == this) active.clear();
         listening.update(this, false);
         destroyed = true;
         saveState();
@@ -800,14 +812,15 @@ public class MusicPlaybackService extends MediaBrowserService {
         queueBuildInFlight++;
         App.io().execute(() -> {
             List<MusicTrack> tracks = new ArrayList<>();
-            for (long[] pending : replay) {
-                MusicTrack loaded = null;
-                try {
-                    loaded = dao.trackById(pending[0]);
-                } catch (Exception ignored) {
-                }
-                tracks.add(loaded);
+            List<Long> requested = new ArrayList<>();
+            for (long[] pending : replay) requested.add(pending[0]);
+            java.util.Map<Long, MusicTrack> loaded;
+            try {
+                loaded = dao.trackMap(requested);
+            } catch (RuntimeException e) {
+                loaded = Collections.emptyMap();
             }
+            for (Long id : requested) tracks.add(loaded.get(id));
             App.onMain(() -> {
                 queueBuildInFlight--;
                 if (destroyed || request != queueGeneration
@@ -821,12 +834,13 @@ public class MusicPlaybackService extends MediaBrowserService {
                 boolean changed = false;
                 for (int i = 0; i < replay.size(); i++) {
                     MusicTrack track = tracks.get(i);
-                    if (track == null) continue;
+                    if (track == null || removedIds.contains(track.id)) continue;
                     int at = replay.get(i)[1] == 1
                             ? queue.insertNext(track.id)
                             : queue.append(track.id);
                     if (at < 0 || at > queueTracks.size()) continue;
                     queueTracks.add(at, track);
+                    revision.orderChanged();
                     changed = true;
                 }
                 if (changed) {
@@ -845,8 +859,9 @@ public class MusicPlaybackService extends MediaBrowserService {
         List<Long> entries = new ArrayList<>();
         int index = 0;
         try {
+            java.util.Map<Long, MusicTrack> loaded = dao.trackMap(snap.trackIds);
             for (int i = 0; i < snap.trackIds.size(); i++) {
-                MusicTrack t = dao.trackById(snap.trackIds.get(i));
+                MusicTrack t = loaded.get(snap.trackIds.get(i));
                 if (t == null) continue;
                 if (i < snap.entryIds.size()
                         && snap.entryIds.get(i) == snap.currentEntryId) {
@@ -871,9 +886,14 @@ public class MusicPlaybackService extends MediaBrowserService {
                 finishRestore(request);
                 return;
             }
+            if (!Collections.disjoint(removedIds, ids)) {
+                restoreSnapshot();
+                return;
+            }
             queueTracks.clear();
             queueTracks.addAll(tracks);
             queue.setQueue(entries, ids, startIndex);
+            revision.orderChanged();
             queue.mode = snap.mode;
             userPaused = true;
             prepareCurrent(entries.get(startIndex) == snap.currentEntryId
@@ -895,12 +915,14 @@ public class MusicPlaybackService extends MediaBrowserService {
             List<MusicTrack> tracks = new ArrayList<>();
             List<Long> ids = new ArrayList<>();
             int index = 0;
+            java.util.Map<Long, MusicTrack> loaded;
+            try {
+                loaded = dao.trackMap(trackIds);
+            } catch (RuntimeException e) {
+                loaded = Collections.emptyMap();
+            }
             for (int i = 0; i < trackIds.size(); i++) {
-                MusicTrack t = null;
-                try {
-                    t = dao.trackById(trackIds.get(i));
-                } catch (Exception ignored) {
-                }
+                MusicTrack t = loaded.get(trackIds.get(i));
                 if (t == null) continue;
                 if (i == startIndex) index = tracks.size();
                 tracks.add(t);
@@ -924,10 +946,15 @@ public class MusicPlaybackService extends MediaBrowserService {
                     exitIfIdleNoQueue();
                     return;
                 }
+                if (!Collections.disjoint(removedIds, ids)) {
+                    setQueueAndPlay(trackIds, startIndex, positionMs);
+                    return;
+                }
                 int keepMode = queue.mode;
                 queueTracks.clear();
                 queueTracks.addAll(tracks);
                 queue.setQueue(null, ids, startAt);
+                revision.orderChanged();
                 queue.mode = keepMode;
                 if (keepMode == MusicLogic.MODE_SHUFFLE) queue.rebuildShuffle(new Random());
                 resolveRetry = 0;
@@ -967,7 +994,7 @@ public class MusicPlaybackService extends MediaBrowserService {
             App.onMain(() -> {
                 queueBuildInFlight--;
                 if (destroyed) return;
-                if (loaded == null || request != queueGeneration) {
+                if (loaded == null || removedIds.contains(trackId) || request != queueGeneration) {
                     drainPendingInserts();
                     exitIfIdleNoQueue();
                     return;
@@ -986,6 +1013,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                     return;
                 }
                 queueTracks.add(at, loaded);
+                revision.orderChanged();
                 saveState();
                 syncState();
                 drainPendingInserts();
@@ -993,12 +1021,40 @@ public class MusicPlaybackService extends MediaBrowserService {
         });
     }
 
+    static void changeLibrary(Runnable change) {
+        QUEUE_IO.execute(change);
+    }
+
+    static void onTrackRemoved(long id) {
+        MusicPlaybackService service = active.get();
+        if (service == null || service.destroyed) return;
+        service.removedIds.add(id);
+        service.pendingInserts.removeIf(item -> item[0] == id);
+        if (!service.queue.trackIds.contains(id)) return;
+        if (service.crossfade.isFading()) service.finishFade();
+        boolean playing = service.playingRequested();
+        boolean current = service.queue.removeTrack(id);
+        service.queueTracks.removeIf(track -> track.id == id);
+        service.finishQueueEdit(current, playing);
+    }
+
+    static void onTrackRestored(MusicTrack track, List<Long> previous) {
+        MusicPlaybackService service = active.get();
+        if (service == null || service.destroyed) return;
+        service.removedIds.remove(track.id);
+        if (service.queueTracks.isEmpty() || !previous.contains(track.id)) return;
+        if (service.crossfade.isFading()) service.finishFade();
+        List<Integer> positions = service.queue.restoreTrack(track.id, previous);
+        if (positions.isEmpty()) return;
+        for (int index : positions) service.queueTracks.add(index, track);
+        service.finishQueueEdit(false, false);
+    }
+
     private void editQueue(int index, int delta, int op) {
         if (index < 0 || index >= queueTracks.size()) return;
         if (crossfade.isFading()) finishFade();
         if (index >= queueTracks.size()) return;
-        boolean wasPlaying = !userPaused && (resolving
-                || (player != null && player.getPlayWhenReady()));
+        boolean wasPlaying = playingRequested();
         boolean changed;
         int removed = -1;
         if (op == 1) {
@@ -1021,8 +1077,13 @@ public class MusicPlaybackService extends MediaBrowserService {
             }
         }
         if (!changed) return;
+        finishQueueEdit(removed == 1, wasPlaying);
+    }
+
+    private void finishQueueEdit(boolean removedCurrent, boolean wasPlaying) {
+        revision.orderChanged();
         if (!crossfade.isFading()) cancelCrossfade();
-        if (removed == 1) {
+        if (removedCurrent) {
             resolveRetry = 0;
             skipStreak = 0;
             if (queueTracks.isEmpty()) {
@@ -1032,9 +1093,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 }
                 userPaused = true;
                 queueGeneration++;
-                prepareGeneration++;
-                resolving = false;
-                requestedPosition = 0;
+                requestState.cancel();
                 sleepAtElapsed = -1;
                 sleepAtTrackEnd = false;
                 restoreInFlight = false;
@@ -1044,11 +1103,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 clearSavedQueue();
                 updateSession();
                 MusicPlayer.notifyChanged();
-                if (foregroundStarted) {
-                    stopForeground(true);
-                    foregroundStarted = false;
-                }
-                stopSelf();
+                stopLatestStart();
                 return;
             }
             prepareCurrent(0, wasPlaying && !userPaused);
@@ -1066,9 +1121,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void prepareCurrent(long positionMs, boolean autoplay) {
-        prepareGeneration++;
-        resolving = false;
-        requestedPosition = 0;
+        requestState.cancel();
         pendingSeekMs = -1;
         cancelCrossfade();
         MusicTrack track = currentTrack();
@@ -1090,23 +1143,23 @@ public class MusicPlaybackService extends MediaBrowserService {
         syncState();
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void resolveAndPrepare(MusicTrack track, long positionMs,
                                    boolean autoplay, boolean clearCache) {
-        final long gen = ownershipGeneration;
-        final long prepGen = prepareGeneration;
+        final long prepGen = requestState.begin(positionMs, autoplay);
+        final boolean retry = resolveRetry > 0;
+        final String failedUrl = retry ? lastResolvedUrl : "";
         final long trackId = track.id;
         final String cacheKey = track.sourceKey != null
                 && !track.sourceKey.isEmpty() ? track.sourceKey
                 : lastResolvedUrl;
-        requestedPosition = Math.max(0, positionMs);
-        resolving = true;
         MusicPlayer.state().buffering = true;
         syncState();
         App.io().execute(() -> {
             try {
                 if (clearCache && cacheKey != null && !cacheKey.isEmpty()) {
                     try {
-                        MusicCache.get(this).removeResource(cacheKey);
+                        MusicCache.removeResource(this, cacheKey);
                     } catch (Exception ignored) {
                     }
                 }
@@ -1115,41 +1168,33 @@ public class MusicPlaybackService extends MediaBrowserService {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
                 MusicSourceParser.PlayResult result = MusicProvider.resolve(
-                        source, track, resolveRetry > 0,
-                        resolveRetry > 0 ? lastResolvedUrl : "");
+                        source, track, retry, failedUrl);
                 MusicSource fresh = dao.sourceById(track.sourceId);
                 if (fresh == null || !fresh.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
                 App.onMain(() -> {
-                    if (destroyed || prepGen != prepareGeneration) return;
+                    if (destroyed || !requestState.complete(prepGen)) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
-                    resolving = false;
-                    if (autoplay && !AudioOwnership.isCurrent(
-                            AudioOwnership.OWNER_MUSIC, gen)) {
-                        MusicPlayer.state().buffering = false;
-                        MusicPlayer.state().error = "已切换到其他播放";
-                        syncState();
-                        updateNotification();
-                        return;
-                    }
+                    boolean mayPlay = requestState.wantsPlay() && !userPaused
+                            && AudioOwnership.isCurrent(AudioOwnership.OWNER_MUSIC, ownershipGeneration);
                     lastResolvedUrl = result.url;
                     if (!result.playKind.isEmpty() && !result.playKind.equals(current.playKind)) {
                         current.playKind = result.playKind;
+                        revision.metadataChanged();
                         MusicTrack saved = current.copy();
                         App.io().execute(() -> dao.rememberKind(saved));
                     }
                     MusicPlayer.state().lyricsUrl = result.lyricsUrl;
-                    prepareUri(current, result.url, positionMs,
-                            autoplay && !userPaused, fresh);
+                    prepareUri(current, result.url, pendingSeekMs >= 0 ? pendingSeekMs : positionMs,
+                            mayPlay, fresh);
                 });
             } catch (Exception e) {
                 App.onMain(() -> {
-                    if (destroyed || prepGen != prepareGeneration) return;
+                    if (destroyed || !requestState.complete(prepGen)) return;
                     MusicTrack current = currentTrack();
                     if (current == null || current.id != trackId) return;
-                    resolving = false;
                     MusicPlayer.state().buffering = false;
                     MusicPlayer.state().error = UiCopy.fail("播放", e);
                     if (isDeterministicResolveFailure(e)) {
@@ -1157,9 +1202,8 @@ public class MusicPlaybackService extends MediaBrowserService {
                     }
                     syncState();
                     updateNotification();
-                    if (autoplay && !userPaused
-                            && AudioOwnership.isCurrent(
-                                    AudioOwnership.OWNER_MUSIC, gen)) {
+                    if (requestState.wantsPlay() && !userPaused
+                            && AudioOwnership.isCurrent(AudioOwnership.OWNER_MUSIC, ownershipGeneration)) {
                         skipStreak++;
                         if (skipStreak < Math.max(1, queueTracks.size())
                                 && queue.nextIndex(true) >= 0
@@ -1172,18 +1216,19 @@ public class MusicPlaybackService extends MediaBrowserService {
         });
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void prepareUri(MusicTrack track, String uri, long positionMs,
                             boolean autoplay, MusicSource source) {
-        if (uri == null || uri.isEmpty()) {
+        boolean preview = track != null && MusicV3.isPreview(track.playKind);
+        if (preview || uri == null || uri.isEmpty()) {
             if (player != null) {
                 player.setPlayWhenReady(false);
                 player.pause();
                 player.stop();
                 player.clearMediaItems();
             }
-            resolving = false;
             MusicPlayer.state().buffering = false;
-            MusicPlayer.state().error = "音频地址为空";
+            MusicPlayer.state().error = preview ? "仅提供试听，请换个来源" : "音频地址为空";
             if (track != null && !track.isOnline()) {
                 markUnavailable(track);
             }
@@ -1196,7 +1241,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                         && queue.nextIndex(true) != queue.currentIndex) {
                     nextInternal(true);
                 } else {
-                    pauseInternal(false);
+                    pauseInternal();
                 }
             }
             return;
@@ -1224,22 +1269,17 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
 
+    @OptIn(markerClass = UnstableApi.class)
     private DataSource.Factory dataSourceFactory(MusicTrack track,
                                                  DataSource.Factory guarded,
                                                  MusicSource source) {
         if (source == null || track == null || !track.isOnline()) {
             return new DefaultDataSource.Factory(this, guarded);
         }
-        try {
-            return new CacheDataSource.Factory()
-                    .setCache(MusicCache.get(this))
-                    .setUpstreamDataSourceFactory(guarded)
-                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
-        } catch (Exception e) {
-            return new DefaultDataSource.Factory(this, guarded);
-        }
+        return MusicCache.factory(this, guarded);
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private static MediaSource mediaSourceFor(DataSource.Factory factory,
                                               MediaItem item, String uri) {
         if (MusicLogic.isHlsUri(uri)) {
@@ -1249,6 +1289,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 .createMediaSource(item);
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private static MediaItem mediaItemFor(MusicTrack track, String uri) {
         MediaItem.Builder builder = new MediaItem.Builder()
                 .setUri(Uri.parse(uri));
@@ -1259,12 +1300,26 @@ public class MusicPlaybackService extends MediaBrowserService {
         return builder.build();
     }
 
+    private boolean playingRequested() {
+        if (userPaused) return false;
+        if (requestState.resolving()) return requestState.wantsPlay();
+        return player != null && player.getPlayWhenReady()
+                && player.getPlaybackState() != Player.STATE_ENDED
+                && player.getPlaybackState() != Player.STATE_IDLE;
+    }
+
     private void playInternal() {
         MusicTrack track = currentTrack();
         if (track == null) return;
         resolveRetry = 0;
         ownershipGeneration = AudioOwnership.claim(AudioOwnership.OWNER_MUSIC);
         userPaused = false;
+        if (requestState.resolving()) {
+            requestState.setPlaying(true);
+            syncState();
+            updateNotification();
+            return;
+        }
         if (crossfade.state
                 == PlaybackFx.CrossfadeMachine.FADING_PAUSED) {
             crossfade.onResume();
@@ -1285,7 +1340,6 @@ public class MusicPlaybackService extends MediaBrowserService {
             prepareCurrent(0, true);
         } else if (player.getPlaybackState() == Player.STATE_IDLE) {
             prepareCurrent(pendingSeekMs >= 0 ? pendingSeekMs
-                    : resolving ? requestedPosition
                     : player.getCurrentPosition(), true);
         } else {
             player.setPlayWhenReady(true);
@@ -1295,8 +1349,9 @@ public class MusicPlaybackService extends MediaBrowserService {
         updateNotification();
     }
 
-    private void pauseInternal(boolean byUser) {
-        if (byUser) userPaused = true;
+    private void pauseInternal() {
+        userPaused = true;
+        requestState.setPlaying(false);
         if (crossfade.isFading()) {
             crossfade.onPause();
             handler.removeCallbacks(fadeRamp);
@@ -1328,7 +1383,7 @@ public class MusicPlaybackService extends MediaBrowserService {
             prepareCurrent(0, true);
             saveState(0);
         } else if (auto) {
-            pauseInternal(false);
+            pauseInternal();
         }
         syncState();
     }
@@ -1422,9 +1477,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void stopAndClearInternal() {
         queueGeneration++;
-        prepareGeneration++;
-        resolving = false;
-        requestedPosition = 0;
+        requestState.cancel();
         pendingSeekMs = -1;
         cancelCrossfade();
         if (altPlayer != null && altPlayer != player) {
@@ -1446,9 +1499,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         clearSavedQueue();
         updateSession();
         MusicPlayer.notifyChanged();
-        stopForeground(true);
-        foregroundStarted = false;
-        stopSelf();
+        stopLatestStart();
     }
 
     private void onTrackEnded() {
@@ -1460,7 +1511,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (sleepAtTrackEnd) {
             sleepAtTrackEnd = false;
             MusicPlayer.state().sleepAtTrackEnd = false;
-            pauseInternal(true);
+            pauseInternal();
             return;
         }
         skipStreak = 0;
@@ -1471,7 +1522,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         MusicTrack track = currentTrack();
         if (track != null && track.isOnline() && resolveRetry < 1) {
             resolveRetry++;
-            long pos = player == null ? 0 : Math.max(0, player.getCurrentPosition());
+            long pos = requestState.position(pendingSeekMs, player == null ? 0 : player.getCurrentPosition());
             if (player != null) {
                 player.setPlayWhenReady(false);
                 player.pause();
@@ -1492,7 +1543,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                 && queue.nextIndex(true) != queue.currentIndex) {
             nextInternal(true);
         } else {
-            pauseInternal(false);
+            pauseInternal();
         }
         syncState();
     }
@@ -1500,6 +1551,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     private void markAvailable(MusicTrack track) {
         if (track == null || track.available) return;
         track.available = true;
+        revision.metadataChanged();
         final long trackId = track.id;
         App.io().execute(() -> dao.setAvailable(trackId, true));
     }
@@ -1507,6 +1559,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     private void markUnavailable(MusicTrack track) {
         if (track == null) return;
         track.available = false;
+        revision.metadataChanged();
         final long trackId = track.id;
         App.io().execute(() -> dao.setAvailable(trackId, false));
     }
@@ -1600,12 +1653,13 @@ public class MusicPlaybackService extends MediaBrowserService {
                         true, false)
                 && nextIndex < queueTracks.size()) {
             MusicTrack next = queueTracks.get(nextIndex);
+            if (MusicV3.isPreview(next.playKind)) return;
             if (crossfade.beginPreload(nextIndex, next.id)) {
                 preloadTrack = next;
                 preloadLyricsUrl = "";
                 preloadExpiresAtMs = 0;
                 preloadRefreshed = false;
-                resolvePreload(false);
+                resolvePreload(PreloadReason.INITIAL);
             }
             return;
         }
@@ -1618,11 +1672,12 @@ public class MusicPlaybackService extends MediaBrowserService {
                     preloadRefreshed = true;
                     cancelCrossfade();
                     MusicTrack next = queueTracks.get(nextIndex);
+                    if (MusicV3.isPreview(next.playKind)) return;
                     if (crossfade.beginPreload(nextIndex, next.id)) {
                         preloadTrack = next;
                         preloadLyricsUrl = "";
                         preloadExpiresAtMs = 0;
-                        resolvePreload(true);
+                        resolvePreload(PreloadReason.EXPIRY);
                     }
                 } else {
                     cancelCrossfade();
@@ -1633,11 +1688,14 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
     }
 
-    private void resolvePreload(boolean forceRefresh) {
-        if (!forceRefresh) {
-            preloadLastUrl = "";
-            preloadRetryClearCache = false;
-        }
+    private enum PreloadReason {
+        INITIAL, EXPIRY, RETRY
+    }
+
+    private void resolvePreload(PreloadReason reason) {
+        final boolean retry = reason == PreloadReason.RETRY;
+        final String failedUrl = retry ? preloadLastUrl : "";
+        preloadLastUrl = "";
         MusicTrack track = preloadTrack;
         if (track == null) return;
         final long gen = ++preloadGeneration;
@@ -1652,17 +1710,15 @@ public class MusicPlaybackService extends MediaBrowserService {
                 if (source == null || !source.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
-                if (forceRefresh && preloadRetryClearCache
-                        && track.sourceKey != null
-                        && !track.sourceKey.isEmpty()) {
+                if (gen != preloadGeneration) return;
+                if (retry && track.sourceKey != null && !track.sourceKey.isEmpty()) {
                     try {
-                        MusicCache.get(this).removeResource(track.sourceKey);
+                        MusicCache.removeResource(this, track.sourceKey);
                     } catch (Exception ignored) {
                     }
                 }
                 MusicSourceParser.PlayResult result = MusicProvider.resolve(
-                        source, track, forceRefresh,
-                        forceRefresh ? preloadLastUrl : "");
+                        source, track, reason != PreloadReason.INITIAL, failedUrl);
                 MusicSource fresh = dao.sourceById(track.sourceId);
                 if (fresh == null || !fresh.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
@@ -1690,6 +1746,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         });
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void prepareAlt(MusicTrack track, String uri, MusicSource source) {
         preloadLastUrl = uri == null ? "" : uri;
         if (uri == null || uri.isEmpty() || altPlayer == null) {
@@ -1720,8 +1777,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void preloadFailed() {
         if (crossfade.onPreloadFailed()) {
-            preloadRetryClearCache = true;
-            resolvePreload(true);
+            resolvePreload(PreloadReason.RETRY);
             return;
         }
         preloadGeneration++;
@@ -1879,23 +1935,65 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void clearSavedQueue() {
-        queueOrder = Collections.emptyList();
+        revision.orderChanged();
         QUEUE_IO.execute(dao::clearQueue);
     }
 
     private void saveState(long positionOverrideMs) {
         if (queueTracks.isEmpty()) return;
-        if (!queueOrder.equals(queue.trackIds)) queueOrder = new ArrayList<>(queue.trackIds);
-        final List<Long> ids = queueOrder;
+        final List<Long> ids = revision.snapshot(queue.trackIds);
         final int index = queue.currentIndex;
-        final long pos = positionOverrideMs >= 0 ? positionOverrideMs : resolving ? requestedPosition
-                : (player == null ? 0 : Math.max(0, player.getCurrentPosition()));
+        final long pos = positionOverrideMs >= 0 ? positionOverrideMs : requestState.position(
+                pendingSeekMs, player == null ? 0 : player.getCurrentPosition());
         final int mode = queue.mode;
         QUEUE_IO.execute(() -> dao.saveQueue(ids, index, pos, mode));
     }
 
     private final com.taotao.wanxiang.data.PlaybackTime listening =
             new com.taotao.wanxiang.data.PlaybackTime("music");
+
+    private void refreshQueueMetadata() {
+        long catalog = MusicDao.catalogVersion();
+        if (catalog == seenCatalog || refreshingMetadata || queueTracks.isEmpty()) return;
+        long order = revision.order();
+        List<Long> ids = revision.snapshot(queue.trackIds);
+        refreshingMetadata = true;
+        QUEUE_IO.execute(() -> {
+            java.util.Map<Long, MusicTrack> updated;
+            try {
+                updated = dao.trackMap(ids);
+            } catch (RuntimeException e) {
+                App.onMain(() -> refreshingMetadata = false);
+                return;
+            }
+            App.onMain(() -> {
+                refreshingMetadata = false;
+                if (destroyed || order != revision.order() || catalog != MusicDao.catalogVersion()) return;
+                seenCatalog = catalog;
+                boolean changed = false;
+                for (MusicTrack track : queueTracks) {
+                    MusicTrack row = updated.get(track.id);
+                    if (row == null || !row.sourceKey.equals(track.sourceKey)) continue;
+                    if (row.title.equals(track.title) && row.artist.equals(track.artist)
+                            && row.album.equals(track.album) && row.coverUrl.equals(track.coverUrl)
+                            && row.playKind.equals(track.playKind)) continue;
+                    track.title = row.title;
+                    track.artist = row.artist;
+                    track.album = row.album;
+                    track.coverUrl = row.coverUrl;
+                    track.playKind = row.playKind;
+                    changed = true;
+                }
+                if (changed) {
+                    if (currentTrack() != null) loadCover(currentTrack());
+                    if (preloadTrack != null && MusicV3.isPreview(preloadTrack.playKind)) cancelCrossfade();
+                    revision.metadataChanged();
+                    syncState();
+                    updateNotification();
+                }
+            });
+        });
+    }
 
     private void syncState() {
         listening.update(this, !destroyed && player != null && player.isPlaying());
@@ -1905,25 +2003,21 @@ public class MusicPlaybackService extends MediaBrowserService {
         state.queueIndex = queue.currentIndex;
         state.queueSize = queueTracks.size();
         state.mode = queue.mode;
-        long queueSignature = queueTracks.size();
-        for (MusicTrack t : queueTracks) {
-            queueSignature = queueSignature * 31 + (t == null ? 0 : t.id);
-        }
+        refreshQueueMetadata();
+        long queueSignature = revision.version();
         if (queueSignature != lastStateQueueSignature) {
             lastStateQueueSignature = queueSignature;
+            state.queueRevision++;
             state.queueTracks = new ArrayList<>(queueTracks);
         }
         if (player != null) {
             state.speedRate = speedRate;
-            state.playing = !userPaused && (resolving
-                    || (player.getPlayWhenReady()
-                    && player.getPlaybackState() != Player.STATE_ENDED
-                    && player.getPlaybackState() != Player.STATE_IDLE));
-            state.buffering = resolving
+            state.playing = playingRequested();
+            state.buffering = (requestState.resolving() && requestState.wantsPlay())
                     || player.getPlaybackState() == Player.STATE_BUFFERING;
-            state.positionMs = resolving ? requestedPosition : Math.max(0, player.getCurrentPosition());
+            state.positionMs = requestState.position(pendingSeekMs, player.getCurrentPosition());
             long duration = player.getDuration();
-            state.durationMs = resolving ? 0 : duration > 0 ? duration
+            state.durationMs = requestState.resolving() ? 0 : duration > 0 ? duration
                     : (track == null || track.isOnline() ? 0 : track.durationMs);
         }
         updateSession();
@@ -1975,10 +2069,8 @@ public class MusicPlaybackService extends MediaBrowserService {
             }
             session.setMetadata(builder.build());
         }
-        int playbackState = MusicPlayer.state().playing
-                ? PlaybackState.STATE_PLAYING
-                : (MusicPlayer.state().buffering
-                        ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED);
+        int playbackState = !MusicPlayer.state().playing ? PlaybackState.STATE_PAUSED
+                : MusicPlayer.state().buffering ? PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PLAYING;
         String playbackSignature = playbackState + "|"
                 + (MusicPlayer.state().playing
                         ? MusicPlayer.state().positionMs / 1000L
@@ -2002,8 +2094,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
 
     private void syncSessionQueue() {
-        long key = queueTracks.size();
-        for (MusicTrack t : queueTracks) key = key * 31 + t.id;
+        long key = revision.version();
         if (key == lastQueueSignature) return;
         lastQueueSignature = key;
         if (queueTracks.isEmpty()) {
@@ -2027,10 +2118,13 @@ public class MusicPlaybackService extends MediaBrowserService {
         session.setQueue(items);
     }
 
+    private static String artworkKey(MusicTrack track) {
+        String address = track.isOnline() ? track.coverUrl : track.uri;
+        return (track.sourceKey == null ? "" : track.sourceKey) + "|" + (address == null ? "" : address);
+    }
+
     private void loadCover(MusicTrack track) {
-        String key = (track.sourceKey == null ? "" : track.sourceKey) + "|"
-                + (track.isOnline() ? (track.coverUrl == null ? "" : track.coverUrl)
-                        : (track.uri == null ? "" : track.uri));
+        String key = artworkKey(track);
         if (key.equals(coverKey)) return;
         coverKey = key;
         coverBitmap = null;
@@ -2043,7 +2137,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                         if (source != null && MusicLogic.hostAllowed(
                                 track.coverUrl, source.baseUrl, source.mediaHosts)) {
                             byte[] bytes = GuardedFetch.fetch(track.coverUrl, null,
-                                    true, false, 4 * 1024 * 1024, 6000, 8000,
+                                    true, 4 * 1024 * 1024, 6000, 8000,
                                     u -> MusicLogic.hostAllowed(u, source.baseUrl,
                                             source.mediaHosts));
                             if (bytes != null) {
@@ -2069,8 +2163,7 @@ public class MusicPlaybackService extends MediaBrowserService {
             App.onMain(() -> {
                 MusicTrack current = currentTrack();
                 if (current != null && key.equals(coverKey)
-                        && key.startsWith((current.sourceKey == null ? ""
-                                : current.sourceKey) + "|")) {
+                        && key.equals(artworkKey(current))) {
                     coverBitmap = result;
                     if (result == null) {
                         coverKey = "";
@@ -2256,12 +2349,12 @@ public class MusicPlaybackService extends MediaBrowserService {
                 playInternal();
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                pauseInternal(true);
+                pauseInternal();
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_HEADSETHOOK:
-                if (player != null && player.isPlaying()) {
-                    pauseInternal(true);
+                if (playingRequested()) {
+                    pauseInternal();
                 } else {
                     playInternal();
                 }
@@ -2281,12 +2374,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
-                manager.createNotificationChannel(new NotificationChannel(
-                        CHANNEL_ID, "音乐播放", NotificationManager.IMPORTANCE_LOW));
-            }
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    CHANNEL_ID, "音乐播放", NotificationManager.IMPORTANCE_LOW));
         }
     }
 
@@ -2312,8 +2403,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         Intent intent = new Intent(this, MusicPlaybackService.class);
         intent.setAction(action);
         intent.putExtra(EXTRA_CMD_TOKEN, commandToken(this));
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getService(this, requestCode, intent, flags);
     }
 
@@ -2324,12 +2414,9 @@ public class MusicPlaybackService extends MediaBrowserService {
         Intent open = new Intent(this, MainActivity.class);
         open.putExtra("pageKey", PageKeys.MUSIC);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent contentIntent = PendingIntent.getActivity(this, 0, open, flags);
-        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID);
         builder.setContentTitle(title)
                 .setContentText(artist)
                 .setSmallIcon(android.R.drawable.ic_media_play)

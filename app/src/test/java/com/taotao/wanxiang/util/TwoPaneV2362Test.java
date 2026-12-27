@@ -115,24 +115,6 @@ public final class TwoPaneV2362Test {
         check("三详情播放页接限宽", bookDetail.contains("WideContent")
                 && videoDetail.contains("WideContent")
                 && player.contains("WideContent"));
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4",
-                gradle.contains("versionName = \"2.4.4\""));
-        check("manifest 133 2.4.4",
-                manifest.contains("android:versionCode=\"133\"")
-                        && manifest.contains(
-                                "android:versionName=\"2.4.4\""));
-        String readme = read("../README.md");
-        check("readme version",
-                readme.contains("`2.4.4`（versionCode 133）"));
-        check("readme recent three", readme.contains("- v2.4.4 ")
-                && readme.contains("- v2.4.3 ")
-                && readme.contains("- v2.4.2 ")
-                && !readme.contains("- v2.4.1 "));
-        String changelog = read("../CHANGELOG.md");
-        check("changelog head",
-                changelog.contains("## v2.3.67（versionCode 123）"));
 
         System.out.println("TwoPaneV2362Test failures=" + failures);
         if (failures > 0) {

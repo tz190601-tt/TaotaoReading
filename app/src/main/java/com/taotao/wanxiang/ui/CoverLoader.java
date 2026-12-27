@@ -130,7 +130,7 @@ public final class CoverLoader {
             return null;
         }
         try {
-            byte[] data = fetchBytesGuarded(upgraded, null, true, false);
+            byte[] data = fetchBytesGuarded(upgraded, null, true);
             return data == null ? null : decodeBytesBounded(data);
         } catch (Exception e) {
             return null;
@@ -139,9 +139,9 @@ public final class CoverLoader {
 
     private static byte[] fetchBytesGuarded(String url,
             java.util.Map<String, String> optionHeaders,
-            boolean httpsOnly, boolean relaxSsl) throws Exception {
+            boolean httpsOnly) throws Exception {
         return com.taotao.wanxiang.util.GuardedFetch.fetch(
-                url, optionHeaders, httpsOnly, relaxSsl, 8 * 1024 * 1024);
+                url, optionHeaders, httpsOnly, 8 * 1024 * 1024);
     }
 
     private static Bitmap decodeBytesBounded(byte[] data) {
@@ -203,15 +203,8 @@ public final class CoverLoader {
             return null;
         }
         try {
-            byte[] data = fetchBytesGuarded(url, opt.headers, false, false);
+            byte[] data = fetchBytesGuarded(url, opt.headers, false);
             return data == null ? null : decodeBytesBounded(data);
-        } catch (javax.net.ssl.SSLException e) {
-            try {
-                byte[] data = fetchBytesGuarded(url, opt.headers, false, true);
-                return data == null ? null : decodeBytesBounded(data);
-            } catch (Exception e2) {
-                return null;
-            }
         } catch (Exception e) {
             return null;
         }

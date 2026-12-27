@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_skipped">（已跳过 %1$d 个失效源）</string>
+    <string name="download_failed">（失败 %1$d %2$s）</string>
+    <string name="download_complete">下载：已全部下载（共 %1$d %2$s）</string>
+    <string name="download_active">下载：下载中 %1$d / %2$d %3$s</string>
+    <string name="download_done">下载：已下载 %1$d / %2$d %3$s</string>
+    <string name="reading_today">今日 %1$d/%2$d 分钟</string>
+    <string name="reading_streak">连续 %1$d 天</string>
+    <string name="chapter_current">▶ %1$s</string>
+    <string name="category_reading">正在读取「%1$s」的分类…</string>
+    <string name="category_loading">正在加载「%1$s」第 %2$d 页…</string>
+    <string name="category_failure">加载失败：%1$s</string>
+    <string name="category_loaded">%1$s · %2$s — 已加载 %3$d 本</string>
+    <string name="aggregate_loading">正在聚合「%1$s」…</string>
+    <string name="aggregate_start">正在聚合「%1$s」· 0/%2$d 源…</string>
+    <string name="aggregate_progress">%1$s · 已聚合 %2$d/%3$d 源 · %4$d 本</string>
+    <string name="source_search">正在从 %1$d 个书源搜索…%2$s</string>
+    <string name="source_found">已找到 %1$d 本，继续搜索中…</string>
+    <string name="download_summary">已下载 %1$d / %2$d %3$s%4$s</string>
+    <string name="playback_progress">%1$s / %2$s</string>
+    <string name="reading_aloud">朗读中 · %1$s</string>
+    <string name="font_entry">%1$s ›</string>
+    <string name="margin_value">%1$ddp</string>
+    <string name="reading_goal">今日目标 %1$d 分钟</string>
+    <string name="reading_days">%1$d 天</string>
+    <string name="login_open">已打开：%1$s</string>
+    <string name="login_loading">正在加载：%1$s</string>
+    <string name="play_episode">播放 %1$s</string>
+    <string name="episode_title">%1$s · %2$s</string>
+    <string name="next_episode">下一集 %1$s</string>
+    <string name="episode_countdown">%1$d 秒后播放</string>
+    <string name="reader_menu">阅读菜单</string>
+    <string name="playback_controls">播放控制</string>
+</resources>

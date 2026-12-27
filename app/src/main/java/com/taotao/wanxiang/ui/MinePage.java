@@ -94,7 +94,7 @@ public class MinePage extends PageView {
         LinearLayout sourceGroup = addGroup(ctx, root, "源管理");
         LinearLayout aggregateRow = cardRow(ctx, Icons.IMPORT_FILE, "聚合源导入", 0xFF3B82C4);
         Widgets.rowValue(ctx, aggregateRow, "");
-        aggregateRow.setOnClickListener(v -> startAggregateImport());
+        aggregateRow.setOnClickListener(v -> startAggregateImport(ctx));
         sourceGroup.addView(aggregateRow);
         sourceGroup.addView(Widgets.insetDivider(ctx, 62));
         LinearLayout health = cardRow(ctx, Icons.REFRESH, "源健康", 0xFF219887);
@@ -349,8 +349,7 @@ public class MinePage extends PageView {
                 });
     }
 
-    private void startAggregateImport() {
-        Context ctx = getContext();
+    static void startAggregateImport(Context ctx) {
         if (!(ctx instanceof Activity)) return;
         android.content.Intent intent =
                 new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
@@ -427,11 +426,11 @@ public class MinePage extends PageView {
         Widgets.toast(ctx, "正在导出备份…");
         App.io().execute(() -> {
             try {
-                String json = BackupStore.exportJson(ctx, versionName());
+                byte[] data = BackupLogic.encodeExport(BackupStore.exportJson(ctx, versionName()));
                 try (java.io.OutputStream out =
                              ctx.getContentResolver().openOutputStream(uri, "wt")) {
                     if (out == null) throw new Exception("无法写入所选文件");
-                    out.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    out.write(data);
                     out.flush();
                 }
                 App.onMain(() -> Widgets.toast(ctx, "备份已导出"));

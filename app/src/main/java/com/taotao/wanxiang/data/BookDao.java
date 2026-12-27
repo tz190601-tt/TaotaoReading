@@ -7,7 +7,9 @@ import android.database.sqlite.SQLiteDatabase;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 public class BookDao {
@@ -15,6 +17,7 @@ public class BookDao {
     private static DbHelper helper;
     private static Context appContext;
     private static final Object LOCK = new Object();
+    private static final Map<Long, BackupStore.Snapshot> pendingDeletes = new HashMap<>();
 
     public BookDao(Context ctx) {
         synchronized (LOCK) {
@@ -55,6 +58,7 @@ public class BookDao {
 
     public int cleanupOrphans() {
         synchronized (LOCK) {
+            if (!pendingDeletes.isEmpty()) return 0;
             SQLiteDatabase d = null;
             Cursor probe = null;
             try {
@@ -123,6 +127,72 @@ public class BookDao {
         }
     }
 
+    private static boolean removeRows(SQLiteDatabase d, String[] args, boolean keepBody) {
+        d.delete("chapters", "book_id=?", args);
+        if (!keepBody) d.delete("downloaded_chapters", "book_id=?", args);
+        d.delete("downloads", "book_id=?", args);
+        d.delete("bookmarks", "book_id=?", args);
+        return d.delete("books", "id=?", args) == 1;
+    }
+
+    private static boolean stageFile(BackupStore.Snapshot snap, String path, String dir) {
+        return !isUnderAppFiles(path, dir) || !new File(path).isFile()
+                || BackupStore.moveToTrash(appContext, snap, path);
+    }
+
+    public BackupStore.Snapshot moveToTrash(long bookId) {
+        synchronized (LOCK) {
+            BackupStore.Snapshot snap = null;
+            if (pendingDeletes.containsKey(bookId)) return null;
+            try {
+                SQLiteDatabase d = db();
+                d.beginTransaction();
+                try {
+                    String[] args = {String.valueOf(bookId)};
+                    snap = BackupStore.snapshot(appContext, "books", "id=?", args);
+                    if (snap.isEmpty()) return null;
+                    Map<String, Object> book = snap.rows.get("books").get(0);
+                    for (String table : new String[]{"chapters", "bookmarks", "downloads"}) {
+                        BackupStore.snapshotInto(appContext, snap, table, "book_id=?", args);
+                    }
+                    String cover = BackupLogic.str(book, "cover_url");
+                    if (!stageFile(snap, BackupLogic.str(book, "local_path"), "books")
+                            || (cover.startsWith("file://")
+                            && !stageFile(snap, cover.substring(7), "covers"))
+                            || !removeRows(d, args, true)) return null;
+                    d.setTransactionSuccessful();
+                } finally {
+                    d.endTransaction();
+                }
+                pendingDeletes.put(bookId, snap);
+                return snap;
+            } catch (RuntimeException failure) {
+                return null;
+            } finally {
+                if (snap != null && !pendingDeletes.containsKey(bookId)) {
+                    BackupStore.restoreFiles(snap);
+                }
+            }
+        }
+    }
+
+    public boolean finishDelete(long bookId, BackupStore.Snapshot snap, boolean undo) {
+        synchronized (LOCK) {
+            if (snap == null || pendingDeletes.get(bookId) != snap) return false;
+            pendingDeletes.remove(bookId);
+            try {
+                if (undo) return BackupStore.restore(appContext, snap);
+                db().delete("downloaded_chapters",
+                        "book_id=? AND NOT EXISTS (SELECT 1 FROM books WHERE id=book_id)",
+                        new String[]{String.valueOf(bookId)});
+                BackupStore.purge(snap);
+                return true;
+            } catch (RuntimeException failure) {
+                return false;
+            }
+        }
+    }
+
     public boolean delete(long bookId) {
         Book book = get(bookId);
         boolean removed = false;
@@ -131,19 +201,8 @@ public class BookDao {
                 SQLiteDatabase d = db();
                 d.beginTransaction();
                 try {
-                    d.delete("chapters", "book_id=?",
-                            new String[]{String.valueOf(bookId)});
-                    d.delete("downloaded_chapters", "book_id=?",
-                            new String[]{String.valueOf(bookId)});
-                    d.delete("downloads", "book_id=?",
-                            new String[]{String.valueOf(bookId)});
-                    d.delete("bookmarks", "book_id=?",
-                            new String[]{String.valueOf(bookId)});
-                    int bookRows = d.delete("books", "id=?",
-                            new String[]{String.valueOf(bookId)});
+                    removed = removeRows(d, new String[]{String.valueOf(bookId)}, false);
                     d.setTransactionSuccessful();
-
-                    removed = bookRows > 0;
                 } finally {
                     d.endTransaction();
                 }

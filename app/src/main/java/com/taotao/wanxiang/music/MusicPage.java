@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.music;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -36,8 +37,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -50,7 +49,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
     private final MusicDao dao;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AtomicInteger searchGeneration = new AtomicInteger(0);
-    private final ExecutorService onlineExecutor = Executors.newFixedThreadPool(3);
+    private final MusicSearchTasks onlineTasks = new MusicSearchTasks(App.io());
+    private Runnable searchTimeout;
 
     private LinearLayout header;
     private LinearLayout listRoot;
@@ -171,7 +171,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             @Override
             public void afterTextChanged(Editable s) {
                 if (onlineMode) {
-                    searchGeneration.incrementAndGet();
+                    cancelSearchTasks();
                     onlineLoading = false;
                     onlineResults = new ArrayList<>();
                     render();
@@ -329,8 +329,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         paneArtist.setText(track.displayArtist());
         long duration = state.durationMs > 0 ? state.durationMs
                 : track.durationMs;
-        paneTime.setText(MusicLogic.formatTime(state.positionMs) + " / "
-                + MusicLogic.formatTime(duration));
+        paneTime.setText(paneTime.getContext().getString(R.string.playback_progress,
+                MusicLogic.formatTime(state.positionMs), MusicLogic.formatTime(duration)));
         panePlayBtn.setImageDrawable(Icons.of(getContext(),
                 state.playing ? Icons.PAUSE : Icons.PLAY,
                 Design.textPrimary, 22));
@@ -365,6 +365,8 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
+        stopOnlineSearch();
+        onlineTasks.close();
         MusicPlayer.removeListener(this);
         super.onDetachedFromWindow();
     }
@@ -381,7 +383,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         if (!isShown()) return;
         MusicPlayer.State state = MusicPlayer.state();
         String signature = (state.current == null ? "" : state.current.sourceKey)
-                + "|" + state.playing + "|" + state.queueIndex;
+                + "|" + state.playing + "|" + state.queueIndex + "|" + state.queueRevision;
         if (signature.equals(lastStateSignature)) return;
         lastStateSignature = signature;
         render();
@@ -450,7 +452,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
 
     private void setOnlineMode(boolean online) {
         if (!online) {
-            searchGeneration.incrementAndGet();
+            cancelSearchTasks();
             onlineLoading = false;
         }
         onlineMode = online;
@@ -479,7 +481,7 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                 recent = dao.listRecentPlayed(50);
                 most = dao.listMostPlayed(50);
                 lists = dao.listPlaylists();
-                covers = dao.playlistCoverTracksAll(12);
+                covers = dao.playlistCovers(lists, 12);
                 srcs = dao.listSources();
             } catch (Exception e) {
                 App.onMain(() -> {
@@ -1216,18 +1218,32 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         return sourceId;
     }
 
+    private int cancelSearchTasks() {
+        int generation = searchGeneration.incrementAndGet();
+        if (searchTimeout != null) handler.removeCallbacks(searchTimeout);
+        searchTimeout = null;
+        onlineTasks.cancel();
+        onlineLoading = false;
+        return generation;
+    }
+
+    public void stopOnlineSearch() {
+        cancelSearchTasks();
+        if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
+    }
+
     private void runOnlineSearch() {
         String q = query();
         if (q.isEmpty()) {
-            searchGeneration.incrementAndGet();
+            cancelSearchTasks();
             onlineLoading = false;
             onlineResults = new ArrayList<>();
             render();
             return;
         }
-        final int generation = searchGeneration.incrementAndGet();
+        final int generation = cancelSearchTasks();
         final MusicV3.SearchSession session = new MusicV3.SearchSession(
-                generation, System.currentTimeMillis());
+                generation, android.os.SystemClock.elapsedRealtime());
         onlineLoading = true;
         onlineResults = new ArrayList<>();
         render();
@@ -1243,42 +1259,42 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
         final List<MusicTrack> collected =
                 Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger remaining = new AtomicInteger(enabled.size());
-        for (MusicSource source : enabled) {
-            onlineExecutor.execute(() -> {
-                List<MusicTrack> found = new ArrayList<>();
-                try {
-                    found = MusicProvider.search(source, q, 1).tracks;
-                } catch (Exception ignored) {
-                }
-                boolean last = remaining.decrementAndGet() == 0;
-                if (!session.accept(generation, System.currentTimeMillis())) {
+        onlineTasks.submit(enabled, () -> session.accept(searchGeneration.get(),
+                android.os.SystemClock.elapsedRealtime()), source -> {
+            List<MusicTrack> found = new ArrayList<>();
+            try {
+                found = MusicProvider.search(source, q, 1).tracks;
+            } catch (Exception ignored) {
+            }
+            boolean last = remaining.decrementAndGet() == 0;
+            if (!session.accept(searchGeneration.get(), android.os.SystemClock.elapsedRealtime())) {
+                return;
+            }
+            collected.addAll(found);
+            App.onMain(() -> {
+                if (!session.accept(searchGeneration.get(),
+                        android.os.SystemClock.elapsedRealtime()) || !onlineMode) {
                     return;
                 }
-                collected.addAll(found);
-                App.onMain(() -> {
-                    if (!session.accept(searchGeneration.get(),
-                            System.currentTimeMillis()) || !onlineMode) {
-                        return;
-                    }
-                    List<MusicTrack> snapshot;
-                    synchronized (collected) {
-                        snapshot = new ArrayList<>(collected);
-                    }
-                    onlineResults = snapshot;
-                    if (last || !onlineResults.isEmpty()) {
-                        onlineLoading = false;
-                    }
-                    render();
-                });
+                List<MusicTrack> snapshot;
+                synchronized (collected) {
+                    snapshot = new ArrayList<>(collected);
+                }
+                onlineResults = snapshot;
+                if (last || !onlineResults.isEmpty()) {
+                    onlineLoading = false;
+                }
+                render();
             });
-        }
-        handler.postDelayed(() -> {
+        });
+        searchTimeout = () -> {
             if (generation == searchGeneration.get()) {
-                searchGeneration.incrementAndGet();
+                cancelSearchTasks();
                 onlineLoading = false;
                 if (onlineMode) render();
             }
-        }, MusicV3.SEARCH_DEADLINE_MS);
+        };
+        handler.postDelayed(searchTimeout, MusicV3.SEARCH_DEADLINE_MS);
     }
 
     private void showAlternateSources(MusicTrack original) {
@@ -1293,79 +1309,79 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
             return;
         }
         Widgets.toast(getContext(), "正在其他来源查找…");
-        final int generation = searchGeneration.incrementAndGet();
+        final int generation = cancelSearchTasks();
         final MusicV3.SearchSession session = new MusicV3.SearchSession(
-                generation, System.currentTimeMillis());
+                generation, android.os.SystemClock.elapsedRealtime());
         String q = original.displayTitle();
         final List<MusicTrack> candidates =
                 Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger remaining = new AtomicInteger(others.size());
-        for (MusicSource source : others) {
-            onlineExecutor.execute(() -> {
-                try {
-                    for (MusicTrack candidate
-                            : MusicProvider.search(source, q, 1).tracks) {
-                        if (MusicV3.classifyMatch(original, candidate)
-                                != MusicV3.MATCH_NONE) {
-                            candidates.add(candidate);
-                        }
+        onlineTasks.submit(others, () -> session.accept(searchGeneration.get(),
+                android.os.SystemClock.elapsedRealtime()), source -> {
+            try {
+                for (MusicTrack candidate
+                        : MusicProvider.search(source, q, 1).tracks) {
+                    if (MusicV3.classifyMatch(original, candidate)
+                            != MusicV3.MATCH_NONE) {
+                        candidates.add(candidate);
                     }
-                } catch (Exception ignored) {
                 }
-                if (remaining.decrementAndGet() != 0) return;
-                App.onMain(() -> {
-                    if (!session.accept(searchGeneration.get(),
-                            System.currentTimeMillis())) {
-                        return;
+            } catch (Exception ignored) {
+            }
+            if (remaining.decrementAndGet() != 0) return;
+            App.onMain(() -> {
+                if (!session.accept(searchGeneration.get(),
+                        android.os.SystemClock.elapsedRealtime())) {
+                    return;
+                }
+                List<MusicTrack> sorted = new ArrayList<>(candidates);
+                MusicV3.sortCandidates(original, sorted);
+                if (sorted.size() > 20) {
+                    sorted = new ArrayList<>(sorted.subList(0, 20));
+                }
+                if (sorted.isEmpty()) {
+                    Widgets.toast(getContext(), "其他来源未找到同一首");
+                    return;
+                }
+                String[] labels = new String[sorted.size()];
+                for (int i = 0; i < sorted.size(); i++) {
+                    MusicTrack candidate = sorted.get(i);
+                    StringBuilder label = new StringBuilder();
+                    label.append(candidate.displayTitle()).append(" · ")
+                            .append(candidate.displayArtist());
+                    if (candidate.version != null
+                            && !candidate.version.isEmpty()) {
+                        label.append(" · ").append(candidate.version);
                     }
-                    List<MusicTrack> sorted = new ArrayList<>(candidates);
-                    MusicV3.sortCandidates(original, sorted);
-                    if (sorted.size() > 20) {
-                        sorted = new ArrayList<>(sorted.subList(0, 20));
+                    if (candidate.durationMs > 0) {
+                        label.append(" · ").append(
+                                MusicLogic.formatTime(candidate.durationMs));
                     }
-                    if (sorted.isEmpty()) {
-                        Widgets.toast(getContext(), "其他来源未找到同一首");
-                        return;
+                    label.append(" · ").append(sourceName(candidate.sourceId));
+                    if (MusicV3.classifyMatch(original, candidate)
+                            != MusicV3.MATCH_EXACT) {
+                        label.append(" · 需确认版本");
                     }
-                    String[] labels = new String[sorted.size()];
-                    for (int i = 0; i < sorted.size(); i++) {
-                        MusicTrack candidate = sorted.get(i);
-                        StringBuilder label = new StringBuilder();
-                        label.append(candidate.displayTitle()).append(" · ")
-                                .append(candidate.displayArtist());
-                        if (candidate.version != null
-                                && !candidate.version.isEmpty()) {
-                            label.append(" · ").append(candidate.version);
-                        }
-                        if (candidate.durationMs > 0) {
-                            label.append(" · ").append(
-                                    MusicLogic.formatTime(candidate.durationMs));
-                        }
-                        label.append(" · ").append(sourceName(candidate.sourceId));
-                        if (MusicV3.classifyMatch(original, candidate)
-                                != MusicV3.MATCH_EXACT) {
-                            label.append(" · 需确认版本");
-                        }
-                        labels[i] = label.toString();
-                    }
-                    final List<MusicTrack> choices = sorted;
-                    GlassDialog.menu(getContext(), "换个来源（仅本次播放）",
-                            labels, which -> {
-                                MusicTrack chosen = choices.get(which);
-                                List<MusicTrack> single = new ArrayList<>();
-                                single.add(chosen);
-                                playFromList(single, 0);
-                            });
-                });
+                    labels[i] = label.toString();
+                }
+                final List<MusicTrack> choices = sorted;
+                GlassDialog.menu(getContext(), "换个来源（仅本次播放）",
+                        labels, which -> {
+                            MusicTrack chosen = choices.get(which);
+                            List<MusicTrack> single = new ArrayList<>();
+                            single.add(chosen);
+                            playFromList(single, 0);
+                        });
             });
-        }
-        handler.postDelayed(() -> {
+        });
+        searchTimeout = () -> {
             if (generation == searchGeneration.get()
                     && remaining.get() > 0) {
-                searchGeneration.incrementAndGet();
+                cancelSearchTasks();
                 Widgets.toast(getContext(), "查找超时，未切换来源");
             }
-        }, MusicV3.SEARCH_DEADLINE_MS);
+        };
+        handler.postDelayed(searchTimeout, MusicV3.SEARCH_DEADLINE_MS);
     }
 
     private void showTrackMenu(MusicTrack track, List<MusicTrack> contextList) {
@@ -1410,34 +1426,45 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                     GlassDialog.confirmDanger(getContext(), "移出曲库",
                             "移出「" + track.displayTitle()
                                     + "」？只移除应用索引，不删除原文件。",
-                            "移出", () -> ensureId(track, id -> App.io().execute(() -> {
-                                BackupStore.Snapshot snap = BackupStore.snapshot(
-                                        getContext(), "music_tracks", "id=?",
-                                        new String[]{String.valueOf(id)});
-                                BackupStore.snapshotInto(getContext(), snap,
-                                        "music_playlist_items", "track_id=?",
-                                        new String[]{String.valueOf(id)});
-                                BackupStore.snapshotInto(getContext(), snap,
-                                        "music_queue", "track_id=?",
-                                        new String[]{String.valueOf(id)});
-                                dao.removeTrack(id);
-                                App.onMain(() -> {
-                                    reload();
-                                    UndoBar.show(getContext(),
-                                            "已移出「" + track.displayTitle() + "」",
-                                            () -> App.io().execute(() -> {
-                                                BackupStore.restore(
-                                                        getContext(), snap);
-                                                App.onMain(this::reload);
-                                            }),
-                                            () -> BackupStore.purge(snap));
-                                });
-                            })));
+                            "移出", () -> ensureId(track, id -> MusicPlaybackService.changeLibrary(
+                                    () -> removeLibraryTrack(track, id))));
                     break;
                 default:
                     break;
             }
         });
+    }
+
+    private void removeLibraryTrack(MusicTrack track, long id) {
+        try {
+            MusicDao.RemovedTrack removed = dao.removeTrack(id, true);
+            App.onMain(() -> {
+                if (removed == null) {
+                    Widgets.toast(getContext(), "移出失败");
+                    return;
+                }
+                MusicPlaybackService.onTrackRemoved(id);
+                reload();
+                UndoBar.show(getContext(), "已移出「" + track.displayTitle() + "」",
+                        () -> MusicPlaybackService.changeLibrary(() -> restoreLibraryTrack(track, removed)),
+                        null);
+            });
+        } catch (RuntimeException failure) {
+            App.onMain(() -> Widgets.toast(getContext(), "移出失败"));
+        }
+    }
+
+    private void restoreLibraryTrack(MusicTrack track, MusicDao.RemovedTrack removed) {
+        try {
+            boolean restored = dao.restoreTrack(removed);
+            App.onMain(() -> {
+                if (restored) MusicPlaybackService.onTrackRestored(track, removed.before.trackIds);
+                else Widgets.toast(getContext(), "恢复失败");
+                reload();
+            });
+        } catch (RuntimeException failure) {
+            App.onMain(() -> Widgets.toast(getContext(), "恢复失败"));
+        }
     }
 
     private interface IdCallback {
@@ -1536,9 +1563,11 @@ public class MusicPage extends PageView implements MusicPlayer.Listener {
                                 Widgets.toast(getContext(), "缓存上限已更新");
                             } else {
                                 App.io().execute(() -> {
-                                    MusicCache.clear(getContext());
-                                    App.onMain(() -> Widgets.toast(
-                                            getContext(), "缓存已清除"));
+                                    MusicCache.ClearResult result = MusicCache.clear(getContext());
+                                    App.onMain(() -> Widgets.toast(getContext(),
+                                            result == MusicCache.ClearResult.CLEARED ? "缓存已清除"
+                                            : result == MusicCache.ClearResult.BUSY ? "缓存使用中，请稍后重试"
+                                            : "缓存未能全部清除"));
                                 });
                             }
                         });

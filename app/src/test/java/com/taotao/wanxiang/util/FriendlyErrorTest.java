@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.cert.CertPathValidatorException;
-import java.security.cert.CertificateException;
 
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
@@ -85,39 +84,15 @@ public class FriendlyErrorTest {
         checkEq("无消息异常退回通用文案", "操作失败，请稍后重试",
                 FriendlyError.of(new IllegalStateException()));
 
-        check("宽松 TrustManager 接受任意证书链", acceptsAnyChain());
-
-        check("受控放宽后主机名校验放行跨域 CDN 证书",
-                Http.PERMISSIVE_HOSTNAME_VERIFIER.verify("anything.example", null));
-        check("宽松 SSLSocketFactory 可构造", Http.permissiveSslSocketFactory() != null);
-        java.net.HttpURLConnection httpConn =
-                (java.net.HttpURLConnection) new java.net.URL("http://example.com/").openConnection();
-        Http.relaxSsl(httpConn);
-        check("relaxSsl 对 HTTP 连接无副作用", true);
-        javax.net.ssl.HttpsURLConnection httpsConn =
-                (javax.net.ssl.HttpsURLConnection) new java.net.URL("https://example.com/").openConnection();
-        Http.relaxSsl(httpsConn);
-        check("relaxSsl 给 HTTPS 装上宽松工厂",
-                httpsConn.getSSLSocketFactory() == Http.permissiveSslSocketFactory());
-        check("relaxSsl 给 HTTPS 装上宽松主机名校验",
-                httpsConn.getHostnameVerifier() == Http.PERMISSIVE_HOSTNAME_VERIFIER);
+        check("证书错误不重试", !Http.isRetryable(hs));
+        check("主机名校验失败不重试", !Http.isRetryable(
+                new javax.net.ssl.SSLPeerUnverifiedException("host mismatch")));
+        check("普通超时仍可重试", Http.isRetryable(new SocketTimeoutException()));
 
         System.out.println("==================================");
         System.out.println("PASS: " + passed + "  FAIL: " + failed);
         if (failed > 0) {
             System.exit(1);
-        }
-    }
-
-    private static boolean acceptsAnyChain() {
-        try {
-            Http.PERMISSIVE_TRUST_MANAGER.checkServerTrusted(
-                    new java.security.cert.X509Certificate[0], "RSA");
-            Http.PERMISSIVE_TRUST_MANAGER.checkClientTrusted(
-                    new java.security.cert.X509Certificate[0], "RSA");
-            return Http.PERMISSIVE_TRUST_MANAGER.getAcceptedIssuers().length == 0;
-        } catch (CertificateException e) {
-            return false;
         }
     }
 

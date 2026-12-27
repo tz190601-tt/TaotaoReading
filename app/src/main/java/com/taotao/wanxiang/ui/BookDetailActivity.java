@@ -847,11 +847,14 @@ public class BookDetailActivity extends Activity {
 
                 String unit = comicBook ? "话" : "章";
                 if (m.status == DownloadedStore.STATUS_COMPLETE) {
-                    dlStatus.setText("下载：已全部下载（共 " + m.total + " " + unit + "）");
+                    dlStatus.setText(dlStatus.getContext().getString(R.string.download_complete,
+                            m.total, unit));
                 } else if (m.status == DownloadedStore.STATUS_DOWNLOADING) {
-                    dlStatus.setText("下载：下载中 " + m.done + " / " + m.total + " " + unit);
+                    dlStatus.setText(dlStatus.getContext().getString(R.string.download_active,
+                            m.done, m.total, unit));
                 } else {
-                    dlStatus.setText("下载：已下载 " + m.done + " / " + m.total + " " + unit);
+                    dlStatus.setText(dlStatus.getContext().getString(R.string.download_done,
+                            m.done, m.total, unit));
                 }
             });
         });

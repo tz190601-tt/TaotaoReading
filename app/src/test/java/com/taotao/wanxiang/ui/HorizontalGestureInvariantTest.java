@@ -165,8 +165,11 @@ public class HorizontalGestureInvariantTest {
         check("comic reader isolated", comic.contains("readingTracker.onInteraction()")
                 && !comic.contains("showPage("));
         String player = read("src/main/java/com/taotao/wanxiang/video/VideoPlayerActivity.java");
-        check("player gesture listeners", player.contains("surfaceView.setOnTouchListener(listener)")
-                && player.contains("videoRoot.setOnTouchListener(listener)"));
+        check("player touch dispatch", player.contains("boolean dispatchTouchEvent(")
+                && player.contains("scaleDetector.onTouchEvent(event)")
+                && player.contains("detector.onTouchEvent(event)")
+                && player.contains("handleDrag(event)")
+                && player.contains("return videoRoot.performClick()"));
 
         System.out.println("HorizontalGestureInvariantTest: " + passed + " passed, "
                 + failed + " failed");

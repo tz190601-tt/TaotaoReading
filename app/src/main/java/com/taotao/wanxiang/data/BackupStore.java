@@ -28,6 +28,17 @@ public final class BackupStore {
 
     public static Map<String, List<Map<String, Object>>> readAll(Context ctx) {
         SQLiteDatabase d = db(ctx);
+        d.beginTransactionNonExclusive();
+        try {
+            Map<String, List<Map<String, Object>>> snapshot = readSnapshot(d);
+            d.setTransactionSuccessful();
+            return snapshot;
+        } finally {
+            d.endTransaction();
+        }
+    }
+
+    private static Map<String, List<Map<String, Object>>> readSnapshot(SQLiteDatabase d) {
         Map<String, List<Map<String, Object>>> out =
                 new LinkedHashMap<String, List<Map<String, Object>>>();
         Map<Long, String> bookIdentity = new LinkedHashMap<Long, String>();
@@ -104,6 +115,7 @@ public final class BackupStore {
         try {
             c = d.rawQuery("SELECT " + cols + " FROM " + t.name
                     + " LIMIT " + (t.cap + 1), null);
+            BackupLogic.checkRowCount(t, c.getCount());
             while (c.moveToNext()) {
                 Map<String, Object> row = new LinkedHashMap<String, Object>();
                 for (int i = 0; i < c.getColumnCount(); i++) {
@@ -162,6 +174,8 @@ public final class BackupStore {
         public int update;
         public int skip;
         public int settings;
+        int preservedParents;
+        int unresolvedVideo;
         private final List<String> unsaved = new ArrayList<>();
 
         void recordSettings(String name, java.util.function.IntSupplier write) {
@@ -180,44 +194,29 @@ public final class BackupStore {
             if (!unsaved.isEmpty()) {
                 return "数据已导入，以下内容未确认保存：" + String.join("、", unsaved);
             }
-            return "导入完成：新增 " + insert + "，更新 " + update + "，跳过 " + skip;
+            String summary = "导入完成：新增 " + insert + "，更新 " + update + "，跳过 " + skip;
+            if (preservedParents > 0) summary += "，保留本机目录或站点 " + preservedParents;
+            if (unresolvedVideo > 0) summary += "，未匹配影视记录 " + unresolvedVideo;
+            return summary;
         }
     }
 
     public static Result apply(Context ctx, String json) {
         Map<String, Object> doc = BackupLogic.validate(Json.parse(json));
-        Map<String, List<Map<String, Object>>> existing = readAll(ctx);
-        BackupLogic.Plan plan = BackupLogic.plan(existing, doc);
         Result result = new Result();
-        result.skip = plan.totalSkip();
-        Map<String, Long> bookIds = identityIds(existing.get("books"), "books");
-        Map<String, Long> configIds =
-                identityIds(existing.get("video_configs"), "video_configs");
-        Map<String, Long> playlistIds =
-                identityIds(existing.get("music_playlists"), "music_playlists");
-        Map<String, Long> trackIds =
-                identityIds(existing.get("music_tracks"), "music_tracks");
         SQLiteDatabase d = db(ctx);
+        Map<String, Long> bookIds;
         d.beginTransaction();
         try {
-            for (BackupLogic.Action action : plan.actions) {
-                if (action.existing == null) continue;
-                if ("books".equals(action.table)) {
-                    Long bookId = bookIds.get(BackupLogic.identityOf(
-                            "books", action.existing));
-                    if (bookId != null) {
-                        d.delete("chapters", "book_id=?",
-                                new String[]{String.valueOf(bookId)});
-                    }
-                } else if ("video_configs".equals(action.table)) {
-                    Long configId = configIds.get(BackupLogic.identityOf(
-                            "video_configs", action.existing));
-                    if (configId != null) {
-                        d.delete("video_sites", "config_id=?",
-                                new String[]{String.valueOf(configId)});
-                    }
-                }
-            }
+            Map<String, List<Map<String, Object>>> existing = readSnapshot(d);
+            BackupLogic.Plan plan = BackupLogic.plan(existing, doc);
+            result.skip = plan.totalSkip();
+            result.preservedParents = plan.preservedParents;
+            result.unresolvedVideo = plan.unresolvedVideo;
+            bookIds = identityIds(existing.get("books"), "books");
+            Map<String, Long> configIds = identityIds(existing.get("video_configs"), "video_configs");
+            Map<String, Long> playlistIds = identityIds(existing.get("music_playlists"), "music_playlists");
+            Map<String, Long> trackIds = identityIds(existing.get("music_tracks"), "music_tracks");
             for (BackupLogic.Action action : plan.actions) {
                 BackupLogic.Table t = BackupLogic.table(action.table);
                 ContentValues values = toValues(t, action.row, bookIds, configIds,
@@ -227,10 +226,9 @@ public final class BackupStore {
                     continue;
                 }
                 if (action.existing == null) {
-                    long rowId = d.insert(t.name, null, values);
+                    long rowId = d.insertOrThrow(t.name, null, values);
                     if (rowId <= 0) {
-                        result.skip++;
-                        continue;
+                        throw new IllegalStateException(t.label + "写入失败，已取消导入");
                     }
                     result.insert++;
                     String identity = BackupLogic.identityOf(t.name, action.row);
@@ -249,23 +247,23 @@ public final class BackupStore {
                         if ("id".equals(pk) && action.existing.containsKey("_id")) {
                             args.add(String.valueOf(
                                     BackupLogic.num(action.existing, "_id")));
+                        } else if ("book_id".equals(pk) || "config_id".equals(pk)) {
+                            args.add(values.getAsString(pk));
                         } else {
                             args.add(BackupLogic.str(action.existing, pk));
                         }
                     }
                     int changed = d.update(t.name, values, where.toString(),
                             args.toArray(new String[0]));
-                    if (changed > 0) {
-                        result.update++;
-                    } else {
-                        result.skip++;
-                    }
+                    if (changed != 1) throw new IllegalStateException(t.label + "更新失败，已取消导入");
+                    result.update++;
                 }
             }
             d.setTransactionSuccessful();
         } finally {
             d.endTransaction();
         }
+        com.taotao.wanxiang.video.CmsPages.invalidate();
         Map<String, Object> settings = Json.asObject(doc.get("settings"));
         result.recordSettings("应用设置", () -> applyPrefs(Prefs.sp(ctx),
                 Json.asObject(settings.get("main"))));
@@ -329,6 +327,13 @@ public final class BackupStore {
             Long configId = configIds.get(BackupLogic.str(row, "_config"));
             if (configId == null) return null;
             values.put("config_id", configId);
+        } else if (BackupVideoLinks.isRecord(t.name)) {
+            Long configId = configIds.get(BackupLogic.str(row, "_config"));
+            String key = BackupLogic.str(row, "_site");
+            if (configId == null || key.isEmpty()) {
+                throw new IllegalStateException("影视站点关联失败，已取消导入");
+            }
+            values.put("site_key", configId + ":" + key);
         } else if ("music_playlist_items".equals(t.name)) {
             Long playlistId = playlistIds.get(BackupLogic.str(row, "_playlist"));
             Long trackId = trackIds.get(BackupLogic.str(row, "_track"));
@@ -481,10 +486,17 @@ public final class BackupStore {
                     if (rowId <= 0) ok = false;
                 }
             }
+            if (!ok && snap.rows.containsKey("books")) return false;
             d.setTransactionSuccessful();
         } finally {
             d.endTransaction();
         }
+        com.taotao.wanxiang.video.CmsPages.invalidate();
+        return restoreFiles(snap) && ok;
+    }
+
+    static boolean restoreFiles(Snapshot snap) {
+        boolean ok = true;
         java.util.Iterator<Map.Entry<String, String>> it =
                 snap.movedFiles.entrySet().iterator();
         while (it.hasNext()) {

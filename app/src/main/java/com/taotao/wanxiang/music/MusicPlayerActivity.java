@@ -1107,10 +1107,8 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
     private void renderQueue() {
         MusicPlayer.State state = MusicPlayer.state();
         List<MusicTrack> tracks = state.queueTracks;
-        List<Long> ids = new ArrayList<>();
-        for (MusicTrack track : tracks) ids.add(track.id);
-        long signature = MusicLogic.queueRenderSignature(ids,
-                state.queueIndex, state.playing);
+        long signature = (state.queueRevision << 32)
+                | (((long) state.queueIndex + 1) << 1) | (state.playing ? 1 : 0);
         if (signature == queueSignature && queueRoot.getChildCount() > 0) {
             return;
         }

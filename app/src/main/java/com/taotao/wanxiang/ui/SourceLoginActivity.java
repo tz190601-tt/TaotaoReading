@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.ui;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -31,12 +32,10 @@ public class SourceLoginActivity extends Activity {
     static final String COOKIE_PREFS = "taotao_cookies";
     static final String KEY_JAR = "jar_v1";
 
-    private static volatile SharedPreferences cookieSp;
 
     public static void initCookieStore(Context ctx) {
         final SharedPreferences sp = ctx.getApplicationContext()
                 .getSharedPreferences(COOKIE_PREFS, Context.MODE_PRIVATE);
-        cookieSp = sp;
         SourceCookies.initStore(new SourceCookies.Store() {
             @Override
             public String load() {
@@ -93,13 +92,7 @@ public class SourceLoginActivity extends Activity {
 
         webView = new WebView(this);
         WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-
-        ws.setAllowFileAccess(false);
-        ws.setAllowContentAccess(false);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        ws.setDomStorageEnabled(true);
-        ws.setDatabaseEnabled(true);
+        com.taotao.wanxiang.util.SourceWebSettings.configure(ws);
         ws.setSupportZoom(true);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
@@ -110,12 +103,12 @@ public class SourceLoginActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                statusText.setText("已打开：" + url);
+                statusText.setText(statusText.getContext().getString(R.string.login_open, url));
             }
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                statusText.setText("正在加载：" + url);
+                statusText.setText(statusText.getContext().getString(R.string.login_loading, url));
             }
         });
         root.addView(webView, new LinearLayout.LayoutParams(
@@ -143,10 +136,6 @@ public class SourceLoginActivity extends Activity {
                 syncFrom(cm, current);
             }
 
-            SharedPreferences sp = cookieSp;
-            if (sp != null) {
-                sp.edit().commit();
-            }
         } catch (Exception ignored) {
 
         }

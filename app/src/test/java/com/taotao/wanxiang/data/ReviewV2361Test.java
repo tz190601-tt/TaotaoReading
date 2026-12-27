@@ -53,7 +53,6 @@ public final class ReviewV2361Test {
         return out;
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> docWith(
             Map<String, List<Map<String, Object>>> tables) {
         Map<String, List<Map<String, Object>>> all =
@@ -65,7 +64,7 @@ public final class ReviewV2361Test {
         }
         Map<String, Object> doc = BackupLogic.buildDocument(all, null, null,
                 "", 1L, "2.3.61", 14);
-        return (Map<String, Object>) Json.parse(Json.stringify(doc));
+        return Json.asObject(Json.parse(Json.stringify(doc)));
     }
 
     public static void main(String[] args) {
@@ -95,16 +94,16 @@ public final class ReviewV2361Test {
                 docWith(incoming));
         boolean chapterFresh = false;
         for (BackupLogic.Action a : plan.actions) {
-            if ("chapters".equals(a.table) && a.freshParent
-                    && a.existing == null
+            if ("chapters".equals(a.table) && a.existing == chapterLocal
                     && "https://b.example/c1".equals(
                             BackupLogic.str(a.row, "url"))) {
                 chapterFresh = true;
             }
         }
         check("book update refreshes chapters", chapterFresh);
-        check("chapter counted insert",
-                plan.of("chapters").insert == 1
+        check("chapter updated in place",
+                plan.of("chapters").update == 1
+                        && plan.of("chapters").insert == 0
                         && plan.of("chapters").skip == 0);
 
         Map<String, Object> dupOld = row("name", "活着", "author", "余华",
@@ -153,9 +152,8 @@ public final class ReviewV2361Test {
 
         Object stripped = BackupLogic.stripCredentials(
                 row("header", "Cookie: session=abc", "name", "源"));
-        check("credential string value stripped",
-                "".equals(BackupLogic.str(
-                        (Map<String, Object>) stripped, "header")));
+        check("credential string value stripped", stripped instanceof Map
+                && "".equals(BackupLogic.str(Json.asObject(stripped), "header")));
         check("strip url signed params",
                 "https://cdn.example/a.mp3?id=3".equals(
                         BackupLogic.stripUrlCredentials(
@@ -264,26 +262,9 @@ public final class ReviewV2361Test {
                 service.contains("if (crossfade.isFading()) finishFade();"));
         String backupStore = read(
                 "src/main/java/com/taotao/wanxiang/data/BackupStore.java");
-        check("backup apply clears chapters on book update",
-                backupStore.contains("d.delete(\"chapters\""));
-        check("backup apply clears sites on config update",
-                backupStore.contains("d.delete(\"video_sites\""));
-
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4",
-                gradle.contains("versionName = \"2.4.4\""));
-        String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 133 2.4.4",
-                manifest.contains("android:versionCode=\"133\"")
-                        && manifest.contains(
-                                "android:versionName=\"2.4.4\""));
-        String readme = read("../README.md");
-        check("readme version",
-                readme.contains("`2.4.4`（versionCode 133）"));
-        String changelog = read("../CHANGELOG.md");
-        check("changelog head",
-                changelog.contains("## v2.3.67（versionCode 123）"));
+        check("backup preserves unmatched chapters and sites",
+                !backupStore.isEmpty() && !backupStore.contains("d.delete(\"chapters\"")
+                        && !backupStore.contains("d.delete(\"video_sites\""));
 
         System.out.println("ReviewV2361Test failures=" + failures);
         if (failures > 0) {

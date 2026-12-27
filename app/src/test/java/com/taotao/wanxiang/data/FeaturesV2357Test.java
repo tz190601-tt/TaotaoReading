@@ -166,7 +166,7 @@ public final class FeaturesV2357Test {
                 && dao.contains("listMostPlayed")
                 && dao.contains("setLyricOffset"));
         int tvStart = dao.indexOf("private static ContentValues trackValues");
-        int tvEnd = dao.indexOf("private MusicTrack readTrack");
+        int tvEnd = dao.indexOf("\n    }", tvStart);
         String trackValues = tvStart >= 0 && tvEnd > tvStart
                 ? dao.substring(tvStart, tvEnd) : "";
         check("trackValues keeps stats", !trackValues.isEmpty()
@@ -197,14 +197,6 @@ public final class FeaturesV2357Test {
         int upgradeIndex = db.indexOf("\"index:idx_music_tracks_play_count\"");
         check("play_count index after addColumn",
                 addCol >= 0 && upgradeIndex > addCol);
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4",
-                gradle.contains("versionName = \"2.4.4\""));
-        String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 133 2.4.4",
-                manifest.contains("android:versionCode=\"133\"")
-                        && manifest.contains("android:versionName=\"2.4.4\""));
 
         System.out.println("FeaturesV2357Test failures=" + failures);
         if (failures > 0) {

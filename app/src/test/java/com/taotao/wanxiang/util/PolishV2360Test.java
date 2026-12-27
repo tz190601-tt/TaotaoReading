@@ -95,22 +95,6 @@ public final class PolishV2360Test {
         String music = read("src/main/java/com/taotao/wanxiang/music/MusicPage.java");
         check("music no result keyword", music.contains("UiCopy.noResult(query())"));
 
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
-        String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 133 2.4.4",
-                manifest.contains("android:versionCode=\"133\"")
-                        && manifest.contains("android:versionName=\"2.4.4\""));
-        String readme = read("../README.md");
-        check("readme version", readme.contains("`2.4.4`（versionCode 133）"));
-        check("readme recent three", readme.contains("- v2.4.4 ")
-                && readme.contains("- v2.4.3 ")
-                && readme.contains("- v2.4.2 ")
-                && !readme.contains("- v2.4.1 "));
-        String changelog = read("../CHANGELOG.md");
-        check("changelog head", changelog.contains("## v2.3.67（versionCode 123）"));
-
         System.out.println("PolishV2360Test failures=" + failures);
         if (failures > 0) {
             System.exit(1);

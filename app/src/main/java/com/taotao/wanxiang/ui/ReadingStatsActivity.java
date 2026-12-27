@@ -288,7 +288,7 @@ public class ReadingStatsActivity extends Activity {
         text.setSpan(new AbsoluteSizeSpan(Dimen.dp(this, 44)), 0, number.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         todayText.setText(text);
-        goalText.setText("今日目标 " + goalMinutes + " 分钟");
+        goalText.setText(goalText.getContext().getString(R.string.reading_goal, goalMinutes));
         ring.setRatio(ReadingStats.goalRatio(todaySeconds, goalMinutes));
     }
 
@@ -355,7 +355,7 @@ public class ReadingStatsActivity extends Activity {
                 renderGoal();
                 weekText.setText(ReadingStats.formatDuration(weekSec));
                 totalText.setText(ReadingStats.formatDuration(totalSec));
-                streakText.setText(streak + " 天");
+                streakText.setText(streakText.getContext().getString(R.string.reading_days, streak));
                 weekReportText.setText(reportText);
                 heatmap.setData(cells, startDay, today);
                 renderWeekBooks(top);

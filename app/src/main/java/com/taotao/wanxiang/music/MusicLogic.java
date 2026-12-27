@@ -441,6 +441,32 @@ public final class MusicLogic {
             return index;
         }
 
+        public boolean removeTrack(long trackId) {
+            boolean current = currentTrackId() == trackId;
+            for (int i = trackIds.size() - 1; i >= 0; i--) {
+                if (trackIds.get(i) == trackId) removeAt(i);
+            }
+            return current;
+        }
+
+        public List<Integer> restoreTrack(long trackId, List<Long> previous) {
+            List<Integer> restored = new ArrayList<>();
+            if (trackIds.contains(trackId) || !previous.contains(trackId)) return restored;
+            Set<Long> remaining = new HashSet<>(previous);
+            remaining.remove(trackId);
+            if (remaining.isEmpty() ? !trackIds.isEmpty() : Collections.disjoint(remaining, trackIds)) {
+                return restored;
+            }
+            for (int i = 0; i < previous.size(); i++) {
+                if (previous.get(i) != trackId) continue;
+                int end = append(trackId);
+                int at = Math.min(i, end);
+                if (at < end) move(end, at - end);
+                restored.add(at);
+            }
+            return restored;
+        }
+
         public int removeAt(int index) {
             if (index < 0 || index >= trackIds.size()) return -1;
             boolean wasCurrent = index == currentIndex;

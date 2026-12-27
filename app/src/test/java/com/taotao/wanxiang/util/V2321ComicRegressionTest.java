@@ -41,8 +41,8 @@ public final class V2321ComicRegressionTest {
         String httpMsg = FriendlyError.of(new IOException("请求失败：HTTP 403"));
         check("HTTP 403 错误带状态码分型", httpMsg.contains("403"));
 
-        check("受控放宽后主机名校验不再拒 CDN 跨域证书",
-                Http.RELAXED_HOSTNAME_VERIFIER.verify("s1.bzcdn.net", null));
+        check("漫画 CDN 证书主机名不符时终止请求", !Http.isRetryable(
+                new javax.net.ssl.SSLPeerUnverifiedException("Hostname s1.bzcdn.net not verified")));
 
         SourceCookies.resetForTest();
         SourceCookies.absorbSetCookies("https://example.com",

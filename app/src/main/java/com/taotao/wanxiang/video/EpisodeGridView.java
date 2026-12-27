@@ -45,6 +45,10 @@ public class EpisodeGridView extends LinearLayout {
     private Listener listener;
     private final int minColumns;
 
+    public EpisodeGridView(Context ctx) {
+        this(ctx, 4);
+    }
+
     public EpisodeGridView(Context context, int minColumns) {
         super(context);
         this.minColumns = Math.max(2, minColumns);

@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.reader;
 
+import com.taotao.wanxiang.R;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -258,7 +259,8 @@ final class ReaderSettingsPanel {
                                 host.settings.fontFamily = index;
                                 applySettingsChanged();
                                 if (fontEntryTv != null) {
-                                    fontEntryTv.setText(ReaderSettings.FONT_NAMES[index] + " ›");
+                                    fontEntryTv.setText(fontEntryTv.getContext().getString(R.string.font_entry,
+                                            ReaderSettings.FONT_NAMES[index]));
                                 }
                             }
                         })
@@ -373,7 +375,8 @@ final class ReaderSettingsPanel {
             @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
                 if (!u) return;
                 host.settings.marginDp = 8 + p;
-                marginValue.setText(host.settings.marginDp + "dp");
+                marginValue.setText(marginValue.getContext().getString(R.string.margin_value,
+                        host.settings.marginDp));
                 scheduleSettingsApply();
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}

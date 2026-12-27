@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.reader;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -88,7 +89,7 @@ public class ReaderActivity extends Activity {
     private volatile int changeSourceSeq = 0;
 
     private final ProgressCoalescer progressSaver =
-            new ProgressCoalescer(r -> App.io().execute(r));
+            new ProgressCoalescer(App::persist);
 
     private final java.util.Set<GlassDialog.Handle> openDialogs =
             java.util.Collections.newSetFromMap(
@@ -1160,7 +1161,8 @@ public class ReaderActivity extends Activity {
         if (menuVisible) setMenuVisible(false);
         if (topBar != null) topBar.setVisibility(View.GONE);
         if (bottomBar != null) bottomBar.setVisibility(View.GONE);
-        if (ttsTitleTv != null) ttsTitleTv.setText("朗读中 · " + currentChapterTitle());
+        if (ttsTitleTv != null) ttsTitleTv.setText(ttsTitleTv.getContext().getString(R.string.reading_aloud,
+                currentChapterTitle()));
         if (ttsPauseBtn != null) ttsPauseBtn.setText("暂停");
         if (ttsRateBtn != null) ttsRateBtn.setText(rateLabel(TTS_RATES[ttsRateIdx]));
         if (ttsBar != null) ttsBar.setVisibility(View.VISIBLE);
@@ -1757,7 +1759,8 @@ public class ReaderActivity extends Activity {
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 t.setTextColor(cur ? Design.accent : primaryColor());
-                if (cur) t.setText("▶ " + titles.get(pos));
+                if (cur) t.setText(t.getContext().getString(R.string.chapter_current,
+                        titles.get(pos)));
                 return t;
             }
         };

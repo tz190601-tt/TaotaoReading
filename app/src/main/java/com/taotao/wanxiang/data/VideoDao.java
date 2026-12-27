@@ -9,6 +9,7 @@ import com.taotao.wanxiang.util.Json;
 import com.taotao.wanxiang.video.EpisodeProgress;
 import com.taotao.wanxiang.video.ParseService;
 import com.taotao.wanxiang.video.VideoConfig;
+import com.taotao.wanxiang.video.CmsPages;
 import com.taotao.wanxiang.video.VideoSite;
 import com.taotao.wanxiang.video.VodItem;
 import com.taotao.wanxiang.video.WatchEntry;
@@ -69,6 +70,7 @@ public class VideoDao {
                 return configId;
             } finally {
                 db.endTransaction();
+                CmsPages.invalidate();
             }
         }
     }
@@ -96,6 +98,7 @@ public class VideoDao {
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
+                CmsPages.invalidate();
             }
         }
     }
@@ -147,6 +150,7 @@ public class VideoDao {
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
+                CmsPages.invalidate();
             }
         }
     }
@@ -163,6 +167,7 @@ public class VideoDao {
             cv.put("add_time", System.currentTimeMillis());
             BookDao.db().update("video_configs", cv, "id=?",
                     new String[]{String.valueOf(configId)});
+            CmsPages.invalidate();
         }
     }
 
@@ -230,6 +235,7 @@ public class VideoDao {
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
+                CmsPages.invalidate();
             }
             return builtinIds.size();
         }
@@ -300,6 +306,7 @@ public class VideoDao {
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
+                CmsPages.invalidate();
             }
         }
     }

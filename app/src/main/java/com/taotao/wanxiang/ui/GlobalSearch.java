@@ -13,7 +13,7 @@ import com.taotao.wanxiang.source.SearchBook;
 import com.taotao.wanxiang.source.SourceEngine;
 import com.taotao.wanxiang.source.SourceHealth;
 import com.taotao.wanxiang.util.App;
-import com.taotao.wanxiang.video.CmsCategory;
+import com.taotao.wanxiang.video.CmsPages;
 import com.taotao.wanxiang.video.CmsResult;
 import com.taotao.wanxiang.video.VideoRepository;
 import com.taotao.wanxiang.video.VideoSite;
@@ -99,11 +99,10 @@ final class GlobalSearch {
             if (!site.searchable || site.searchSupported == 0) continue;
             if (++sites > 3) break;
             work.add(out -> {
-                CmsResult result = videos.client().search(site, query, 1);
-                java.util.Set<String> blocked = CmsCategory.blockedIds(
-                        CmsCategory.buildTree(result.categories));
-                for (VodItem video : CmsCategory.filterBlockedItems(
-                        result.items, blocked)) {
+                CmsResult result = CmsPages.load(videos.client(), site, query, null, 1,
+                        () -> running && System.currentTimeMillis() < deadline);
+                if (result == null) return;
+                for (VodItem video : result.items) {
                     HomeLogic.Item hit = new HomeLogic.Item();
                     hit.type = HomeLogic.TYPE_VIDEO;
                     hit.siteKey = site.siteKey();

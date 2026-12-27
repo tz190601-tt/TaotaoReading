@@ -229,12 +229,12 @@ public final class MusicImporter {
             done++;
             if (progress != null) progress.onProgress(done, locals.size());
             if (batch.size() >= 50) {
-                result.addedOrUpdated += dao.upsertTracks(batch);
+                result.addedOrUpdated += dao.updateRescannedTracks(batch);
                 batch.clear();
             }
         }
         if (!batch.isEmpty()) {
-            result.addedOrUpdated += dao.upsertTracks(batch);
+            result.addedOrUpdated += dao.updateRescannedTracks(batch);
         }
         return result;
     }

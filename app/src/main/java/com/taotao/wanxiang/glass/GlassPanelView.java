@@ -260,6 +260,8 @@ public class GlassPanelView extends FrameLayout {
     }
 
     private static final class BlurCaptureView extends View {
+        private final int[] myLoc = new int[2];
+        private final int[] srcLoc = new int[2];
         private View backdropSource;
         private Bitmap backdropBitmap;
         private float cornerRadiusPx;
@@ -346,7 +348,8 @@ public class GlassPanelView extends FrameLayout {
         }
 
         private void applyEffectIfNeeded() {
-            if (!effectDirty || getWidth() == 0 || getHeight() == 0) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || !effectDirty || getWidth() == 0 || getHeight() == 0) return;
             effectDirty = false;
             float d = getResources().getDisplayMetrics().density;
             float radius = blurRadiusPx > 0 ? blurRadiusPx : 20f * d;
@@ -362,7 +365,6 @@ public class GlassPanelView extends FrameLayout {
             if (!clipPath.isEmpty()) {
                 canvas.clipPath(clipPath);
             }
-            int[] myLoc = new int[2];
             getLocationInWindow(myLoc);
             if (backdropBitmap != null) {
                 canvas.translate(-myLoc[0], -myLoc[1]);
@@ -375,7 +377,6 @@ public class GlassPanelView extends FrameLayout {
                 canvas.restoreToCount(save);
                 return;
             }
-            int[] srcLoc = new int[2];
             source.getLocationInWindow(srcLoc);
             canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
             source.draw(canvas);

@@ -6,20 +6,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 public final class Http {
 
@@ -65,7 +57,6 @@ public final class Http {
 
         public java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
 
-        public boolean sslRelaxed;
     }
 
     public static Response get(String url, Map<String, String> headers, int timeoutMs)
@@ -77,59 +68,6 @@ public final class Http {
                                String charset, String cookieKey)
             throws IOException {
         return request(url, "GET", headers, null, charset, timeoutMs, cookieKey);
-    }
-
-    static final X509TrustManager PERMISSIVE_TRUST_MANAGER = new X509TrustManager() {
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String authType) {
-
-        }
-
-        @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType) {
-
-        }
-
-        @Override
-        public X509Certificate[] getAcceptedIssuers() {
-            return new X509Certificate[0];
-        }
-    };
-
-    static final HostnameVerifier RELAXED_HOSTNAME_VERIFIER = (hostname, session) -> true;
-
-    static final HostnameVerifier PERMISSIVE_HOSTNAME_VERIFIER = RELAXED_HOSTNAME_VERIFIER;
-
-    static java.util.List<String> certNames(X509Certificate cert) {
-        java.util.List<String> names = new java.util.ArrayList<>();
-        try {
-            java.util.Collection<java.util.List<?>> sans = cert.getSubjectAlternativeNames();
-            if (sans != null) {
-                for (java.util.List<?> san : sans) {
-
-                    if (san != null && san.size() >= 2
-                            && (Integer.valueOf(2).equals(san.get(0))
-                            || Integer.valueOf(7).equals(san.get(0)))
-                            && san.get(1) instanceof String) {
-                        names.add((String) san.get(1));
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-
-        }
-        try {
-            String dn = cert.getSubjectX500Principal().getName();
-            for (String part : dn.split(",")) {
-                String t = part.trim();
-                if (t.toUpperCase(Locale.ROOT).startsWith("CN=")) {
-                    names.add(t.substring(3).trim());
-                }
-            }
-        } catch (Exception ignored) {
-
-        }
-        return names;
     }
 
     public static boolean hostnameRelated(String hostname, java.util.List<String> certNames) {
@@ -162,59 +100,6 @@ public final class Http {
             }
         }
         return false;
-    }
-
-    private static volatile SSLSocketFactory permissiveFactory;
-
-    static SSLSocketFactory permissiveSslSocketFactory() {
-        SSLSocketFactory f = permissiveFactory;
-        if (f == null) {
-            synchronized (Http.class) {
-                f = permissiveFactory;
-                if (f == null) {
-                    try {
-                        SSLContext ctx = SSLContext.getInstance("TLS");
-                        ctx.init(null, new TrustManager[]{PERMISSIVE_TRUST_MANAGER},
-                                new SecureRandom());
-                        f = ctx.getSocketFactory();
-                    } catch (Exception e) {
-                        return null;
-                    }
-                    permissiveFactory = f;
-                }
-            }
-        }
-        return f;
-    }
-
-    private static final java.util.concurrent.atomic.AtomicInteger SSL_RELAX_COUNT =
-            new java.util.concurrent.atomic.AtomicInteger();
-    private static volatile String lastSslRelaxedHost = "";
-
-    public static int sslRelaxationCount() {
-        return SSL_RELAX_COUNT.get();
-    }
-
-    public static String lastSslRelaxedHost() {
-        return lastSslRelaxedHost;
-    }
-
-    static void recordSslRelaxation(String host) {
-        SSL_RELAX_COUNT.incrementAndGet();
-        lastSslRelaxedHost = host == null ? "" : host;
-        System.out.println("[TaotaoHttp] SSL 受控放宽: host=" + lastSslRelaxedHost);
-    }
-
-    public static void relaxSsl(HttpURLConnection conn) {
-        if (conn instanceof HttpsURLConnection) {
-            HttpsURLConnection https = (HttpsURLConnection) conn;
-            SSLSocketFactory f = permissiveSslSocketFactory();
-            if (f != null) {
-                https.setSSLSocketFactory(f);
-            }
-            https.setHostnameVerifier(RELAXED_HOSTNAME_VERIFIER);
-            recordSslRelaxation(hostOf(conn.getURL().toExternalForm()));
-        }
     }
 
     public static Response request(String url, String method, Map<String, String> headers,
@@ -266,14 +151,6 @@ public final class Http {
             }
             return doRequest(url, method, headers, postBody, charset, timeoutMs,
                     cookieKey, strict, deadlineMs);
-        }
-    }
-
-    private static String hostOf(String url) {
-        try {
-            return new URL(url).getHost();
-        } catch (Exception e) {
-            return null;
         }
     }
 
@@ -390,7 +267,8 @@ public final class Http {
         return value;
     }
 
-    private static boolean isRetryable(IOException e) {
+    static boolean isRetryable(IOException e) {
+        if (e instanceof javax.net.ssl.SSLException) return false;
         String m = e.getMessage();
         if (m == null) {
             return true;
@@ -405,29 +283,6 @@ public final class Http {
     private static Response doRequest(String url, String method, Map<String, String> headers,
                                       String postBody, String charset, int timeoutMs,
                                       String cookieKey, boolean strict, long deadlineMs)
-            throws IOException {
-        try {
-            return doRequestOnce(url, method, headers, postBody, charset, timeoutMs,
-                    cookieKey, strict, deadlineMs, false);
-        } catch (javax.net.ssl.SSLException e) {
-            String m = method == null ? "GET" : method.trim().toUpperCase(Locale.ROOT);
-            boolean idempotent = ("GET".equals(m) || "HEAD".equals(m)) && postBody == null;
-            if (strict || !idempotent || url == null
-                    || !url.trim().toLowerCase(Locale.ROOT).startsWith("https://")) {
-                throw e;
-            }
-            recordSslRelaxation(hostOf(url));
-            Response r = doRequestOnce(url, method, headers, postBody, charset, timeoutMs,
-                    cookieKey, strict, deadlineMs, true);
-            r.sslRelaxed = true;
-            return r;
-        }
-    }
-
-    private static Response doRequestOnce(String url, String method, Map<String, String> headers,
-                                          String postBody, String charset, int timeoutMs,
-                                          String cookieKey, boolean strict, long deadlineMs,
-                                          boolean sslRelaxed)
             throws IOException {
         if (timeoutMs <= 0) {
             timeoutMs = 15000;
@@ -454,14 +309,6 @@ public final class Http {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
-                if (sslRelaxed && conn instanceof HttpsURLConnection) {
-                    HttpsURLConnection https = (HttpsURLConnection) conn;
-                    SSLSocketFactory f = permissiveSslSocketFactory();
-                    if (f != null) {
-                        https.setSSLSocketFactory(f);
-                    }
-                    https.setHostnameVerifier(RELAXED_HOSTNAME_VERIFIER);
-                }
                 conn.setConnectTimeout(hopTimeout);
                 conn.setReadTimeout(hopTimeout);
 
@@ -588,7 +435,6 @@ public final class Http {
                 resp.finalUrl = curUrl;
                 resp.body = decode(raw, charset, conn.getContentType());
                 resp.headers = respHeaders;
-                resp.sslRelaxed = sslRelaxed;
                 return resp;
             } finally {
                 if (conn != null) {

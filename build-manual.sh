@@ -21,9 +21,12 @@ done
 if find app/src/main/res -name 'ic_launcher_foreground.xml' | grep -q .; then
   echo "图标守卫失败: res 下存在矢量 ic_launcher_foreground.xml" >&2; exit 1
 fi
-png_count=$(find app/src/main/res -path '*mipmap*' -name 'ic_launcher*.png' | wc -l | tr -d ' ')
-[ "$png_count" -eq 20 ] || { echo "图标守卫失败: 图标 PNG 数量 $png_count != 20" >&2; exit 1; }
-echo "==> 图标守卫通过（位图版，20 个 PNG 含夜间前景，无矢量前景）"
+for icon in app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_foreground{,_night}.png \
+            app/src/main/res/mipmap{,-night}/ic_launcher{,_round}.xml \
+            app/src/main/res/drawable-nodpi/ic_launcher_monochrome.png; do
+  [ -s "$icon" ] || { echo "缺少图标或图标为空 $icon" >&2; exit 1; }
+done
+echo "==> 昼夜自适应图标与单色图标检查通过"
 
 VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
 VERSION_CODE=$(sed -n 's/.*android:versionCode="\([^"]*\)".*/\1/p' app/src/main/AndroidManifest.xml)
@@ -148,6 +151,7 @@ echo "==> 依赖 SHA-256 全部通过（${#NAMES[@]} 个）"
 mkdir -p "$OUT/aar"
 LIB_RES_ZIPS=()
 EXTRA_PACKAGES=""
+APP_FACTORY=""
 for aar in "$OUT"/deps/*.aar; do
   base=$(basename "$aar" .aar)
   dir="$OUT/aar/$base"
@@ -167,8 +171,10 @@ for aar in "$OUT"/deps/*.aar; do
   done < <(grep -o 'uses-permission android:name="[^"]*"' "$dir/AndroidManifest.xml" | sed 's/.*android:name="//; s/"$//' || true)
   factory=$(sed -n 's/.*appComponentFactory="\([^"]*\)".*/\1/p' "$dir/AndroidManifest.xml" | head -1)
   if [ -n "$factory" ]; then
-    grep -q "appComponentFactory=\"$factory\"" app/src/main/AndroidManifest.xml \
-      || { echo "AAR appComponentFactory 未在 App 清单声明: $base $factory" >&2; exit 1; }
+    if [[ ! "$factory" =~ ^[A-Za-z_][A-Za-z0-9_.]*$ ]] || [[ -n "$APP_FACTORY" && "$APP_FACTORY" != "$factory" ]]; then
+      echo "AAR appComponentFactory 非法或冲突: $base $factory" >&2; exit 1
+    fi
+    APP_FACTORY="$factory"
   fi
   cp "$dir/classes.jar" "$OUT/deps/$base-classes.jar"
   pkg=$(sed -n 's/.*package="\([^"]*\)".*/\1/p' "$dir/AndroidManifest.xml" | head -1)
@@ -183,7 +189,10 @@ LIBS=$(find "$OUT/deps" -name '*.jar' -print | sort | paste -sd: -)
 echo "==> AAR 解包完成，库包: $EXTRA_PACKAGES"
 
 aapt2 compile --dir app/src/main/res -o "$OUT/res.zip"
+factory_attr=""
+if [ -n "$APP_FACTORY" ]; then factory_attr="android:appComponentFactory=\"$APP_FACTORY\" "; fi
 sed -e 's|<manifest |<manifest package="com.taotao.wanxiang" |' -e '/WAKE_LOCK/d' \
+  -e "s|<application |<application $factory_attr|" \
   app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 ASSETS_ARGS=()
 [ -d app/src/main/assets ] && ASSETS_ARGS=(-A app/src/main/assets)

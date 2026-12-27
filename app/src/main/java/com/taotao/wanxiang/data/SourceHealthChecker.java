@@ -118,21 +118,18 @@ public final class SourceHealthChecker {
         return out;
     }
 
-    private static int probeAttempt(String url, boolean relaxSsl) {
+    private static boolean probeAttempt(String url) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            if (relaxSsl) Http.relaxSsl(conn);
             conn.setConnectTimeout(PROBE_TIMEOUT_MS);
             conn.setReadTimeout(PROBE_TIMEOUT_MS);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", Http.DEFAULT_UA);
 
-            return conn.getResponseCode() > 0 ? 1 : 0;
-        } catch (javax.net.ssl.SSLException e) {
-            return -1;
+            return conn.getResponseCode() > 0;
         } catch (IOException | RuntimeException e) {
-            return 0;
+            return false;
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -145,11 +142,7 @@ public final class SourceHealthChecker {
         res.url = url;
         res.checkedAt = System.currentTimeMillis();
         long start = System.currentTimeMillis();
-        int attempt = probeAttempt(url, false);
-        if (attempt < 0) {
-            attempt = probeAttempt(url, true);
-        }
-        boolean responded = attempt > 0;
+        boolean responded = probeAttempt(url);
         res.elapsedMs = Math.max(0L, System.currentTimeMillis() - start);
         res.status = SourceHealth.classify(responded, res.elapsedMs);
         return res;

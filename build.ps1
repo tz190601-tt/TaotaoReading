@@ -1,13 +1,14 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$SdkRoot = "",
     [switch]$SkipTests,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$DebugApk,
+    [switch]$Offline
 )
 
 $ErrorActionPreference = "Stop"
 $projectRoot = $PSScriptRoot
-Set-Location -LiteralPath $projectRoot
 
 function Fail([string]$message) {
     throw "构建失败：$message"
@@ -144,11 +145,85 @@ if (Get-ChildItem -LiteralPath $resRoot -Recurse -File -Filter "ic_launcher_fore
         Select-Object -First 1) {
     Fail "图标守卫失败：存在矢量 ic_launcher_foreground.xml，定稿要求位图前景"
 }
-$iconPngs = @(Get-ChildItem -LiteralPath $resRoot -Recurse -File -Filter "ic_launcher*.png")
-if ($iconPngs.Count -ne 15) {
-    Fail "图标守卫失败：期望 15 个 ic_launcher PNG，实际 $($iconPngs.Count) 个"
+$requiredIcons = @("drawable-nodpi\ic_launcher_monochrome.png")
+foreach ($folder in "mipmap", "mipmap-night") {
+    $requiredIcons += "$folder\ic_launcher.xml", "$folder\ic_launcher_round.xml"
+}
+foreach ($density in "mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi") {
+    foreach ($variant in "_foreground", "_foreground_night") {
+        $requiredIcons += "mipmap-$density\ic_launcher$variant.png"
+    }
+}
+foreach ($icon in $requiredIcons) {
+    $iconFile = Get-Item -LiteralPath (Join-Path $resRoot $icon) -ErrorAction SilentlyContinue
+    if (-not $iconFile -or $iconFile.PSIsContainer -or $iconFile.Length -eq 0) {
+        Fail "缺少图标或图标为空 $icon"
+    }
 }
 
+$wrapper = Join-Path $projectRoot "gradlew.bat"
+if (Test-Path -LiteralPath $wrapper -PathType Leaf) {
+    if ($SkipTests -and $SkipBuild) {
+        Write-Step "版本与图标检查通过，已跳过自测和构建"
+        return
+    }
+    $variantName = if ($DebugApk) { "debug" } else { "release" }
+    $tasks = @("--no-daemon", "--max-workers=2", "--console=plain")
+    if ($Offline) { $tasks += "--offline" }
+    if (-not $SkipTests) { $tasks += ":app:runJvmTests" }
+    if (-not $SkipBuild) {
+        $tasks += if ($DebugApk) { ":app:assembleDebug" } else { ":app:assembleRelease" }
+    }
+    $originalHome = $env:ANDROID_HOME
+    $originalRoot = $env:ANDROID_SDK_ROOT
+    $verifiedTests = $false
+    Push-Location -LiteralPath $projectRoot
+    try {
+        $env:ANDROID_HOME = $SdkRoot
+        $env:ANDROID_SDK_ROOT = $SdkRoot
+        & $wrapper @tasks | ForEach-Object {
+            if ($_ -match '^JVM self-tests: (\d+)/(\d+) passed\b') {
+                $verifiedTests = [int]$Matches[1] -gt 0 -and $Matches[1] -eq $Matches[2]
+            }
+            Write-Host $_
+        }
+        if ($LASTEXITCODE -ne 0) { Fail "Gradle 任务失败，退出码 $LASTEXITCODE" }
+        if (-not $SkipTests -and -not $verifiedTests) { Fail "未确认 JVM 自测实际执行并全部通过" }
+        if ($SkipBuild) { return }
+
+        $relativeApk = "app\build\outputs\apk\$variantName\app-$variantName.apk"
+        $builtApk = Join-Path $projectRoot $relativeApk
+        if (-not (Test-Path -LiteralPath $builtApk -PathType Leaf)) { Fail "未生成 $builtApk" }
+        & (Join-Path $buildTools.FullName "apksigner.bat") verify $builtApk
+        if ($LASTEXITCODE -ne 0) { Fail "APK 签名校验失败" }
+        $badging = & (Join-Path $buildTools.FullName "aapt.exe") dump badging $relativeApk
+        if ($LASTEXITCODE -ne 0) { Fail "APK 元数据校验失败" }
+        $packageLine = $badging | Where-Object { $_ -like "package:*" } | Select-Object -First 1
+        if (-not $packageLine -or -not $packageLine.Contains("name='$applicationId'") -or
+                -not $packageLine.Contains("versionCode='$gradleVersionCode'") -or
+                -not $packageLine.Contains("versionName='$gradleVersionName'")) {
+            Fail "APK 包名或版本与工程配置不一致"
+        }
+        Write-Host $packageLine -ForegroundColor Green
+        if (-not $DebugApk) {
+            $targetApk = Join-Path $projectRoot "TaotaoReading.apk"
+            Copy-Item -LiteralPath $builtApk -Destination $targetApk -Force
+            $builtApk = $targetApk
+        }
+        Write-Step "构建成功 $builtApk"
+    } finally {
+        $env:ANDROID_HOME = $originalHome
+        $env:ANDROID_SDK_ROOT = $originalRoot
+        Pop-Location
+    }
+    return
+}
+
+if ($DebugApk -or $Offline -or $compileSdkText -match "androidx\.media3:") {
+    Fail "当前构建需要仓库内的 gradlew.bat，请恢复 Gradle Wrapper"
+}
+
+Set-Location -LiteralPath $projectRoot
 $cacheDir = Join-Path $projectRoot ".build\cache"
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 $dependencies = @(

@@ -8,6 +8,8 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 
 public class LiquidGlassView extends View {
+    private final int[] myLoc = new int[2];
+    private final int[] srcLoc = new int[2];
 
     private View backdropSource;
 
@@ -145,7 +147,6 @@ public class LiquidGlassView extends View {
         if (!clipPath.isEmpty()) {
             canvas.clipPath(clipPath);
         }
-        int[] myLoc = new int[2];
         getLocationInWindow(myLoc);
         if (backdropBitmap != null) {
 
@@ -159,7 +160,6 @@ public class LiquidGlassView extends View {
             canvas.restoreToCount(save);
             return;
         }
-        int[] srcLoc = new int[2];
         source.getLocationInWindow(srcLoc);
         canvas.translate(srcLoc[0] - myLoc[0], srcLoc[1] - myLoc[1]);
         source.draw(canvas);

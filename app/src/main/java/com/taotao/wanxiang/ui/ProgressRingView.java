@@ -10,11 +10,16 @@ import com.taotao.wanxiang.util.Dimen;
 
 public class ProgressRingView extends View {
 
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arcRect = new RectF();
     private float ratio;
     private float strokePx;
+
+    public ProgressRingView(Context ctx) {
+        this(ctx, 3f);
+    }
 
     public ProgressRingView(Context ctx, float strokeDp) {
         super(ctx);
@@ -45,7 +50,6 @@ public class ProgressRingView extends View {
         super.onDraw(canvas);
         float inset = strokePx / 2f + 1f;
         arcRect.set(inset, inset, getWidth() - inset, getHeight() - inset);
-        Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         fillPaint.setStyle(Paint.Style.FILL);
         fillPaint.setColor(android.graphics.Color.argb(Design.dark ? 0x22 : 0x18,
                 android.graphics.Color.red(Design.accent),

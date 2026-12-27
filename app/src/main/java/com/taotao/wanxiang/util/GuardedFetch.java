@@ -12,70 +12,101 @@ import java.util.Map;
 
 public final class GuardedFetch {
 
+    private static final ThreadLocal<RequestScope> current = new ThreadLocal<>();
+
+    public static final class RequestScope {
+        private volatile boolean cancelled;
+        private volatile HttpURLConnection active;
+
+        public void run(Runnable task) {
+            current.set(this);
+            try {
+                if (!cancelled) task.run();
+            } finally {
+                active = null;
+                current.remove();
+            }
+        }
+
+        public void cancel(java.util.concurrent.Executor cleanup) {
+            cancelled = true;
+            HttpURLConnection connection = active;
+            if (connection != null) cleanup.execute(connection::disconnect);
+        }
+    }
+
+    private static void register(HttpURLConnection connection) throws java.io.InterruptedIOException {
+        RequestScope scope = current.get();
+        if (scope != null) {
+            scope.active = connection;
+            if (scope.cancelled) throw new java.io.InterruptedIOException("请求已取消");
+        }
+    }
+
     private GuardedFetch() {
     }
 
     public static byte[] fetch(String url, Map<String, String> optionHeaders,
-                               boolean httpsOnly, boolean relaxSsl,
+                               boolean httpsOnly,
                                int maxBytes) throws Exception {
-        return fetch(url, optionHeaders, httpsOnly, relaxSsl, maxBytes, 10000, 12000);
+        return fetch(url, optionHeaders, httpsOnly, maxBytes, 10000, 12000);
     }
 
     public static byte[] fetch(String url, Map<String, String> optionHeaders,
-                               boolean httpsOnly, boolean relaxSsl,
+                               boolean httpsOnly,
                                int maxBytes, int connectMs, int readMs) throws Exception {
-        return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+        return fetchInternal(url, optionHeaders, httpsOnly, maxBytes,
                 connectMs, readMs, false, null);
     }
 
     public static byte[] fetch(String url, Map<String, String> optionHeaders,
-                               boolean httpsOnly, boolean relaxSsl,
+                               boolean httpsOnly,
                                int maxBytes, int connectMs, int readMs,
                                java.util.function.Predicate<String> hostAllowed)
             throws Exception {
-        return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+        return fetchInternal(url, optionHeaders, httpsOnly, maxBytes,
                 connectMs, readMs, false, hostAllowed);
     }
 
     public static byte[] fetchHead(String url, Map<String, String> optionHeaders,
-                                   boolean httpsOnly, boolean relaxSsl,
+                                   boolean httpsOnly,
                                    int maxBytes, int connectMs, int readMs) throws Exception {
-        return fetchInternal(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+        return fetchInternal(url, optionHeaders, httpsOnly, maxBytes,
                 connectMs, readMs, true, null);
     }
 
     public static Result fetchResult(String url, Map<String, String> optionHeaders,
-                                     boolean httpsOnly, boolean relaxSsl,
+                                     boolean httpsOnly,
                                      int maxBytes) throws Exception {
-        return fetchResult(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+        return fetchResult(url, optionHeaders, httpsOnly, maxBytes,
                 10000, 12000, null);
     }
 
     public static Result fetchResult(String url, Map<String, String> optionHeaders,
-                                     boolean httpsOnly, boolean relaxSsl,
+                                     boolean httpsOnly,
                                      int maxBytes, int connectMs, int readMs)
             throws Exception {
-        return fetchResult(url, optionHeaders, httpsOnly, relaxSsl, maxBytes,
+        return fetchResult(url, optionHeaders, httpsOnly, maxBytes,
                 connectMs, readMs, null);
     }
 
     public static Result fetchResult(String url, Map<String, String> optionHeaders,
-                                     boolean httpsOnly, boolean relaxSsl,
+                                     boolean httpsOnly,
                                      int maxBytes, int connectMs, int readMs,
                                      java.util.function.Predicate<String> hostAllowed)
             throws Exception {
-        return fetchInternalResult(url, optionHeaders, httpsOnly, relaxSsl,
+        return fetchInternalResult(url, optionHeaders, httpsOnly,
                 maxBytes, connectMs, readMs, false, hostAllowed);
     }
 
     private static byte[] fetchInternal(String url, Map<String, String> optionHeaders,
-                                        boolean httpsOnly, boolean relaxSsl,
+                                        boolean httpsOnly,
                                         int maxBytes, int connectMs, int readMs,
                                         boolean headOnly,
                                         java.util.function.Predicate<String> hostAllowed)
             throws Exception {
         Result result = fetchInternalResult(url, optionHeaders, httpsOnly,
-                relaxSsl, maxBytes, connectMs, readMs, headOnly, hostAllowed);
+                maxBytes, connectMs, readMs, headOnly, hostAllowed);
         if (result.status / 100 != 2) {
             return null;
         }
@@ -87,7 +118,7 @@ public final class GuardedFetch {
 
     private static Result fetchInternalResult(String url,
                                               Map<String, String> optionHeaders,
-                                              boolean httpsOnly, boolean relaxSsl,
+                                              boolean httpsOnly,
                                               int maxBytes, int connectMs,
                                               int readMs, boolean headOnly,
                                               java.util.function.Predicate<String> hostAllowed)
@@ -113,9 +144,7 @@ public final class GuardedFetch {
             try {
                 conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(curUrl))
                         .openConnection();
-                if (relaxSsl) {
-                    Http.relaxSsl(conn);
-                }
+                register(conn);
                 conn.setConnectTimeout(connectMs);
                 conn.setReadTimeout(readMs);
                 conn.setInstanceFollowRedirects(false);
@@ -252,6 +281,7 @@ public final class GuardedFetch {
             try {
                 conn = (HttpURLConnection) new URL(
                         Http.encodeUrlForRequest(curUrl)).openConnection();
+                register(conn);
                 conn.setConnectTimeout(connectMs);
                 conn.setReadTimeout(readMs);
                 conn.setInstanceFollowRedirects(false);
@@ -326,6 +356,7 @@ public final class GuardedFetch {
             try {
                 conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(curUrl))
                         .openConnection();
+                register(conn);
                 conn.setConnectTimeout(connectMs);
                 conn.setReadTimeout(readMs);
                 conn.setInstanceFollowRedirects(false);

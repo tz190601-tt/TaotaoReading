@@ -5,7 +5,9 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteStatement;
 
+import com.taotao.wanxiang.data.BackupStore;
 import com.taotao.wanxiang.data.DbHelper;
 
 import java.util.ArrayList;
@@ -16,6 +18,12 @@ public class MusicDao {
     private final DbHelper helper;
     private final Context context;
     private QueueSnapshot savedQueue;
+    private static final java.util.concurrent.atomic.AtomicLong catalogVersion =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    static long catalogVersion() {
+        return catalogVersion.get();
+    }
 
     public MusicDao(Context context) {
         this.context = context.getApplicationContext();
@@ -33,6 +41,7 @@ public class MusicDao {
     }
 
     public static final class QueueSnapshot {
+        private List<Long> savedOrder;
         public final List<Long> entryIds = new ArrayList<>();
         public final List<Long> trackIds = new ArrayList<>();
         public long currentEntryId = -1;
@@ -42,33 +51,8 @@ public class MusicDao {
     }
 
     public long upsertTrack(MusicTrack t) {
-        SQLiteDatabase db = db();
-        long existing = -1;
-        Cursor c = db.rawQuery("SELECT id, liked_at, last_played_at, add_time, lyrics_uri"
-                + " FROM music_tracks WHERE source_key=?", new String[]{t.sourceKey});
-        try {
-            if (c.moveToFirst()) {
-                existing = c.getLong(0);
-                if (t.likedAt == 0) t.likedAt = c.getLong(1);
-                if (t.lastPlayedAt == 0) t.lastPlayedAt = c.getLong(2);
-                if (t.addTime == 0) t.addTime = c.getLong(3);
-                if ((t.lyricsUri == null || t.lyricsUri.isEmpty())
-                        && c.getString(4) != null) t.lyricsUri = c.getString(4);
-            }
-        } finally {
-            c.close();
-        }
-        if (t.addTime == 0) t.addTime = System.currentTimeMillis();
-        ContentValues v = trackValues(t);
-        if (existing > 0) {
-            db.update("music_tracks", v, "id=?", new String[]{String.valueOf(existing)});
-            t.id = existing;
-            rememberKind(t);
-            return existing;
-        }
-        long id = db.insert("music_tracks", null, v);
-        t.id = id;
-        rememberKind(t);
+        long id = upsertTrackInTx(db(), t);
+        if (id > 0) catalogVersion.incrementAndGet();
         return id;
     }
 
@@ -84,6 +68,35 @@ public class MusicDao {
         } finally {
             db.endTransaction();
         }
+        if (count > 0) catalogVersion.incrementAndGet();
+        return count;
+    }
+
+    int updateRescannedTracks(List<MusicTrack> tracks) {
+        SQLiteDatabase db = db();
+        int count = 0;
+        db.beginTransaction();
+        try {
+            for (MusicTrack track : tracks) {
+                if (track.id <= 0 || track.isOnline()) continue;
+                ContentValues values = new ContentValues();
+                values.put("title", track.title);
+                values.put("artist", track.artist);
+                values.put("album", track.album);
+                values.put("duration_ms", track.durationMs);
+                values.put("available", track.available ? 1 : 0);
+                values.put("rg_present", track.rgPresent ? 1 : 0);
+                values.put("rg_gain_db", track.rgGainDb);
+                values.put("rg_peak", track.rgPeak);
+                count += db.update("music_tracks", values, "id=? AND source_key=? AND uri=? AND kind=?",
+                        new String[]{String.valueOf(track.id), track.sourceKey, track.uri,
+                                String.valueOf(MusicTrack.KIND_LOCAL)});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        if (count > 0) catalogVersion.incrementAndGet();
         return count;
     }
 
@@ -150,45 +163,54 @@ public class MusicDao {
         else prefs.edit().putString(key, track.playKind).apply();
     }
 
-    private MusicTrack readTrack(Cursor c) {
+    private static final String COVER_FIELDS = "t.id,t.kind,t.source_key,t.source_id,t.uri,"
+            + "t.cover_url,t.artist,t.album";
+    private static final String TRACK_FIELDS = COVER_FIELDS
+            + ",t.track_id,t.title,t.duration_ms,t.play_url,t.lyrics_url,t.lyrics_uri,"
+            + "t.liked_at,t.last_played_at,t.add_time,t.available,t.rg_present,t.rg_gain_db,"
+            + "t.rg_peak,t.play_count,t.lyric_offset_ms";
+    private static final String SELECT_TRACKS = "SELECT " + TRACK_FIELDS + " FROM music_tracks t";
+
+    private static MusicTrack readCover(Cursor c, int offset) {
         MusicTrack t = new MusicTrack();
-        t.id = c.getLong(c.getColumnIndexOrThrow("id"));
-        t.kind = c.getInt(c.getColumnIndexOrThrow("kind"));
-        t.sourceKey = str(c, "source_key");
+        t.id = c.getLong(offset);
+        t.kind = c.getInt(offset + 1);
+        t.sourceKey = str(c, offset + 2);
+        t.sourceId = str(c, offset + 3);
+        t.uri = str(c, offset + 4);
+        t.coverUrl = str(c, offset + 5);
+        t.artist = str(c, offset + 6);
+        t.album = str(c, offset + 7);
+        return t;
+    }
+
+    private MusicTrack readTrack(Cursor c) {
+        MusicTrack t = readCover(c, 0);
         if (t.isOnline()) {
             t.playKind = context.getSharedPreferences("music_availability", 0)
                     .getString(t.id + ":" + t.sourceKey.hashCode(), "");
         }
-        t.sourceId = str(c, "source_id");
-        t.trackId = str(c, "track_id");
-        t.uri = str(c, "uri");
-        t.title = str(c, "title");
-        t.artist = str(c, "artist");
-        t.album = str(c, "album");
-        t.durationMs = c.getLong(c.getColumnIndexOrThrow("duration_ms"));
-        t.coverUrl = str(c, "cover_url");
-        t.playUrl = str(c, "play_url");
-        t.lyricsUrl = str(c, "lyrics_url");
-        t.lyricsUri = str(c, "lyrics_uri");
-        t.likedAt = c.getLong(c.getColumnIndexOrThrow("liked_at"));
-        t.lastPlayedAt = c.getLong(c.getColumnIndexOrThrow("last_played_at"));
-        t.addTime = c.getLong(c.getColumnIndexOrThrow("add_time"));
-        t.available = c.getInt(c.getColumnIndexOrThrow("available")) != 0;
-        int rgIdx = c.getColumnIndex("rg_present");
-        if (rgIdx >= 0) {
-            t.rgPresent = c.getInt(rgIdx) != 0;
-            t.rgGainDb = c.getDouble(c.getColumnIndexOrThrow("rg_gain_db"));
-            t.rgPeak = c.getDouble(c.getColumnIndexOrThrow("rg_peak"));
-        }
-        int countIdx = c.getColumnIndex("play_count");
-        if (countIdx >= 0) {
-            t.playCount = c.getInt(countIdx);
-        }
-        int offsetIdx = c.getColumnIndex("lyric_offset_ms");
-        if (offsetIdx >= 0) {
-            t.lyricOffsetMs = LyricOffset.clampMs(c.getInt(offsetIdx));
-        }
+        t.trackId = str(c, 8);
+        t.title = str(c, 9);
+        t.durationMs = c.getLong(10);
+        t.playUrl = str(c, 11);
+        t.lyricsUrl = str(c, 12);
+        t.lyricsUri = str(c, 13);
+        t.likedAt = c.getLong(14);
+        t.lastPlayedAt = c.getLong(15);
+        t.addTime = c.getLong(16);
+        t.available = c.getInt(17) != 0;
+        t.rgPresent = c.getInt(18) != 0;
+        t.rgGainDb = c.getDouble(19);
+        t.rgPeak = c.getDouble(20);
+        t.playCount = c.getInt(21);
+        t.lyricOffsetMs = LyricOffset.clampMs(c.getInt(22));
         return t;
+    }
+
+    private static String str(Cursor c, int index) {
+        String s = c.getString(index);
+        return s == null ? "" : s;
     }
 
     private static String str(Cursor c, String column) {
@@ -198,7 +220,7 @@ public class MusicDao {
 
     public List<MusicTrack> listTracks() {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT * FROM music_tracks"
+        Cursor c = db().rawQuery(SELECT_TRACKS
                 + " ORDER BY title COLLATE NOCASE, artist COLLATE NOCASE", null);
         try {
             while (c.moveToNext()) out.add(readTrack(c));
@@ -208,10 +230,31 @@ public class MusicDao {
         return out;
     }
 
+    public boolean hasTracks() {
+        return DatabaseUtils.longForQuery(db(), "SELECT EXISTS(SELECT 1 FROM music_tracks)", null) != 0;
+    }
+
+    public long resumePosition(long trackId) {
+        try (Cursor c = db().rawQuery("SELECT s.position_ms FROM music_playback_state s"
+                + " JOIN music_queue q ON q.entry_id=s.current_entry_id WHERE s.id=1 AND q.track_id=?",
+                new String[]{String.valueOf(trackId)})) {
+            return c.moveToFirst() ? c.getLong(0) : 0;
+        }
+    }
+
     public List<MusicTrack> listLiked() {
+        return listLiked(0);
+    }
+
+    public List<MusicTrack> homeFavorites() {
+        return listLiked(50);
+    }
+
+    private List<MusicTrack> listLiked(int limit) {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT * FROM music_tracks WHERE liked_at>0"
-                + " ORDER BY liked_at DESC", null);
+        String order = limit > 0 ? " ORDER BY MAX(liked_at, last_played_at) DESC, liked_at DESC LIMIT " + limit
+                : " ORDER BY liked_at DESC";
+        Cursor c = db().rawQuery(SELECT_TRACKS + " WHERE liked_at>0" + order, null);
         try {
             while (c.moveToNext()) out.add(readTrack(c));
         } finally {
@@ -222,7 +265,7 @@ public class MusicDao {
 
     public List<MusicTrack> listRecentPlayed(int limit) {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT * FROM music_tracks WHERE last_played_at>0"
+        Cursor c = db().rawQuery(SELECT_TRACKS + " WHERE last_played_at>0"
                 + " ORDER BY last_played_at DESC LIMIT ?",
                 new String[]{String.valueOf(limit)});
         try {
@@ -240,7 +283,7 @@ public class MusicDao {
     }
 
     public MusicTrack trackById(long id) {
-        Cursor c = db().rawQuery("SELECT * FROM music_tracks WHERE id=?",
+        Cursor c = db().rawQuery(SELECT_TRACKS + " WHERE id=?",
                 new String[]{String.valueOf(id)});
         try {
             return c.moveToFirst() ? readTrack(c) : null;
@@ -249,11 +292,29 @@ public class MusicDao {
         }
     }
 
+    java.util.Map<Long, MusicTrack> trackMap(List<Long> ids) {
+        java.util.Map<Long, MusicTrack> found = new java.util.HashMap<>();
+        List<Long> unique = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        for (int offset = 0; offset < unique.size(); offset += 500) {
+            String[] args = new String[Math.min(500, unique.size() - offset)];
+            for (int i = 0; i < args.length; i++) args[i] = String.valueOf(unique.get(offset + i));
+            String slots = String.join(",", java.util.Collections.nCopies(args.length, "?"));
+            try (Cursor c = db().rawQuery(SELECT_TRACKS + " WHERE id IN (" + slots + ")", args)) {
+                while (c.moveToNext()) {
+                    MusicTrack track = readTrack(c);
+                    found.put(track.id, track);
+                }
+            }
+        }
+        return found;
+    }
+
     public List<MusicTrack> tracksByIds(List<Long> ids) {
+        java.util.Map<Long, MusicTrack> found = trackMap(ids);
         List<MusicTrack> out = new ArrayList<>();
         for (Long id : ids) {
-            MusicTrack t = trackById(id);
-            if (t != null) out.add(t);
+            MusicTrack track = found.get(id);
+            if (track != null) out.add(track);
         }
         return out;
     }
@@ -272,7 +333,7 @@ public class MusicDao {
 
     public List<MusicTrack> listMostPlayed(int limit) {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT * FROM music_tracks"
+        Cursor c = db().rawQuery(SELECT_TRACKS
                         + " WHERE play_count>0"
                         + " ORDER BY play_count DESC, last_played_at DESC"
                         + " LIMIT ?",
@@ -304,18 +365,76 @@ public class MusicDao {
         db().update("music_tracks", v, "id=?", new String[]{String.valueOf(trackId)});
     }
 
+    static final class RemovedTrack {
+        final long id;
+        final QueueSnapshot before;
+        final BackupStore.Snapshot data;
+
+        RemovedTrack(long id, QueueSnapshot before, BackupStore.Snapshot data) {
+            this.id = id;
+            this.before = before;
+            this.data = data;
+        }
+    }
+
     public boolean removeTrack(long trackId) {
+        return removeTrack(trackId, false) != null;
+    }
+
+    synchronized RemovedTrack removeTrack(long trackId, boolean undoable) {
         SQLiteDatabase db = db();
         db.beginTransaction();
         try {
-            db.delete("music_playlist_items", "track_id=?",
-                    new String[]{String.valueOf(trackId)});
-            db.delete("music_queue", "track_id=?",
-                    new String[]{String.valueOf(trackId)});
-            int n = db.delete("music_tracks", "id=?",
-                    new String[]{String.valueOf(trackId)});
+            String[] args = {String.valueOf(trackId)};
+            BackupStore.Snapshot data = null;
+            if (undoable) {
+                data = BackupStore.snapshot(context, "music_tracks", "id=?", args);
+                BackupStore.snapshotInto(context, data, "music_playlist_items", "track_id=?", args);
+            }
+            QueueSnapshot before = loadQueue();
+            if (db.delete("music_tracks", "id=?", args) != 1) return null;
+            db.delete("music_playlist_items", "track_id=?", args);
+            if (db.delete("music_queue", "track_id=?", args) > 0) {
+                MusicLogic.QueueState queue = queueState(before);
+                boolean removedCurrent = queue.removeTrack(trackId);
+                long selected = queue.currentIndex < 0 ? -1 : queue.entryIds.get(queue.currentIndex);
+                db.execSQL("UPDATE music_playback_state SET generation=generation+1,"
+                        + "current_entry_id=?,position_ms=?,update_time=? WHERE id=1",
+                        new Object[]{selected, removedCurrent ? 0 : before.positionMs,
+                                System.currentTimeMillis()});
+                savedQueue = null;
+            }
             db.setTransactionSuccessful();
-            return n > 0;
+            return new RemovedTrack(trackId, before, data);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private static MusicLogic.QueueState queueState(QueueSnapshot snap) {
+        MusicLogic.QueueState queue = new MusicLogic.QueueState();
+        queue.setQueue(snap.entryIds, snap.trackIds, snap.entryIds.indexOf(snap.currentEntryId));
+        return queue;
+    }
+
+    synchronized boolean restoreTrack(RemovedTrack removed) {
+        SQLiteDatabase db = db();
+        db.beginTransaction();
+        try {
+            if (!BackupStore.restore(context, removed.data)) return false;
+            QueueSnapshot current = loadQueue();
+            MusicLogic.QueueState queue = queueState(current);
+            if (!queue.restoreTrack(removed.id, removed.before.trackIds).isEmpty()) {
+                int index = queue.currentIndex;
+                long position = current.positionMs;
+                if (current.trackIds.isEmpty()) {
+                    index = removed.before.entryIds.indexOf(removed.before.currentEntryId);
+                    position = removed.before.positionMs;
+                }
+                saveQueue(queue.trackIds, index, position, current.mode);
+            }
+            db.setTransactionSuccessful();
+            return true;
         } finally {
             db.endTransaction();
         }
@@ -369,7 +488,7 @@ public class MusicDao {
 
     public List<MusicTrack> playlistTracks(long playlistId) {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT t.* FROM music_playlist_items i"
+        Cursor c = db().rawQuery("SELECT " + TRACK_FIELDS + " FROM music_playlist_items i"
                 + " JOIN music_tracks t ON t.id=i.track_id"
                 + " WHERE i.playlist_id=? ORDER BY i.sort_order, i.track_id",
                 new String[]{String.valueOf(playlistId)});
@@ -383,7 +502,7 @@ public class MusicDao {
 
     public List<MusicTrack> playlistCoverTracks(long playlistId, int limit) {
         List<MusicTrack> out = new ArrayList<>();
-        Cursor c = db().rawQuery("SELECT t.* FROM music_playlist_items i"
+        Cursor c = db().rawQuery("SELECT " + TRACK_FIELDS + " FROM music_playlist_items i"
                 + " JOIN music_tracks t ON t.id=i.track_id"
                 + " WHERE i.playlist_id=? ORDER BY i.sort_order, i.track_id"
                 + " LIMIT ?",
@@ -399,28 +518,31 @@ public class MusicDao {
 
     public java.util.Map<Long, List<MusicTrack>> playlistCoverTracksAll(
             int limitPer) {
-        List<Long> playlistIds = new ArrayList<>();
-        List<MusicTrack> tracks = new ArrayList<>();
+        return playlistCovers(listPlaylists(), limitPer);
+    }
+
+    public java.util.Map<Long, List<MusicTrack>> playlistCovers(List<Playlist> lists, int limitPer) {
         int limit = Math.max(1, Math.min(24, limitPer));
-        Cursor c = db().rawQuery("SELECT i.playlist_id, t.*"
-                + " FROM music_playlist_items i"
-                + " JOIN music_tracks t ON t.id=i.track_id"
-                + " WHERE (SELECT COUNT(*) FROM music_playlist_items i2"
-                + " WHERE i2.playlist_id=i.playlist_id"
-                + " AND (i2.sort_order<i.sort_order"
-                + " OR (i2.sort_order=i.sort_order"
-                + " AND i2.track_id<i.track_id))) < " + limit
-                + " ORDER BY i.playlist_id, i.sort_order, i.track_id", null);
-        try {
-            int pidIndex = c.getColumnIndex("playlist_id");
-            while (c.moveToNext()) {
-                playlistIds.add(pidIndex >= 0 ? c.getLong(pidIndex) : 0L);
-                tracks.add(readTrack(c));
+        java.util.Map<Long, List<MusicTrack>> out = new java.util.LinkedHashMap<>();
+        for (int start = 0; start < lists.size(); start += 32) {
+            String[] args = new String[Math.min(32, lists.size() - start)];
+            StringBuilder sql = new StringBuilder();
+            for (int i = 0; i < args.length; i++) {
+                args[i] = String.valueOf(lists.get(start + i).id);
+                if (i != 0) sql.append(" UNION ALL ");
+                sql.append("SELECT * FROM (SELECT i.playlist_id, i.sort_order AS item_order, " + COVER_FIELDS
+                        + " FROM music_playlist_items i JOIN music_tracks t ON t.id=i.track_id"
+                        + " WHERE i.playlist_id=? ORDER BY i.sort_order,i.track_id LIMIT ")
+                        .append(limit).append(')');
             }
-        } finally {
-            c.close();
+            sql.append(" ORDER BY playlist_id,item_order,id");
+            try (Cursor c = db().rawQuery(sql.toString(), args)) {
+                while (c.moveToNext()) {
+                    out.computeIfAbsent(c.getLong(0), key -> new ArrayList<>()).add(readCover(c, 2));
+                }
+            }
         }
-        return MusicLogic.groupPlaylistCovers(playlistIds, tracks, limitPer);
+        return out;
     }
 
     public void addToPlaylist(long playlistId, long trackId) {
@@ -544,16 +666,27 @@ public class MusicDao {
                     "SELECT COALESCE((SELECT generation FROM music_playback_state WHERE id=1),0)",
                     null);
             if (order == null || generation != order.generation
-                    || !order.trackIds.equals(trackIds)) {
+                    || (order.savedOrder != trackIds && !order.trackIds.equals(trackIds))) {
                 order = new QueueSnapshot();
                 db.delete("music_queue", null, null);
-                for (int i = 0; i < trackIds.size(); i++) {
-                    ContentValues v = new ContentValues();
-                    v.put("track_id", trackIds.get(i));
-                    v.put("sort_order", i);
-                    order.entryIds.add(db.insertOrThrow("music_queue", null, v));
-                    order.trackIds.add(trackIds.get(i));
+                int selected = -1;
+                try (SQLiteStatement insert = db.compileStatement(
+                        "INSERT INTO music_queue(track_id,sort_order)"
+                                + " SELECT id,? FROM music_tracks WHERE id=?")) {
+                    for (int i = 0; i < trackIds.size(); i++) {
+                        insert.bindLong(1, order.trackIds.size());
+                        insert.bindLong(2, trackIds.get(i));
+                        long entry = insert.executeInsert();
+                        if (i == currentIndex) {
+                            selected = order.trackIds.size();
+                            if (entry < 0) positionMs = 0;
+                        }
+                        if (entry < 0) continue;
+                        order.entryIds.add(entry);
+                        order.trackIds.add(trackIds.get(i));
+                    }
                 }
+                currentIndex = Math.min(selected, order.entryIds.size() - 1);
             }
             long currentEntryId = currentIndex >= 0 && currentIndex < order.entryIds.size()
                     ? order.entryIds.get(currentIndex) : -1;
@@ -571,6 +704,8 @@ public class MusicDao {
         } finally {
             db.endTransaction();
         }
+        order.savedOrder = trackIds instanceof QueueRevision.Snapshot && order.trackIds.size() == trackIds.size()
+                ? trackIds : null;
         order.generation = generation + 1;
         savedQueue = order;
     }
@@ -580,8 +715,8 @@ public class MusicDao {
         SQLiteDatabase db = db();
         db.beginTransaction();
         try {
-            Cursor c = db.rawQuery("SELECT entry_id, track_id FROM music_queue"
-                    + " ORDER BY sort_order, entry_id", null);
+            Cursor c = db.rawQuery("SELECT q.entry_id, q.track_id FROM music_queue q"
+                    + " JOIN music_tracks t ON t.id=q.track_id ORDER BY q.sort_order,q.entry_id", null);
             try {
                 while (c.moveToNext()) {
                     snap.entryIds.add(c.getLong(0));

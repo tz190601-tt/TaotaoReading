@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.ui;
 
+import com.taotao.wanxiang.R;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -1046,7 +1047,8 @@ public class DiscoverPage extends PageView {
 
         final int token = ++searchToken;
         statusText.setVisibility(VISIBLE);
-        statusText.setText("正在读取「" + source.bookSourceName + "」的分类…");
+        statusText.setText(statusText.getContext().getString(R.string.category_reading,
+                source.bookSourceName));
         App.io().execute(() -> {
             List<SourceEngine.ExploreKind> kinds;
             try {
@@ -1128,7 +1130,8 @@ public class DiscoverPage extends PageView {
         final SourceEngine.ExploreKind kind = exploreKind;
         progress.setVisibility(VISIBLE);
         statusText.setVisibility(VISIBLE);
-        statusText.setText("正在加载「" + kind.title + "」第 " + page + " 页…");
+        statusText.setText(statusText.getContext().getString(R.string.category_loading,
+                kind.title, page));
         App.io().execute(() -> {
             List<SearchBook> found = null;
             String error = null;
@@ -1145,7 +1148,8 @@ public class DiscoverPage extends PageView {
                 exploreLoading = false;
                 progress.setVisibility(GONE);
                 if (err != null) {
-                    statusText.setText("加载失败：" + err);
+                    statusText.setText(statusText.getContext().getString(R.string.category_failure,
+                            err));
                     return;
                 }
                 if (f == null || f.isEmpty()) {
@@ -1161,15 +1165,15 @@ public class DiscoverPage extends PageView {
                 if (!fingerprint.isEmpty()
                         && fingerprint.equals(lastExploreFingerprint)) {
                     exploreEnded = true;
-                    statusText.setText("已加载全部 " + results.size() + " 本");
+                    statusText.setText("已加载全部");
                     return;
                 }
                 lastExploreFingerprint = fingerprint;
                 int added = addUniqueResults(f);
                 if (added > 0) notifyResultsChanged();
                 explorePage = page;
-                statusText.setText(src.bookSourceName + " · " + kind.title
-                        + " — 已加载 " + results.size() + " 本");
+                statusText.setText(statusText.getContext().getString(R.string.category_loaded,
+                        src.bookSourceName, kind.title, results.size()));
             });
         });
     }
@@ -1193,7 +1197,8 @@ public class DiscoverPage extends PageView {
         if (resultList != null) resultList.setSelection(0);
         progress.setVisibility(VISIBLE);
         statusText.setVisibility(VISIBLE);
-        statusText.setText("正在聚合「" + category.displayName() + "」…");
+        statusText.setText(statusText.getContext().getString(R.string.aggregate_loading,
+                category.displayName()));
         List<String> urls = new ArrayList<>();
         for (ExploreCategories.Entry e : category.entries) {
             urls.add(e.source.bookSourceUrl);
@@ -1227,8 +1232,8 @@ public class DiscoverPage extends PageView {
         final int token = searchToken;
         final ExploreCategories.Category category = aggCategory;
         progress.setVisibility(VISIBLE);
-        statusText.setText("正在聚合「" + category.displayName() + "」· 0/"
-                + aggRoundTotal + " 源…");
+        statusText.setText(statusText.getContext().getString(R.string.aggregate_start,
+                category.displayName(), aggRoundTotal));
         final Semaphore gate = new Semaphore(AGG_CONCURRENCY);
         for (int idx : indices) {
             final int entryIndex = idx;
@@ -1284,9 +1289,8 @@ public class DiscoverPage extends PageView {
                     if (aggRoundDone >= aggRoundTotal) {
                         finishAggregateRound();
                     } else {
-                        statusText.setText(category.displayName() + " · 已聚合 "
-                                + aggRoundDone + "/" + aggRoundTotal + " 源 · "
-                                + results.size() + " 本");
+                        statusText.setText(statusText.getContext().getString(R.string.aggregate_progress,
+                                category.displayName(), aggRoundDone, aggRoundTotal, results.size()));
                     }
                 });
             });
@@ -1418,8 +1422,10 @@ public class DiscoverPage extends PageView {
         clearResults();
         notifyResultsChanged();
         progress.setVisibility(VISIBLE);
-        statusText.setText("正在从 " + sources.size() + " 个书源搜索…"
-                + (skippedDead > 0 ? "（已跳过 " + skippedDead + " 个失效源）" : ""));
+        statusText.setText(statusText.getContext().getString(R.string.source_search,
+                sources.size(),
+                skippedDead > 0 ?
+                        statusText.getContext().getString(R.string.search_skipped, skippedDead) : ""));
         final AtomicInteger done = new AtomicInteger(0);
         final AtomicInteger failed = new AtomicInteger(0);
         final AtomicBoolean searchDone = new AtomicBoolean(false);
@@ -1485,7 +1491,8 @@ public class DiscoverPage extends PageView {
                                     Math.max(0, sources.size() - finished));
                         }
                     } else if (!searchDone.get()) {
-                        statusText.setText("已找到 " + results.size() + " 本，继续搜索中…");
+                        statusText.setText(statusText.getContext().getString(R.string.source_found,
+                                results.size()));
                     }
                 });
             });

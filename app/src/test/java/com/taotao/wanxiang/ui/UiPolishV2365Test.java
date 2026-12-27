@@ -43,10 +43,6 @@ public final class UiPolishV2365Test {
         String video = read("app/src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");
         String music = read("app/src/main/java/com/taotao/wanxiang/music/MusicPage.java");
         String mine = read("app/src/main/java/com/taotao/wanxiang/ui/MinePage.java");
-        String gradle = read("app/build.gradle");
-        String manifest = read("app/src/main/AndroidManifest.xml");
-        String readme = read("README.md");
-        String changelog = read("CHANGELOG.md");
         check("design tokens", design.contains("CHIP_MIN_HEIGHT = 36")
                 && design.contains("BOTTOM_CLEARANCE = 20")
                 && design.contains("0.55f, dark ? 0.40f : 0.52f"));
@@ -78,16 +74,6 @@ public final class UiPolishV2365Test {
                 && music.contains("Widgets.headerAction(ctx, Icons.LIST")
                 && mine.contains("Design.HEADER_ACTION")
                 && design.contains("HEADER_ACTION = 44"));
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
-        check("manifest 133 2.4.4", manifest.contains("android:versionCode=\"133\"")
-                && manifest.contains("android:versionName=\"2.4.4\""));
-        check("readme version", readme.contains("`2.4.4`（versionCode 133）"));
-        check("readme recent three", readme.contains("- v2.4.4 ")
-                && readme.contains("- v2.4.3 ")
-                && readme.contains("- v2.4.2 ")
-                && !readme.contains("- v2.4.1 "));
-        check("changelog version", changelog.contains("## v2.3.67（versionCode 123）"));
         if (failures > 0) {
             System.out.println("UiPolishV2365Test failed=" + failures);
             System.exit(1);

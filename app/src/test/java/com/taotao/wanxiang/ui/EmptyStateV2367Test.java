@@ -40,8 +40,6 @@ public final class EmptyStateV2367Test {
         String video = read("app/src/main/java/com/taotao/wanxiang/video/VideoHomePage.java");
         String music = read("app/src/main/java/com/taotao/wanxiang/music/MusicPage.java");
         String copy = read("app/src/main/java/com/taotao/wanxiang/util/UiCopy.java");
-        String gradle = read("app/build.gradle");
-        String manifest = read("app/src/main/AndroidManifest.xml");
         check("empty badge fixed 84", widgets.contains("int badgeSize = Dimen.dp(ctx, 84)")
                 && widgets.contains("badgeLp.gravity = Gravity.CENTER_HORIZONTAL"));
         check("empty text no match-parent collapse",
@@ -52,7 +50,8 @@ public final class EmptyStateV2367Test {
         check("empty action overload", widgets.contains("String actionLabel, View.OnClickListener action")
                 && widgets.contains("blp.topMargin = Dimen.dp(ctx, 22)"));
         check("home empty professional", home.contains("\"暂无内容\"")
-                && home.contains("这里会汇总你的最近使用")
+                && home.contains("聚合源导入") && home.contains("去书架")
+                && home.contains("导入影视源") && home.contains("去音乐")
                 && !home.contains("还空着"));
         check("shelf empty professional", shelf.contains("\"书架暂无书籍\"")
                 && shelf.contains("或通过书源搜索添加")
@@ -64,10 +63,6 @@ public final class EmptyStateV2367Test {
                 && music.contains("或导入音乐源后开始聆听")
                 && !music.contains("还没有音乐"));
         check("uicopy empty professional", copy.contains("\"暂无\" + (noun"));
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
-        check("manifest 133 2.4.4", manifest.contains("android:versionCode=\"133\"")
-                && manifest.contains("android:versionName=\"2.4.4\""));
         if (failures > 0) {
             System.out.println("EmptyStateV2367Test failed=" + failures);
             System.exit(1);

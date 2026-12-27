@@ -3,10 +3,13 @@ package com.taotao.wanxiang.data;
 import com.taotao.wanxiang.util.Json;
 
 import java.nio.charset.StandardCharsets;
+import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 
@@ -134,7 +137,7 @@ public final class BackupLogic {
     }
 
     public static String bookIdentity(Map<String, Object> row) {
-        String bookUrl = str(row, "book_url").trim();
+        String bookUrl = stripUrlCredentials(str(row, "book_url").trim());
         String localPath = str(row, "local_path").trim();
         String base;
         if (!bookUrl.isEmpty()) {
@@ -143,13 +146,13 @@ public final class BackupLogic {
             base = "local:" + localPath;
         } else {
             base = "name:" + str(row, "name").trim() + "|" + str(row, "author").trim()
-                    + "|" + str(row, "source_url").trim();
+                    + "|" + stripUrlCredentials(str(row, "source_url").trim());
         }
         return num(row, "type") + "|" + base;
     }
 
     public static String configIdentity(Map<String, Object> row) {
-        return str(row, "source").trim() + "|" + str(row, "name").trim();
+        return stripUrlCredentials(str(row, "source").trim()) + "|" + str(row, "name").trim();
     }
 
     public static String playlistIdentity(Map<String, Object> row) {
@@ -170,12 +173,12 @@ public final class BackupLogic {
                         + "|" + num(row, "end_offset")
                         + "|" + str(row, "excerpt").trim();
             case "sources":
-                return str(row, "source_url").trim();
+                return stripUrlCredentials(str(row, "source_url").trim());
             case "replace_rules":
                 return str(row, "name").trim() + "|" + str(row, "pattern")
                         + "|" + str(row, "group_name").trim();
             case "reading_time":
-                return str(row, "book_key") + "|" + num(row, "type")
+                return stripUrlCredentials(str(row, "book_key")) + "|" + num(row, "type")
                         + "|" + num(row, "day");
             case "video_configs":
                 return configIdentity(row);
@@ -188,11 +191,11 @@ public final class BackupLogic {
                 return str(row, "site_key") + "|" + str(row, "vod_id") + "|"
                         + str(row, "line_name") + "|" + str(row, "episode_name");
             case "music_tracks":
-                return str(row, "source_key").trim();
+                return stripUrlCredentials(str(row, "source_key").trim());
             case "music_playlists":
                 return playlistIdentity(row);
             case "music_playlist_items":
-                return str(row, "_playlist") + "|" + str(row, "_track");
+                return str(row, "_playlist") + "|" + stripUrlCredentials(str(row, "_track"));
             case "music_sources":
                 return str(row, "id").trim();
             default:
@@ -209,7 +212,9 @@ public final class BackupLogic {
                     || !str(row, "local_path").trim().isEmpty();
         }
         if ("chapters".equals(table)) {
-            return !str(row, "_book").isEmpty() && num(row, "idx") >= 0;
+            return !str(row, "_book").isEmpty() && row.get("idx") instanceof Number
+                    && num(row, "idx") >= 0
+                    && ((Number) row.get("idx")).doubleValue() == num(row, "idx");
         }
         if ("bookmarks".equals(table)) {
             long kind = num(row, "kind");
@@ -255,11 +260,12 @@ public final class BackupLogic {
     }
 
     private static boolean credentialKey(String key) {
-        String k = key.toLowerCase(Locale.ROOT);
+        String k = key.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
         return k.contains("cookie") || k.contains("authorization")
                 || k.contains("password") || k.contains("passwd")
                 || k.contains("secret") || k.contains("token")
-                || k.equals("auth") || k.contains("credential");
+                || k.equals("auth") || k.contains("credential")
+                || k.equals("apikey") || k.equals("xapikey") || k.equals("sessionid");
     }
 
     public static final int MAX_PREFS = 500;
@@ -311,6 +317,10 @@ public final class BackupLogic {
                     return hasCredentialText(text) ? "" : value;
                 }
             }
+            if (text.regionMatches(true, 0, "https://", 0, 8)
+                    || text.regionMatches(true, 0, "http://", 0, 7) || text.startsWith("/")) {
+                return stripUrlCredentials(text);
+            }
             if (hasCredentialText(text)) return "";
         }
         return value;
@@ -325,23 +335,54 @@ public final class BackupLogic {
                 || lower.contains("bearer ")
                 || lower.contains("password=") || lower.contains("passwd=")
                 || lower.contains("secret=") || lower.contains("token=")
+                || lower.contains("api_key=") || lower.contains("apikey=")
+                || lower.contains("api-key=") || lower.contains("api-key:")
+                || lower.contains("sessionid=")
                 || lower.contains("access_token")
                 || lower.contains("refresh_token");
     }
 
     public static String stripUrlCredentials(String url) {
         if (url == null) return null;
+        int scheme = url.indexOf("://");
+        int start = url.startsWith("//") ? 2 : scheme >= 0 ? scheme + 3 : -1;
+        if (start >= 0 && url.indexOf('@', start) >= 0) {
+            int end = start;
+            while (end < url.length() && "/?#".indexOf(url.charAt(end)) < 0) end++;
+            int at = url.lastIndexOf('@', end - 1);
+            if (at >= start) url = url.substring(0, start) + url.substring(at + 1);
+        }
+        int frag = url.indexOf('#');
+        String fragment = frag < 0 ? "" : url.substring(frag + 1);
+        if (frag >= 0) url = url.substring(0, frag);
         int q = url.indexOf('?');
-        if (q < 0) return url;
-        int frag = url.indexOf('#', q);
-        String query = frag < 0 ? url.substring(q + 1)
-                : url.substring(q + 1, frag);
+        if (q >= 0) {
+            String kept = cleanQuery(url.substring(q + 1));
+            url = url.substring(0, q) + (kept.isEmpty() ? "" : "?" + kept);
+        }
+        if (!fragment.isEmpty()) {
+            int split = fragment.indexOf('?');
+            String kept = cleanQuery(fragment.substring(split + 1));
+            if (split >= 0) kept = fragment.substring(0, split) + (kept.isEmpty() ? "" : "?" + kept);
+            if (!kept.isEmpty() && !hasCredentialText(kept)) url += "#" + kept;
+        }
+        return url;
+    }
+
+    private static String cleanQuery(String query) {
         StringBuilder kept = new StringBuilder();
         for (String pair : query.split("&", -1)) {
             if (pair.isEmpty()) continue;
             int eq = pair.indexOf('=');
-            String key = (eq < 0 ? pair : pair.substring(0, eq))
-                    .toLowerCase(Locale.ROOT);
+            String key = eq < 0 ? pair : pair.substring(0, eq);
+            if (key.indexOf('%') >= 0) {
+                try {
+                    key = URLDecoder.decode(key, "UTF-8");
+                } catch (Exception invalid) {
+                    continue;
+                }
+            }
+            key = key.trim().toLowerCase(Locale.ROOT);
             if (credentialKey(key) || key.equals("sign")
                     || key.equals("signature") || key.equals("expires")
                     || key.startsWith("x-amz-") || key.startsWith("x-oss-")) {
@@ -350,10 +391,7 @@ public final class BackupLogic {
             if (kept.length() > 0) kept.append('&');
             kept.append(pair);
         }
-        StringBuilder out = new StringBuilder(url.substring(0, q));
-        if (kept.length() > 0) out.append('?').append(kept);
-        if (frag >= 0) out.append(url.substring(frag));
-        return out.toString();
+        return kept.toString();
     }
 
     public static String stripCredentialsJson(String raw) {
@@ -365,6 +403,11 @@ public final class BackupLogic {
             return hasCredentialText(raw) ? "" : raw;
         }
     }
+
+    private static final Set<String> URL_FIELDS = new HashSet<>(java.util.Arrays.asList(
+            "cover_url", "uri", "lyrics_url", "pic", "source_url", "book_url", "toc_url",
+            "url", "source", "api", "base_url", "config_url", "search", "play",
+            "source_key", "book_key", "_book", "_track"));
 
     public static Map<String, Object> sanitizeRow(String table,
                                                   Map<String, Object> row) {
@@ -395,15 +438,22 @@ public final class BackupLogic {
             out.put("operations_json",
                     stripCredentialsJson(str(out, "operations_json")));
         }
-        for (String col : new String[]{"cover_url", "uri", "lyrics_url",
-                "pic"}) {
-            if (out.get(col) instanceof String) {
-                out.put(col, stripUrlCredentials(str(out, col)));
-            }
+        if ("video_sites".equals(table) && out.get("ext") instanceof String) {
+            out.put("ext", stripCredentials(str(out, "ext")));
+        }
+        if (out.get("_config") instanceof String) {
+            String config = str(out, "_config");
+            int bar = config.lastIndexOf('|');
+            out.put("_config", bar < 0 ? stripUrlCredentials(config)
+                    : stripUrlCredentials(config.substring(0, bar)) + config.substring(bar));
         }
         for (Map.Entry<String, Object> e : out.entrySet()) {
             if (e.getValue() instanceof String) {
                 String v = (String) e.getValue();
+                if (URL_FIELDS.contains(e.getKey())) {
+                    v = stripUrlCredentials(v);
+                    e.setValue(v);
+                }
                 int cap = fieldCap(e.getKey());
                 if (v.length() > cap) {
                     e.setValue(v.substring(0, cap));
@@ -598,6 +648,27 @@ public final class BackupLogic {
         }
     }
 
+    private static void checkAddress(Table t, Map<String, Object> row, Map<String, String> seen) {
+        String column;
+        switch (t.name) {
+            case "books":
+                if (!str(row, "book_url").trim().isEmpty()) column = "book_url";
+                else if (str(row, "local_path").trim().isEmpty()) column = "source_url";
+                else return;
+                break;
+            case "sources": column = "source_url"; break;
+            case "video_configs": column = "source"; break;
+            case "music_tracks": column = "source_key"; break;
+            case "reading_time": column = "book_key"; break;
+            default: return;
+        }
+        String raw = str(row, column).trim();
+        String previous = seen.put(identityOf(t.name, row), raw);
+        if (previous != null && !previous.equals(raw)) {
+            throw new IllegalArgumentException(t.label + "有多个地址脱敏后相同，无法安全合并");
+        }
+    }
+
     public static Map<String, Object> buildDocument(
             Map<String, List<Map<String, Object>>> tables,
             Map<String, Object> mainPrefs, Map<String, Object> readerPrefs,
@@ -615,8 +686,10 @@ public final class BackupLogic {
             List<Object> rowsOut = new ArrayList<Object>();
             List<Map<String, Object>> rows = tables == null ? null : tables.get(t.name);
             if (rows != null) {
+                checkRowCount(t, rows.size());
+                Map<String, String> seen = new java.util.HashMap<>();
                 for (Map<String, Object> row : rows) {
-                    if (rowsOut.size() >= t.cap) break;
+                    checkAddress(t, row, seen);
                     Map<String, Object> clean = sanitizeRow(t.name, row);
                     if (!identityUsable(t.name, clean)) continue;
                     rowsOut.add(clean);
@@ -652,6 +725,20 @@ public final class BackupLogic {
         return doc;
     }
 
+    public static byte[] encodeExport(String json) {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES) {
+            throw new IllegalArgumentException("备份超过 64 MiB，未写入文件");
+        }
+        return bytes;
+    }
+
+    static void checkRowCount(Table table, int count) {
+        if (count > table.cap) {
+            throw new IllegalArgumentException(table.label + "超过备份上限 " + table.cap + " 条");
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public static List<Map<String, Object>> rowsOf(Map<String, Object> doc,
                                                    String table) {
@@ -659,9 +746,12 @@ public final class BackupLogic {
         Map<String, Object> tables = Json.asObject(doc.get("tables"));
         Table t = table(table);
         if (t == null) return out;
-        for (Object item : Json.asArray(tables.get(table))) {
-            if (out.size() >= t.cap) break;
+        List<Object> rows = Json.asArray(tables.get(table));
+        checkRowCount(t, rows.size());
+        Map<String, String> seen = new java.util.HashMap<>();
+        for (Object item : rows) {
             if (item instanceof Map) {
+                checkAddress(t, (Map<String, Object>) item, seen);
                 Map<String, Object> clean =
                         sanitizeRow(table, (Map<String, Object>) item);
                 if (identityUsable(table, clean)) out.add(clean);
@@ -674,7 +764,6 @@ public final class BackupLogic {
         public final String table;
         public final Map<String, Object> row;
         public final Map<String, Object> existing;
-        public boolean freshParent;
 
         Action(String table, Map<String, Object> row,
                Map<String, Object> existing) {
@@ -697,6 +786,8 @@ public final class BackupLogic {
         public int settingsMain;
         public int settingsReader;
         public int shelfGroupNames;
+        public int unresolvedVideo;
+        public int preservedParents;
 
         public TablePlan of(String table) {
             TablePlan p = byTable.get(table);
@@ -726,21 +817,100 @@ public final class BackupLogic {
         }
     }
 
+    private static void protectIncomplete(Table table,
+            Map<String, Map<String, Object>> current, Map<String, Map<String, Object>> incoming,
+            Map<String, Action> refreshed, Plan plan) {
+        if (refreshed.isEmpty()) return;
+        boolean chapters = "chapters".equals(table.name);
+        String ref = chapters ? "_book" : "_config";
+        String address = chapters ? "url" : "api";
+        Set<String> partial = new HashSet<>();
+        for (Map.Entry<String, Map<String, Object>> e : current.entrySet()) {
+            String parent = str(e.getValue(), ref);
+            if (!refreshed.containsKey(parent)) continue;
+            Map<String, Object> replacement = incoming.get(e.getKey());
+            if (replacement == null || (!str(e.getValue(), address).isEmpty()
+                    && replacement.containsKey(address) && str(replacement, address).trim().isEmpty())) {
+                partial.add(parent);
+            }
+        }
+        if (chapters) {
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            for (Map<String, Object> child : incoming.values()) {
+                String parent = str(child, ref);
+                Action action = refreshed.get(parent);
+                if (action == null) continue;
+                counts.put(parent, counts.getOrDefault(parent, 0) + 1);
+                long total = num(action.row, "total_chapters");
+                if (action.row.containsKey("total_chapters") && num(child, "idx") >= total) {
+                    partial.add(parent);
+                }
+            }
+            for (Map.Entry<String, Action> e : refreshed.entrySet()) {
+                long total = num(e.getValue().row, "total_chapters");
+                if (counts.getOrDefault(e.getKey(), 0) < total) partial.add(e.getKey());
+            }
+        }
+        if (chapters && !partial.isEmpty()) {
+            int count = incoming.size();
+            incoming.values().removeIf(child -> partial.contains(str(child, ref)));
+            plan.of(table.name).skip += count - incoming.size();
+        }
+        for (String parent : partial) {
+            Action action = refreshed.remove(parent);
+            if (action == null) continue;
+            plan.preservedParents++;
+            long index = num(action.row, "last_chapter_index");
+            long count = num(action.existing, "total_chapters");
+            if (chapters && index >= 0 && (count <= 0 || index < count)) {
+                for (String key : new String[]{"source_url", "toc_url", "total_chapters", "last_chapter_title",
+                        "local_path", "charset", "local_kind"}) {
+                    action.row.remove(key);
+                }
+            } else {
+                plan.actions.remove(action);
+                TablePlan stats = plan.of(action.table);
+                stats.update--;
+                stats.skip++;
+            }
+        }
+    }
+
+    private static void preserveLocalAddresses(Map<String, Object> local, Map<String, Object> merged) {
+        for (Map.Entry<String, Object> e : merged.entrySet()) {
+            String key = e.getKey();
+            if (!(e.getValue() instanceof String) || !(local.get(key) instanceof String)) continue;
+            String original = (String) local.get(key);
+            if (original.equals(e.getValue())) continue;
+            Object redacted;
+            if (URL_FIELDS.contains(key)) redacted = stripUrlCredentials(original);
+            else if (key.endsWith("_json")) redacted = stripCredentialsJson(original);
+            else if ("ext".equals(key)) redacted = stripCredentials(original);
+            else continue;
+            if (e.getValue().equals(redacted)) e.setValue(original);
+        }
+    }
+
     public static Plan plan(Map<String, List<Map<String, Object>>> existing,
                             Map<String, Object> doc) {
         Plan plan = new Plan();
-        java.util.Set<String> refreshedBooks =
-                new java.util.HashSet<String>();
-        java.util.Set<String> refreshedConfigs =
-                new java.util.HashSet<String>();
+        Map<String, Action> refreshedBooks = new LinkedHashMap<>();
+        Map<String, Action> refreshedConfigs = new LinkedHashMap<>();
+        BackupVideoLinks localVideo = new BackupVideoLinks();
+        BackupVideoLinks backupVideo = new BackupVideoLinks();
         for (Table t : TABLES) {
+            boolean videoRecord = BackupVideoLinks.isRecord(t.name);
             Map<String, Map<String, Object>> existingById =
                     new LinkedHashMap<String, Map<String, Object>>();
             List<Map<String, Object>> current =
                     existing == null ? null : existing.get(t.name);
             if (current != null) {
+                Map<String, String> seen = new java.util.HashMap<>();
                 for (Map<String, Object> row : current) {
-                    String id = identityOf(t.name, row);
+                    checkAddress(t, row, seen);
+                    localVideo.index(t.name, row);
+                    String id = videoRecord ? localVideo.identity(t.name, row, false)
+                            : identityOf(t.name, row);
                     if (!id.isEmpty() && !existingById.containsKey(id)) {
                         existingById.put(id, row);
                     }
@@ -750,7 +920,14 @@ public final class BackupLogic {
                     new LinkedHashMap<String, Map<String, Object>>();
             TablePlan tp = plan.of(t.name);
             for (Map<String, Object> incoming : rowsOf(doc, t.name)) {
-                String id = identityOf(t.name, incoming);
+                backupVideo.index(t.name, incoming);
+                String id = videoRecord ? backupVideo.identity(t.name, incoming, true)
+                        : identityOf(t.name, incoming);
+                if (id.isEmpty()) {
+                    tp.skip++;
+                    if (videoRecord) plan.unresolvedVideo++;
+                    continue;
+                }
                 Map<String, Object> kept = deduped.get(id);
                 if (kept == null) {
                     deduped.put(id, incoming);
@@ -763,6 +940,11 @@ public final class BackupLogic {
                     }
                 }
             }
+            if ("chapters".equals(t.name)) {
+                protectIncomplete(t, existingById, deduped, refreshedBooks, plan);
+            } else if ("video_sites".equals(t.name)) {
+                protectIncomplete(t, existingById, deduped, refreshedConfigs, plan);
+            }
             for (Map.Entry<String, Map<String, Object>> e
                     : deduped.entrySet()) {
                 String id = e.getKey();
@@ -770,30 +952,27 @@ public final class BackupLogic {
                 Map<String, Object> local = existingById.get(id);
                 boolean freshParent =
                         ("chapters".equals(t.name)
-                                && refreshedBooks.contains(
+                                && refreshedBooks.containsKey(
                                         str(incoming, "_book")))
                         || ("video_sites".equals(t.name)
-                                && refreshedConfigs.contains(
+                                && refreshedConfigs.containsKey(
                                         str(incoming, "_config")));
-                if (local == null || freshParent) {
+                if (local == null) {
                     tp.insert++;
-                    Action action = new Action(t.name, incoming, null);
-                    action.freshParent = freshParent && local != null;
-                    plan.actions.add(action);
-                    if ("books".equals(t.name) && local != null) {
-                        refreshedBooks.add(id);
-                    }
+                    plan.actions.add(new Action(t.name, incoming, null));
                     continue;
                 }
-                Map<String, Object> merged = mergeRow(t, local, incoming);
+                Map<String, Object> merged = freshParent ? incoming : mergeRow(t, local, incoming);
                 if (merged == null) {
                     tp.skip++;
                 } else {
+                    preserveLocalAddresses(local, merged);
                     tp.update++;
-                    plan.actions.add(new Action(t.name, merged, local));
-                    if ("books".equals(t.name)) refreshedBooks.add(id);
+                    Action action = new Action(t.name, merged, local);
+                    plan.actions.add(action);
+                    if ("books".equals(t.name)) refreshedBooks.put(id, action);
                     if ("video_configs".equals(t.name)) {
-                        refreshedConfigs.add(id);
+                        refreshedConfigs.put(id, action);
                     }
                 }
             }
@@ -932,6 +1111,12 @@ public final class BackupLogic {
         }
         if (sb.length() == 0) {
             sb.append("备份中没有可导入的数据");
+        }
+        if (plan.preservedParents > 0) {
+            sb.append("\n目录或站点不完整，将保留本机数据：").append(plan.preservedParents);
+        }
+        if (plan.unresolvedVideo > 0) {
+            sb.append("\n无法匹配站点，跳过影视记录：").append(plan.unresolvedVideo);
         }
         sb.append("\n已有更新的数据不会被旧备份覆盖。");
         return sb.toString();

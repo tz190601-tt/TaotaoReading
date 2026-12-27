@@ -2,7 +2,6 @@ package com.taotao.wanxiang.music;
 
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +26,7 @@ public final class MusicPlayer {
         public long sleepRemainingMs = -1;
         public boolean sleepAtTrackEnd;
         public float speedRate = 1f;
+        public long queueRevision;
         public List<MusicTrack> queueTracks = new ArrayList<>();
         public String lyricsUrl = "";
         public boolean eqSupported;
@@ -66,6 +66,13 @@ public final class MusicPlayer {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    public static void playFromSearch(Context ctx, String query) {
+        Intent intent = new Intent(ctx, MusicPlaybackService.class);
+        intent.setAction(MusicPlaybackService.ACTION_LIBRARY_SEARCH);
+        intent.putExtra(android.app.SearchManager.QUERY, query);
+        start(ctx, intent);
     }
 
     public static void playQueue(Context ctx, List<Long> trackIds, int startIndex) {
@@ -236,11 +243,7 @@ public final class MusicPlayer {
         intent.putExtra(MusicPlaybackService.EXTRA_CMD_TOKEN,
                 MusicPlaybackService.commandToken(ctx));
         try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                ctx.startForegroundService(intent);
-            } else {
-                ctx.startService(intent);
-            }
+            ctx.startForegroundService(intent);
         } catch (Exception ignored) {
         }
     }

@@ -15,6 +15,10 @@ public class PaneLayout extends LinearLayout {
     private int appliedPaneWidthPx = -1;
     private Runnable twoPaneListener;
 
+    public PaneLayout(Context ctx) {
+        this(ctx, new View(ctx), new View(ctx));
+    }
+
     public PaneLayout(Context ctx, View master, View paneContent) {
         super(ctx);
         setOrientation(HORIZONTAL);

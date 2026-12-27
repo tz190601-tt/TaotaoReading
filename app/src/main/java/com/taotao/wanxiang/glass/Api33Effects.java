@@ -1,12 +1,12 @@
 package com.taotao.wanxiang.glass;
 
-import android.annotation.TargetApi;
+import androidx.annotation.RequiresApi;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 
-@TargetApi(33)
+@RequiresApi(33)
 final class Api33Effects {
 
     private Api33Effects() {}

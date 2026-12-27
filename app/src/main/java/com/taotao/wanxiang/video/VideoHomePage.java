@@ -41,9 +41,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 public class VideoHomePage extends PageView {
 
@@ -55,7 +53,6 @@ public class VideoHomePage extends PageView {
     private final List<VideoSite> sites = new ArrayList<>();
     private final List<VodItem> items = new ArrayList<>();
     private final List<CmsCategory> roots = new ArrayList<>();
-    private final Set<String> blockedCategoryIds = new HashSet<>();
 
     private VideoSite currentSite;
     private int mode = MODE_CATEGORY;
@@ -65,9 +62,12 @@ public class VideoHomePage extends PageView {
     private int pageCount = 1;
     private boolean loading;
     private boolean homeLoadedOnce;
-    private int loadGeneration;
+    private volatile int loadGeneration;
+    private boolean manualNext;
+    private TextView continueButton;
     private boolean categoriesLoaded;
     private boolean sitesLoaded;
+    private long loadedConfigRevision;
     private String loadedSiteSignature = "";
     private int selectedRoot = -1;
     private String selectedLeafId = "";
@@ -228,7 +228,7 @@ public class VideoHomePage extends PageView {
                 if (loading) {
                     return;
                 }
-                if (page >= pageCount) {
+                if (manualNext || page >= pageCount) {
                     return;
                 }
                 if (firstVisibleItem + visibleItemCount >= totalItemCount - 6
@@ -239,6 +239,13 @@ public class VideoHomePage extends PageView {
         });
         body.addView(grid, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        continueButton = Widgets.primaryButton(ctx, "继续加载");
+        continueButton.setVisibility(GONE);
+        continueButton.setOnClickListener(v -> {
+            if (!loading && page < pageCount) loadNextPage();
+        });
+        body.addView(continueButton, new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         stateView = new FrameLayout(ctx);
         stateView.setClickable(true);
         stateView.setVisibility(GONE);
@@ -487,11 +494,12 @@ public class VideoHomePage extends PageView {
             repository.removeBuiltinOnce();
             List<VideoSite> fresh = repository.sites();
             App.onMain(() -> {
-                if (BuiltinRemovalLogic.shouldReloadSites(loadedSiteSignature, fresh,
+                if (loadedConfigRevision != CmsPages.revision()
+                        || BuiltinRemovalLogic.shouldReloadSites(loadedSiteSignature, fresh,
                         currentSite == null)) {
                     reloadSites(fresh);
                 } else if (currentSite != null && items.isEmpty() && !loading
-                        && mode != MODE_SEARCH && !homeLoadedOnce) {
+                        && mode != MODE_SEARCH && !homeLoadedOnce && !manualNext) {
                     loadHome();
                 }
             });
@@ -517,9 +525,12 @@ public class VideoHomePage extends PageView {
 
     private void reloadSites(List<VideoSite> fresh) {
         VideoItemCache.clear();
+        ++loadGeneration;
+        loading = false;
         sites.clear();
         sites.addAll(fresh);
         loadedSiteSignature = BuiltinRemovalLogic.siteSignature(sites);
+        loadedConfigRevision = CmsPages.revision();
         currentSite = pickCurrentSite();
         updateSiteChip();
         if (currentSite == null) {
@@ -573,16 +584,24 @@ public class VideoHomePage extends PageView {
         selectedRoot = -1;
         selectedLeafId = "";
         categoriesLoaded = false;
+        roots.clear();
+        rebuildCategoryChips();
         loading = true;
         showLoading();
         final VideoSite site = currentSite;
         final int gen = ++loadGeneration;
         App.io().execute(() -> {
             try {
+                long version = CmsPages.revision();
                 CmsResult home = repository.client().home(site);
+                if (gen != loadGeneration) return;
+                CmsPages.remember(site, home.categories, version);
                 CmsResult list = null;
                 try {
-                    list = repository.client().listByCategory(site, "", 1);
+                    list = CmsPages.read(1, home.categories,
+                            p -> repository.client().listByCategory(site, "", p),
+                            () -> loadGeneration == gen);
+                    if (list == null) return;
                 } catch (VideoException listError) {
                     if (home.items.isEmpty()) {
                         throw listError;
@@ -595,29 +614,17 @@ public class VideoHomePage extends PageView {
                     }
                     loading = false;
                     List<CmsCategory> tree = CmsCategory.buildTree(home.categories);
-                    blockedCategoryIds.clear();
-                    blockedCategoryIds.addAll(CmsCategory.blockedIds(tree));
                     roots.clear();
                     roots.addAll(CmsCategory.filterBlocked(
                             CmsCategory.filterByWhitelist(tree, site.categories)));
                     categoriesLoaded = true;
                     rebuildCategoryChips();
-                    items.clear();
-                    if (listResult != null) {
-                        items.addAll(CmsCategory.filterBlockedItems(
-                                listResult.items, blockedCategoryIds));
-                        page = listResult.page;
-                        pageCount = listResult.pageCount;
+                    if (listResult == null) {
+                        CmsResult fallback = new CmsResult();
+                        fallback.items.addAll(CmsPages.visible(home.categories, home));
+                        displayPage(fallback, false);
                     } else {
-                        items.addAll(CmsCategory.filterBlockedItems(
-                                home.items, blockedCategoryIds));
-                        page = 1;
-                        pageCount = 1;
-                    }
-                    adapter.notifyDataSetChanged();
-                    hideState();
-                    if (items.isEmpty()) {
-                        showEmpty("暂无内容", null);
+                        displayPage(listResult, false);
                     }
                 });
             } catch (VideoException e) {
@@ -654,7 +661,9 @@ public class VideoHomePage extends PageView {
         final int gen = ++loadGeneration;
         App.io().execute(() -> {
             try {
-                CmsResult result = repository.client().listByCategory(site, leafId, targetPage);
+                CmsResult result = CmsPages.load(repository.client(), site, null, leafId,
+                        targetPage, () -> loadGeneration == gen);
+                if (result == null) return;
                 App.onMain(() -> {
                     if (gen != loadGeneration || site != currentSite
                             || mode != MODE_CATEGORY
@@ -662,21 +671,7 @@ public class VideoHomePage extends PageView {
                         return;
                     }
                     loading = false;
-                    page = result.page;
-                    pageCount = result.pageCount;
-                    List<VodItem> visible = CmsCategory.filterBlockedItems(
-                            result.items, blockedCategoryIds);
-                    if (append) {
-                        items.addAll(visible);
-                    } else {
-                        items.clear();
-                        items.addAll(visible);
-                    }
-                    adapter.notifyDataSetChanged();
-                    hideState();
-                    if (items.isEmpty()) {
-                        showEmpty("暂无内容", null);
-                    }
+                    displayPage(result, append);
                 });
             } catch (VideoException e) {
                 App.onMain(() -> {
@@ -693,6 +688,21 @@ public class VideoHomePage extends PageView {
                 });
             }
         });
+    }
+
+    private void displayPage(CmsResult result, boolean append) {
+        page = result.page;
+        pageCount = result.pageCount;
+        manualNext = result.items.isEmpty() && result.hasMore();
+        if (!append) items.clear();
+        items.addAll(result.items);
+        continueButton.setVisibility(manualNext ? VISIBLE : GONE);
+        hideState();
+        adapter.notifyDataSetChanged();
+        if (items.isEmpty() && !manualNext) {
+            if (mode == MODE_SEARCH) showEmpty("没有找到相关影片", "换个关键词试试");
+            else showEmpty("暂无内容", null);
+        }
     }
 
     private void loadNextPage() {
@@ -805,7 +815,9 @@ public class VideoHomePage extends PageView {
         final int gen = ++loadGeneration;
         App.io().execute(() -> {
             try {
-                CmsResult result = repository.client().search(site, keyword, targetPage);
+                CmsResult result = CmsPages.load(repository.client(), site, keyword, null,
+                        targetPage, () -> loadGeneration == gen);
+                if (result == null) return;
                 if (site.searchSupported != 1) {
                     site.searchSupported = 1;
                     repository.dao().updateSearchSupported(site);
@@ -817,24 +829,7 @@ public class VideoHomePage extends PageView {
                         return;
                     }
                     loading = false;
-                    page = result.page;
-                    pageCount = result.pageCount;
-                    Set<String> blocked = new HashSet<>(blockedCategoryIds);
-                    blocked.addAll(CmsCategory.blockedIds(
-                            CmsCategory.buildTree(result.categories)));
-                    List<VodItem> visible = CmsCategory.filterBlockedItems(
-                            result.items, blocked);
-                    if (append) {
-                        items.addAll(visible);
-                    } else {
-                        items.clear();
-                        items.addAll(visible);
-                    }
-                    adapter.notifyDataSetChanged();
-                    hideState();
-                    if (items.isEmpty()) {
-                        showEmpty("没有找到相关影片", "换个关键词试试");
-                    }
+                    displayPage(result, append);
                 });
             } catch (VideoException e) {
                 if (e.kind == VideoException.Kind.UNSUPPORTED) {
@@ -1149,6 +1144,8 @@ public class VideoHomePage extends PageView {
     }
 
     private void showLoading() {
+        manualNext = false;
+        continueButton.setVisibility(GONE);
         stateView.removeAllViews();
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);

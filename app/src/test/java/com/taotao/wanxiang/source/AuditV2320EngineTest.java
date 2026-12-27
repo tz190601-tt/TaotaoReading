@@ -111,6 +111,12 @@ public final class AuditV2320EngineTest {
 
         check("HTTP 错误页判型", "http:403".equals(WebViewFetcher.httpFailureCode(403)));
         check("HTTP 正常不判型", WebViewFetcher.httpFailureCode(200) == null);
+        check("证书错误阻止主页面返回错误页", WebViewFetcher.pageCertificateFailed(
+                "https://example.org/", null, "https://example.org"));
+        check("重定向到证书异常站点时停止", WebViewFetcher.pageCertificateFailed(
+                "https://reader.example.org/ch1", "https://reader.example.org/ch1", "https://example.org"));
+        check("其他域名的资源被取消时仍保留正常主页面", !WebViewFetcher.pageCertificateFailed(
+                "https://images.example.org/a", "https://example.org", "https://example.org"));
         check("捕获正则灾难回溯被预算截断",
                 !WebViewFetcher.captureMatches(
                         WebViewFetcher.compileCapture("(a+)+$"),
@@ -121,12 +127,14 @@ public final class AuditV2320EngineTest {
                         "https://x.example/chapter/12"));
         check("超长捕获正则拒绝编译",
                 WebViewFetcher.compileCapture(big.toString() + big.toString()) == null);
-        check("WebView SSL 同域放行",
-                WebViewFetcher.sslProceedAllowed(
-                        "https://www.example.com/a", "https://example.com/b"));
-        check("WebView SSL 无关域拒绝",
-                !WebViewFetcher.sslProceedAllowed(
-                        "https://www.example.com/a", "https://evil.net/b"));
+        java.nio.file.Path web = java.nio.file.Paths.get(
+                "app/src/main/java/com/taotao/wanxiang/source/WebViewFetcher.java");
+        if (!Files.exists(web)) web = web.subpath(1, web.getNameCount());
+        String webSource = new String(Files.readAllBytes(web), java.nio.charset.StandardCharsets.UTF_8);
+        check("WebView 证书错误统一取消", !webSource.contains("handler.proceed()")
+                && webSource.split("handler\\.cancel\\(\\)", -1).length >= 4);
+        check("Cookie 清理核对最终状态", webSource.contains("!cm.hasCookies()")
+                && webSource.contains("cleared.await(3, TimeUnit.SECONDS) && ok.get()"));
 
         check("超长正则拒绝编译",
                 RegexGuard.compileBounded(big.toString() + big.toString(), 0) == null);

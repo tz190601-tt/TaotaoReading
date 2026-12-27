@@ -21,6 +21,8 @@ import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import androidx.annotation.OptIn;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -102,6 +104,8 @@ public class VideoPlayerActivity extends Activity {
     private int videoHeight;
     private float videoPixelRatio = 1f;
     private FrameLayout videoRoot;
+    private android.view.GestureDetector detector;
+    private android.view.ScaleGestureDetector scaleDetector;
 
     private ExoPlayer player;
     private TextureView surfaceView;
@@ -180,6 +184,9 @@ public class VideoPlayerActivity extends Activity {
         Design.apply(this);
         setTheme(R.style.AppTheme_Dark);
         super.onCreate(savedInstanceState);
+        if (getResources().getConfiguration().smallestScreenWidthDp < 600 && !isInMultiWindowMode()) {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         repository = new VideoRepository(this);
         autoNextEnabled = Prefs.getBool(this, PREF_AUTO_NEXT, true);
@@ -244,10 +251,20 @@ public class VideoPlayerActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        BlurTarget blurTarget = new BlurTarget(this);
+        BlurTarget blurTarget = new BlurTarget(this) {
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+                if (locked) return true;
+                scaleDetector.onTouchEvent(event);
+                detector.onTouchEvent(event);
+                handleDrag(event);
+                return true;
+            }
+        };
         root.addView(blurTarget, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         surfaceView = new TextureView(this);
+        surfaceView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updatePip());
         FrameLayout.LayoutParams surfaceLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER);
@@ -539,6 +556,7 @@ public class VideoPlayerActivity extends Activity {
                 }
             };
 
+    @OptIn(markerClass = UnstableApi.class)
     private void initPlayer() {
         com.taotao.wanxiang.music.AudioOwnership.addListener(ownershipListener);
         DefaultTrackSelector trackSelector = new DefaultTrackSelector(this);
@@ -587,6 +605,7 @@ public class VideoPlayerActivity extends Activity {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 watching.update(VideoPlayerActivity.this, isPlaying && !destroyed);
+                updatePip();
                 playPauseButton.setImageDrawable(Icons.of(VideoPlayerActivity.this,
                         isPlaying ? Icons.PAUSE : Icons.PLAY, Color.WHITE, 24));
                 if (isPlaying) {
@@ -617,6 +636,7 @@ public class VideoPlayerActivity extends Activity {
                 videoHeight = videoSize.height;
                 videoPixelRatio = videoSize.pixelWidthHeightRatio;
                 fitSurface();
+                updatePip();
             }
 
             @Override
@@ -809,7 +829,8 @@ public class VideoPlayerActivity extends Activity {
         lineIndex = targetLine;
         episodeIndex = targetEpisode;
         EpisodeParser.PlayLine line = lines.get(targetLine);
-        episodeView.setText(line.name + " · " + line.episodes.get(targetEpisode).name);
+        episodeView.setText(episodeView.getContext().getString(R.string.episode_title,
+                line.name, line.episodes.get(targetEpisode).name));
         errorOverlay.setVisibility(View.GONE);
         bufferingView.setVisibility(View.VISIBLE);
     }
@@ -1220,7 +1241,8 @@ public class VideoPlayerActivity extends Activity {
             return;
         }
         EpisodeParser.Episode ep = line.episodes.get(targetEpisode);
-        episodeView.setText(line.name + " · " + ep.name);
+        episodeView.setText(episodeView.getContext().getString(R.string.episode_title,
+                line.name, ep.name));
         errorOverlay.setVisibility(View.GONE);
         bufferingView.setVisibility(View.VISIBLE);
         String episodeKey = VideoPlaybackLogic.showKey(siteKey, vodId)
@@ -1310,6 +1332,7 @@ public class VideoPlayerActivity extends Activity {
         prepareMedia(url, buildHeaders(url, referer), loadLine, loadEpisode);
     }
 
+    @OptIn(markerClass = UnstableApi.class)
     private void prepareMedia(String url, Map<String, String> resolvedHeaders,
                               int loadLine, int loadEpisode) {
         Map<String, String> headers = resolvedHeaders == null
@@ -1818,9 +1841,10 @@ public class VideoPlayerActivity extends Activity {
         }
         int line = session.loadedLine();
         int episode = session.loadedEpisode();
-        countdownTitle.setText("下一集 "
-                + lines.get(line).episodes.get(episode + 1).name);
-        countdownSeconds.setText(countdown.remainingSeconds() + " 秒后播放");
+        countdownTitle.setText(countdownTitle.getContext().getString(R.string.next_episode,
+                lines.get(line).episodes.get(episode + 1).name));
+        countdownSeconds.setText(countdownSeconds.getContext().getString(R.string.episode_countdown,
+                countdown.remainingSeconds()));
         countdownCard.setVisibility(View.VISIBLE);
         handler.removeCallbacks(countdownTick);
         handler.postDelayed(countdownTick, 1000);
@@ -1836,7 +1860,8 @@ public class VideoPlayerActivity extends Activity {
                 fireCountdown();
                 return;
             }
-            countdownSeconds.setText(countdown.remainingSeconds() + " 秒后播放");
+            countdownSeconds.setText(countdownSeconds.getContext().getString(R.string.episode_countdown,
+                    countdown.remainingSeconds()));
             handler.postDelayed(this, 1000);
         }
     };
@@ -2128,7 +2153,7 @@ public class VideoPlayerActivity extends Activity {
     }
 
     private void installGestures() {
-        final android.view.GestureDetector detector = new android.view.GestureDetector(this,
+        detector = new android.view.GestureDetector(this,
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
                     public boolean onDown(android.view.MotionEvent e) {
@@ -2137,8 +2162,7 @@ public class VideoPlayerActivity extends Activity {
 
                     @Override
                     public boolean onSingleTapConfirmed(android.view.MotionEvent e) {
-                        toggleBars();
-                        return true;
+                        return videoRoot.performClick();
                     }
 
                     @Override
@@ -2177,7 +2201,7 @@ public class VideoPlayerActivity extends Activity {
                         showGestureLabel("2.0x");
                     }
                 });
-        final android.view.ScaleGestureDetector scaleDetector =
+        scaleDetector =
                 new android.view.ScaleGestureDetector(this,
                         new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                             @Override
@@ -2188,17 +2212,10 @@ public class VideoPlayerActivity extends Activity {
                                 return true;
                             }
                         });
-        View.OnTouchListener listener = (v, event) -> {
-            if (locked) {
-                return true;
-            }
-            scaleDetector.onTouchEvent(event);
-            detector.onTouchEvent(event);
-            handleDrag(event);
-            return true;
-        };
-        surfaceView.setOnTouchListener(listener);
-        videoRoot.setOnTouchListener(listener);
+        videoRoot.setContentDescription(getString(R.string.playback_controls));
+        videoRoot.setOnClickListener(v -> {
+            if (!locked) toggleBars();
+        });
     }
 
     private boolean longPressing;
@@ -2301,20 +2318,39 @@ public class VideoPlayerActivity extends Activity {
         }
     }
 
+    private android.app.PictureInPictureParams pipParams() {
+        android.app.PictureInPictureParams.Builder builder = new android.app.PictureInPictureParams.Builder();
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        if (surfaceView != null && surfaceView.getGlobalVisibleRect(bounds) && !bounds.isEmpty()) {
+            builder.setSourceRectHint(bounds);
+        }
+        if (videoWidth > 0 && videoHeight > 0 && videoWidth <= 2.39 * videoHeight
+                && videoHeight <= 2.39 * videoWidth) {
+            builder.setAspectRatio(new android.util.Rational(videoWidth, videoHeight));
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setAutoEnterEnabled(player != null && player.isPlaying());
+        }
+        return builder.build();
+    }
+
+    private void updatePip() {
+        if (Build.VERSION.SDK_INT < 31 || destroyed || !getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        try {
+            setPictureInPictureParams(pipParams());
+        } catch (IllegalArgumentException | IllegalStateException ignored) {
+        }
+    }
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying()) {
+        if (Build.VERSION.SDK_INT < 31 && player != null && player.isPlaying()
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             try {
-                android.app.PictureInPictureParams.Builder builder =
-                        new android.app.PictureInPictureParams.Builder();
-                if (videoWidth > 0 && videoHeight > 0) {
-                    builder.setAspectRatio(new android.util.Rational(
-                            videoWidth, videoHeight));
-                }
-                enterPictureInPictureMode(builder.build());
-            } catch (Exception ignored) {
-
+                enterPictureInPictureMode(pipParams());
+            } catch (IllegalArgumentException | IllegalStateException ignored) {
             }
         }
     }
@@ -2337,7 +2373,7 @@ public class VideoPlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         cancelCountdown(false);
-        if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode()) {
+        if (!isInPictureInPictureMode()) {
             session.setPagePlayable(false);
             saveProgress(false);
             applyPlayIntent();
@@ -2362,7 +2398,7 @@ public class VideoPlayerActivity extends Activity {
     protected void onPause() {
         super.onPause();
         if (player != null) {
-            boolean inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+            boolean inPip = isInPictureInPictureMode();
             if (!inPip) {
                 cancelCountdown(false);
             }

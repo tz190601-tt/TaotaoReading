@@ -591,20 +591,13 @@ public final class ComicImageLoader {
             return null;
         }
         try {
-            return fetchBytesAttempt(url, opt, false);
-        } catch (javax.net.ssl.SSLException e) {
-            try {
-                return fetchBytesAttempt(url, opt, true);
-            } catch (Exception e2) {
-                return null;
-            }
+            return fetchBytesAttempt(url, opt);
         } catch (Exception e) {
             return null;
         }
     }
 
-    private static byte[] fetchBytesAttempt(String url, CharsetDecider.UrlOptions opt,
-                                            boolean relaxSsl) throws Exception {
+    private static byte[] fetchBytesAttempt(String url, CharsetDecider.UrlOptions opt) throws Exception {
         String curUrl = url;
         java.util.Map<String, String> curHeaders =
                 new java.util.LinkedHashMap<String, String>(opt.headers);
@@ -615,7 +608,6 @@ public final class ComicImageLoader {
             try {
                 conn = (HttpURLConnection) new URL(Http.encodeUrlForRequest(curUrl))
                         .openConnection();
-                if (relaxSsl) Http.relaxSsl(conn);
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
                 conn.setInstanceFollowRedirects(false);

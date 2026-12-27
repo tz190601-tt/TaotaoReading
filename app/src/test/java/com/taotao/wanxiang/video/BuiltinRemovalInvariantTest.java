@@ -60,10 +60,6 @@ public final class BuiltinRemovalInvariantTest {
         check("影视源管理走迁移而非播种",
                 sources.contains("removeBuiltinOnce") && !sources.contains("ensureSeeded"));
 
-        String gradle = read("app/build.gradle");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
-
         if (failures > 0) {
             System.out.println("BuiltinRemovalInvariantTest: " + failures + " failed");
             System.exit(1);

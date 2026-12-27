@@ -7,6 +7,10 @@ import android.widget.ScrollView;
 final class BoundedScrollView extends ScrollView {
     private final int maxHeightPx;
 
+    public BoundedScrollView(Context ctx) {
+        this(ctx, Integer.MAX_VALUE);
+    }
+
     BoundedScrollView(Context context, int maxHeightPx) {
         super(context);
         this.maxHeightPx = maxHeightPx;

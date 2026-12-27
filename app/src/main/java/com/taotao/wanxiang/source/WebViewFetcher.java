@@ -74,27 +74,6 @@ public final class WebViewFetcher {
         return httpCode >= 400 ? "http:" + httpCode : null;
     }
 
-    static boolean sslProceedAllowed(String targetUrl, String errorUrl) {
-        String t = hostOf(targetUrl);
-        String e = hostOf(errorUrl);
-        if (t == null || e == null) {
-            return false;
-        }
-        return t.equals(e) || t.endsWith("." + e) || e.endsWith("." + t);
-    }
-
-    private static String hostOf(String url) {
-        if (url == null) {
-            return null;
-        }
-        try {
-            String h = new java.net.URL(url.trim()).getHost();
-            return h == null || h.isEmpty() ? null : h.toLowerCase(Locale.ROOT);
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
     public static boolean containsTocMarker(String html) {
         if (html == null) {
             return false;
@@ -129,6 +108,12 @@ public final class WebViewFetcher {
         if (url == null) return false;
         String u = url.trim().toLowerCase(java.util.Locale.ROOT);
         return u.startsWith("http://") || u.startsWith("https://");
+    }
+
+    static boolean pageCertificateFailed(String failed, String current, String initial) {
+        return failed == null || failed.isEmpty()
+                || com.taotao.wanxiang.util.Http.sameOrigin(failed, current)
+                || com.taotao.wanxiang.util.Http.sameOrigin(failed, initial);
     }
 
     private static final Object COOKIE_SESSION_LOCK = new Object();
@@ -263,11 +248,8 @@ public final class WebViewFetcher {
         holder.addView(wv, new ViewGroup.LayoutParams(1, 1));
 
         WebSettings s = wv.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
+        com.taotao.wanxiang.util.SourceWebSettings.configure(s);
         s.setLoadsImagesAutomatically(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
         String ua = headerIgnoreCase(headers, "User-Agent");
         if (ua != null && !ua.trim().isEmpty()) {
             s.setUserAgentString(ua.trim());
@@ -308,12 +290,11 @@ public final class WebViewFetcher {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler,
                                            SslError error) {
-                String errUrl = error == null ? null : error.getUrl();
-                if (sslProceedAllowed(url, errUrl)) {
-                    SourceEngine.log("WebViewFetcher SSL 受控放行: " + errUrl);
-                    handler.proceed();
-                } else {
-                    handler.cancel();
+                handler.cancel();
+                if (pageCertificateFailed(error == null ? null : error.getUrl(), view.getUrl(), url)) {
+                    cancelled.set(true);
+                    failureRef.set("error:" + ERROR_FAILED_SSL_HANDSHAKE);
+                    latch.countDown();
                 }
             }
 
@@ -394,8 +375,8 @@ public final class WebViewFetcher {
                     SourceEngine.log("WebViewFetcher 主帧错误: "
                             + (error == null ? "?" : error.getDescription())
                             + " url=" + request.getUrl());
-                    if (!polling.get()) {
-
+                    if (!polling.get() || (error != null && error.getErrorCode() == ERROR_FAILED_SSL_HANDSHAKE)) {
+                        cancelled.set(true);
                         failureRef.compareAndSet(null, "error:"
                                 + (error == null ? "?" : error.getErrorCode()));
                         latch.countDown();
@@ -427,10 +408,15 @@ public final class WebViewFetcher {
             new Handler(Looper.getMainLooper()).post(() -> {
                 try {
                     CookieManager cm = CookieManager.getInstance();
-                    cm.removeAllCookies(value -> {
-                        ok.set(Boolean.TRUE.equals(value));
-                        cm.flush();
-                        cleared.countDown();
+                    cm.removeAllCookies(removed -> {
+                        try {
+                            cm.flush();
+                            ok.set(!cm.hasCookies());
+                        } catch (RuntimeException ignored) {
+                            ok.set(false);
+                        } finally {
+                            cleared.countDown();
+                        }
                     });
                 } catch (Throwable t) {
                     cleared.countDown();
@@ -671,11 +657,8 @@ public final class WebViewFetcher {
         };
         holder.addView(wv, new ViewGroup.LayoutParams(1, 1));
         WebSettings s = wv.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
+        com.taotao.wanxiang.util.SourceWebSettings.configure(s);
         s.setLoadsImagesAutomatically(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
         String ua = headerIgnoreCase(headers, "User-Agent");
         if (ua != null && !ua.trim().isEmpty()) {
             s.setUserAgentString(ua.trim());
@@ -726,12 +709,12 @@ public final class WebViewFetcher {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler,
                                            SslError error) {
-                String errUrl = error == null ? null : error.getUrl();
-                if (sslProceedAllowed(url, errUrl)) {
-                    SourceEngine.log("WebViewFetcher SSL 受控放行: " + errUrl);
-                    handler.proceed();
-                } else {
-                    handler.cancel();
+                handler.cancel();
+                if (pageCertificateFailed(error == null ? null : error.getUrl(), view.getUrl(), url)) {
+                    cancelled.set(true);
+                    resultRef.compareAndSet(null, new JsOutcome(null, null,
+                            "error:" + ERROR_FAILED_SSL_HANDSHAKE));
+                    latch.countDown();
                 }
             }
 
@@ -841,7 +824,9 @@ public final class WebViewFetcher {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request,
                                         WebResourceError error) {
-                if (request != null && request.isForMainFrame() && !polling.get()) {
+                if (request != null && request.isForMainFrame()
+                        && (!polling.get() || (error != null && error.getErrorCode() == ERROR_FAILED_SSL_HANDSHAKE))) {
+                    cancelled.set(true);
                     resultRef.compareAndSet(null, new JsOutcome(null, null,
                             "error:" + (error == null ? "?" : error.getErrorCode())));
                     latch.countDown();
@@ -999,6 +984,7 @@ public final class WebViewFetcher {
                 }
             });
         }
+        if (done && cancelled.get()) return null;
         String media = mediaRef.get();
         if (media == null) {
             media = mp4Ref.get();
@@ -1030,11 +1016,8 @@ public final class WebViewFetcher {
         };
         holder.addView(wv, new ViewGroup.LayoutParams(1, 1));
         WebSettings s = wv.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
+        com.taotao.wanxiang.util.SourceWebSettings.configure(s);
         s.setLoadsImagesAutomatically(false);
-        s.setAllowFileAccess(false);
-        s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         String ua = headerIgnoreCase(headers, "User-Agent");
         if (ua != null && !ua.trim().isEmpty()) {
@@ -1103,6 +1086,10 @@ public final class WebViewFetcher {
             public void onReceivedSslError(WebView view, SslErrorHandler handler,
                                            SslError error) {
                 handler.cancel();
+                if (pageCertificateFailed(error == null ? null : error.getUrl(), view.getUrl(), url)) {
+                    cancelled.set(true);
+                    latch.countDown();
+                }
             }
 
             @Override
@@ -1113,6 +1100,7 @@ public final class WebViewFetcher {
 
             @Override
             public void onPageFinished(WebView view, String finishedUrl) {
+                if (cancelled.get()) return;
                 blockRealtimeChannels(view);
                 if (finishedUrl != null && !finishedUrl.isEmpty()) {
                     finalPageRef.set(finishedUrl);
@@ -1141,6 +1129,9 @@ public final class WebViewFetcher {
             public void onReceivedError(WebView view, WebResourceRequest request,
                                         WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
+                    if (error != null && error.getErrorCode() == ERROR_FAILED_SSL_HANDSHAKE) {
+                        cancelled.set(true);
+                    }
                     latch.countDown();
                 }
             }

@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadFactory;
@@ -20,6 +21,8 @@ public final class App {
     private static volatile ExecutorService ioPool;
     private static volatile ExecutorService searchPool;
     private static volatile Handler mainHandler;
+    private static final ExecutorService storage =
+            Executors.newSingleThreadExecutor(namedFactory("taotao-storage-"));
 
     private App() {
     }
@@ -39,6 +42,10 @@ public final class App {
 
     public static int droppedTaskCount() {
         return droppedTasks.get();
+    }
+
+    public static void persist(Runnable task) {
+        storage.execute(task);
     }
 
     static ThreadPoolExecutor newBoundedPool(int threads, int queueCapacity, String prefix) {

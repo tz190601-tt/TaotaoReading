@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.ui;
 
+import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -819,9 +820,10 @@ public class BookshelfPage extends PageView {
             App.onMain(() -> {
                 loading = false;
                 if (isAttachedToWindow()) {
-                    stripToday.setText("今日 " + ReadingStats.todayMinutes(todaySec)
-                            + "/" + goal + " 分钟");
-                    stripStreak.setText("连续 " + streak + " 天");
+                    stripToday.setText(stripToday.getContext().getString(R.string.reading_today,
+                            ReadingStats.todayMinutes(todaySec), goal));
+                    stripStreak.setText(stripStreak.getContext().getString(R.string.reading_streak,
+                            streak));
                     stripRing.setRatio(ReadingStats.goalRatio(todaySec, goal));
                     dlMeta = meta;
                     comicSourceUrls = comicSet;
@@ -912,25 +914,9 @@ public class BookshelfPage extends PageView {
                 "删除", () -> {
                     final String groupName = groups.groupOf(b.id);
                     Runnable remove = () -> {
-                        BackupStore.Snapshot snap = BackupStore.snapshot(ctx,
-                                "books", "id=?",
-                                new String[]{String.valueOf(b.id)});
-                        BackupStore.snapshotInto(ctx, snap, "chapters",
-                                "book_id=?", new String[]{String.valueOf(b.id)});
-                        BackupStore.snapshotInto(ctx, snap, "bookmarks",
-                                "book_id=?", new String[]{String.valueOf(b.id)});
-                        if (b.localPath != null) {
-                            BackupStore.moveToTrash(ctx, snap, b.localPath);
-                        }
-                        if (b.coverUrl != null && b.coverUrl.startsWith("file://")) {
-                            BackupStore.moveToTrash(ctx, snap,
-                                    b.coverUrl.substring("file://".length()));
-                        }
-                        final boolean removed = bookDao.delete(b.id);
+                        BackupStore.Snapshot snap = bookDao.moveToTrash(b.id);
                         App.onMain(() -> {
-                            if (!removed) {
-                                App.io().execute(
-                                        () -> BackupStore.restore(ctx, snap));
+                            if (snap == null) {
                                 Widgets.toast(ctx, "删除失败，请稍后重试");
                                 return;
                             }
@@ -938,9 +924,9 @@ public class BookshelfPage extends PageView {
                             saveGroups();
                             reload();
                             UndoBar.show(ctx, "已删除《" + safe(b.name) + "》",
-                                    () -> App.io().execute(() -> {
+                                    () -> App.persist(() -> {
                                         boolean restored =
-                                                BackupStore.restore(ctx, snap);
+                                                bookDao.finishDelete(b.id, snap, true);
                                         App.onMain(() -> {
                                             if (restored && groupName != null) {
                                                 groups.assign(b.id, groupName);
@@ -951,15 +937,15 @@ public class BookshelfPage extends PageView {
                                             reload();
                                         });
                                     }),
-                                    () -> App.io().execute(
-                                            () -> BackupStore.purge(snap)));
+                                    () -> App.persist(
+                                            () -> bookDao.finishDelete(b.id, snap, false)));
                         });
                     };
                     BookDownloader.get().removeQueued(b.id);
                     if (BookDownloader.get().isDownloading(b.id)) {
                         BookDownloader.get().cancelAndThen(remove);
                     } else {
-                        App.io().execute(remove);
+                        App.persist(remove);
                     }
                 });
     }

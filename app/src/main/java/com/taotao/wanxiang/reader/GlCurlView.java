@@ -41,10 +41,9 @@ public class GlCurlView extends CurlView {
     public GlCurlView(Context ctx) {
         super(ctx);
 
-        setOnTouchListener(new OnTouchListener() {
-            @Override public boolean onTouch(View v, MotionEvent e) {
-                return onTouchGateway(v, e);
-            }
+        setContentDescription(ctx.getString(com.taotao.wanxiang.R.string.reader_menu));
+        setOnClickListener(v -> {
+            if (host != null) host.onTapZone(1);
         });
     }
 
@@ -52,7 +51,8 @@ public class GlCurlView extends CurlView {
 
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
-    private boolean onTouchGateway(View v, MotionEvent e) {
+    @Override
+    public boolean onTouch(View v, MotionEvent e) {
         if (host != null) host.onInteraction();
         int action = e.getActionMasked();
 
@@ -94,6 +94,15 @@ public class GlCurlView extends CurlView {
                 if (longPressed) {
                     longPressed = false;
                     recycleVelocityTracker();
+                    return true;
+                }
+                    if (!forwarding && CurlGesture.isTap(e.getX() - downX, e.getY() - downY, dp(10))) {
+                    recycleVelocityTracker();
+                    float w = getWidth();
+                    if (w <= 0) return true;
+                    if (e.getX() < w / 3f) sideTurn(false, e.getY());
+                    else if (e.getX() > w * 2f / 3f) sideTurn(true, e.getY());
+                    else v.performClick();
                     return true;
                 }
                 float vx = currentVelocityX();
@@ -148,26 +157,11 @@ public class GlCurlView extends CurlView {
             }
             return super.onTouch(v, e);
         }
-        if (CurlGesture.isTap(dx, dy, dp(10))) {
-            handleTap(e.getX(), e.getY());
-        } else if (CurlGesture.isFlingTurn(dx, dy, vx, dp(24))) {
+        if (CurlGesture.isFlingTurn(dx, dy, vx, dp(24))) {
 
             sideTurn(dx < 0, e.getY());
         }
         return true;
-    }
-
-    private void handleTap(float x, float y) {
-        if (host == null) return;
-        float w = getWidth();
-        if (w <= 0) return;
-        if (x < w / 3f) {
-            sideTurn(false, y);
-        } else if (x > w * 2f / 3f) {
-            sideTurn(true, y);
-        } else {
-            host.onTapZone(1);
-        }
     }
 
     private void sideTurn(boolean next, float y) {

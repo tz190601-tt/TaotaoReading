@@ -55,6 +55,7 @@ public class HomePage extends PageView {
     private final AtomicInteger loadGeneration = new AtomicInteger(0);
     private LinearLayout header;
     private LinearLayout listRoot;
+    private ScrollView contentScroll;
     private EditText searchInput;
     private final TextView[] filterChips = new TextView[FILTERS.length];
     private int typeFilter = -1;
@@ -66,7 +67,11 @@ public class HomePage extends PageView {
     private List<HomeLogic.Item> shows = new ArrayList<>();
     private GlobalSearch online;
     private int localLimit = 12;
-    private int filterGeneration;
+    private volatile int filterGeneration;
+    private List<HomeLogic.Item> musicPool;
+    private LinearLayout onlineArea;
+    private TextView onlineAction;
+    private final Runnable refreshOnline = this::renderOnline;
     private List<HomeLogic.Item> cachedHits;
     private List<HomeLogic.Item> searchPool = new ArrayList<>();
     private boolean hasAnyContent;
@@ -169,7 +174,7 @@ public class HomePage extends PageView {
         root.addView(header);
 
         ScrollView scroll = new ScrollView(ctx);
-        scroll.setClipToPadding(false);
+        contentScroll = scroll;
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         listRoot = new LinearLayout(ctx);
@@ -191,8 +196,13 @@ public class HomePage extends PageView {
                     Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
         if (listRoot != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) contentScroll.getLayoutParams();
+            if (lp.bottomMargin != bottomSpacePx) {
+                lp.bottomMargin = bottomSpacePx;
+                contentScroll.setLayoutParams(lp);
+            }
             listRoot.setPadding(0, Dimen.dp(getContext(), Design.SPACE_SM), 0,
-                    bottomSpacePx + Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
+                    Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
         }
     }
 
@@ -228,8 +238,11 @@ public class HomePage extends PageView {
 
     private void reload() {
         final int generation = loadGeneration.incrementAndGet();
+        filterGeneration++;
+        musicPool = null;
         final Context ctx = getContext().getApplicationContext();
         App.io().execute(() -> {
+            if (generation != loadGeneration.get()) return;
             long[] times = {0, PlaybackTime.today(ctx, "video"), PlaybackTime.today(ctx, "music")};
             List<HomeLogic.Item> continueRaw = new ArrayList<>();
             List<HomeLogic.Item> favorites = new ArrayList<>();
@@ -248,6 +261,7 @@ public class HomePage extends PageView {
                 }
             } catch (Exception ignored) {
             }
+            if (generation != loadGeneration.get()) return;
             try {
                 VideoDao videoDao = new VideoDao(ctx);
                 for (WatchEntry entry : videoDao.listHistory(30)) {
@@ -264,6 +278,7 @@ public class HomePage extends PageView {
                 }
             } catch (Exception ignored) {
             }
+            if (generation != loadGeneration.get()) return;
             List<HomeLogic.Item> recentRaw = new ArrayList<>();
             try {
                 MusicDao musicDao = new MusicDao(ctx);
@@ -273,33 +288,26 @@ public class HomePage extends PageView {
                     HomeLogic.Item now = musicItem(recent.get(0));
                     now.time = recent.get(0).lastPlayedAt;
                     continueRaw.add(now);
-                    MusicDao.QueueSnapshot snap = musicDao.loadQueue();
-                    if (snap != null && snap.positionMs > 0) {
-                        int at = snap.entryIds.indexOf(snap.currentEntryId);
-                        if (at >= 0 && at < snap.trackIds.size() && snap.trackIds.get(at) == now.trackId) {
-                            now.progressLabel = "听至 " + MusicLogic.formatTime(snap.positionMs);
-                            if (!recent.get(0).isOnline() && recent.get(0).durationMs > 0) {
-                                now.progress = (int) Math.min(100, snap.positionMs * 100 / recent.get(0).durationMs);
-                            }
+                    long position = musicDao.resumePosition(now.trackId);
+                    if (position > 0) {
+                        now.progressLabel = "听至 " + MusicLogic.formatTime(position);
+                        if (!recent.get(0).isOnline() && recent.get(0).durationMs > 0) {
+                            now.progress = (int) Math.min(100, position * 100 / recent.get(0).durationMs);
                         }
                     }
                     for (MusicTrack track : recent) {
                         recentRaw.add(musicItem(track));
                     }
                 }
-                for (MusicTrack track : musicDao.listTracks()) {
-                    any = true;
-                    pool.add(musicItem(track));
-                }
-                for (MusicTrack track : musicDao.listLiked()) {
-                    favorites.add(musicItem(track));
-                }
+                if (!any) any = musicDao.hasTracks();
+                for (MusicTrack track : musicDao.homeFavorites()) favorites.add(musicItem(track));
                 for (MusicDao.Playlist playlist : musicDao.listPlaylists()) {
                     any = true;
-                    pool.add(playlistItem(musicDao, playlist));
+                    pool.add(playlistItem(playlist));
                 }
             } catch (Exception ignored) {
             }
+            if (generation != loadGeneration.get()) return;
             java.util.Map<String, Long> hiddenItems = HomeLogic.parseHiddenItems(
                     Prefs.getString(ctx, PREF_HIDDEN_ITEMS, ""));
             final List<HomeLogic.Item> continueFinal =
@@ -395,7 +403,7 @@ public class HomePage extends PageView {
         return item;
     }
 
-    private HomeLogic.Item playlistItem(MusicDao dao, MusicDao.Playlist playlist) {
+    private HomeLogic.Item playlistItem(MusicDao.Playlist playlist) {
         HomeLogic.Item item = new HomeLogic.Item();
         item.type = HomeLogic.TYPE_PLAYLIST;
         item.key = "playlist:" + playlist.id;
@@ -403,20 +411,40 @@ public class HomePage extends PageView {
         item.subtitle = "歌单";
         item.time = playlist.updateTime;
         item.playlistId = playlist.id;
-        try {
-            List<MusicTrack> tracks = dao.playlistCoverTracks(playlist.id, 12);
-            item.coverTracks = tracks;
-            if (!tracks.isEmpty()) {
-                MusicTrack first = tracks.get(0);
-                item.coverUrl = first.coverUrl == null ? "" : first.coverUrl;
-                item.sourceKey = first.sourceKey == null ? "" : first.sourceKey;
-                item.uri = first.uri == null ? "" : first.uri;
-                item.kind = first.kind;
-                item.trackId = first.id;
-            }
-        } catch (Exception ignored) {
-        }
         return item;
+    }
+
+    private void loadResultCovers(MusicDao dao, List<HomeLogic.Item> results) {
+        List<MusicDao.Playlist> lists = new ArrayList<>();
+        for (HomeLogic.Item item : results) {
+            if (item.type != HomeLogic.TYPE_PLAYLIST) continue;
+            MusicDao.Playlist playlist = new MusicDao.Playlist();
+            playlist.id = item.playlistId;
+            lists.add(playlist);
+        }
+        if (lists.isEmpty()) return;
+        java.util.Map<Long, List<MusicTrack>> covers = dao.playlistCovers(lists, 12);
+        for (int i = 0; i < results.size(); i++) {
+            HomeLogic.Item item = results.get(i);
+            if (item.type != HomeLogic.TYPE_PLAYLIST) continue;
+            List<MusicTrack> tracks = covers.get(item.playlistId);
+            if (tracks == null || tracks.isEmpty()) continue;
+            HomeLogic.Item copy = new HomeLogic.Item();
+            copy.key = item.key;
+            copy.type = item.type;
+            copy.playlistId = item.playlistId;
+            copy.time = item.time;
+            copy.title = item.title;
+            copy.subtitle = item.subtitle;
+            copy.coverTracks = tracks;
+            MusicTrack first = tracks.get(0);
+            copy.coverUrl = first.coverUrl;
+            copy.sourceKey = first.sourceKey;
+            copy.uri = first.uri;
+            copy.kind = first.kind;
+            copy.trackId = first.id;
+            results.set(i, copy);
+        }
     }
 
     private void render() {
@@ -499,6 +527,7 @@ public class HomePage extends PageView {
     }
 
     private void resetSearch() {
+        handler.removeCallbacks(refreshOnline);
         if (online != null) online.cancel();
         online = null;
         localLimit = 12;
@@ -507,6 +536,11 @@ public class HomePage extends PageView {
     }
 
     public void stopOnlineSearch() {
+        loadGeneration.incrementAndGet();
+        filterGeneration++;
+        musicPool = null;
+        handler.removeCallbacks(refreshOnline);
+        if (pendingSearch != null) handler.removeCallbacks(pendingSearch);
         if (online != null && online.running()) resetSearch();
     }
 
@@ -526,7 +560,21 @@ public class HomePage extends PageView {
         return button;
     }
 
+    private void renderOnline() {
+        if (online == null || onlineArea == null || !isShown()) return;
+        onlineAction.setText(online.status());
+        onlineArea.removeAllViews();
+        String[] labels = {"在线书漫", "在线影视", "在线音乐"};
+        for (int type = 0; type < labels.length; type++) {
+            List<HomeLogic.Item> items = online.items(type);
+            if (items.isEmpty()) continue;
+            onlineArea.addView(heading(labels[type]));
+            onlineArea.addView(groupedRows(items, false));
+        }
+    }
+
     private void renderSearch(String q) {
+        onlineArea = null;
         if (!q.isEmpty()) {
             TextView button = action(online == null ? "搜索在线源" : online.status());
             button.setOnClickListener(v -> {
@@ -540,21 +588,18 @@ public class HomePage extends PageView {
                     recordSearchHistory();
                     online = new GlobalSearch(getContext(), HomeLogic.cleanSearchQuery(q), typeFilter,
                             () -> {
-                                if (isShown()) render();
+                                handler.removeCallbacks(refreshOnline);
+                                handler.postDelayed(refreshOnline, 80);
                             });
                 }
                 render();
             });
+            onlineAction = button;
             listRoot.addView(button);
-        }
-        if (online != null) {
-            String[] labels = {"在线书漫", "在线影视", "在线音乐"};
-            for (int type = 0; type < labels.length; type++) {
-                List<HomeLogic.Item> items = online.items(type);
-                if (items.isEmpty()) continue;
-                listRoot.addView(heading(labels[type]));
-                listRoot.addView(groupedRows(items, false));
-            }
+            onlineArea = new LinearLayout(getContext());
+            onlineArea.setOrientation(LinearLayout.VERTICAL);
+            listRoot.addView(onlineArea);
+            renderOnline();
         }
         int generation = ++filterGeneration;
         List<HomeLogic.Item> pool = searchPool;
@@ -563,10 +608,36 @@ public class HomePage extends PageView {
             showLocal(cachedHits, q);
             return;
         }
+        List<HomeLogic.Item> music = musicPool;
+        Context app = getContext().getApplicationContext();
         App.io().execute(() -> {
-            List<HomeLogic.Item> results = HomeLogic.filterSearch(pool, q, filter);
+            if (generation != filterGeneration) return;
+            List<HomeLogic.Item> candidates = new ArrayList<>(pool);
+            List<HomeLogic.Item> loaded = music == null ? new ArrayList<>() : music;
+            boolean needMusic = HomeLogic.typeMatches(HomeLogic.TYPE_MUSIC, filter);
+            MusicDao dao = new MusicDao(app);
+            if (needMusic) {
+                if (music == null) {
+                    try {
+                        for (MusicTrack track : dao.listTracks()) {
+                            if (generation != filterGeneration) return;
+                            loaded.add(musicItem(track));
+                        }
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+                candidates.addAll(loaded);
+            }
+            if (generation != filterGeneration) return;
+            List<HomeLogic.Item> results = HomeLogic.filterSearch(candidates, q, filter);
+            if (generation != filterGeneration) return;
+            try {
+                loadResultCovers(dao, results);
+            } catch (RuntimeException ignored) {
+            }
             App.onMain(() -> {
                 if (generation != filterGeneration || !isShown()) return;
+                if (needMusic) musicPool = loaded;
                 cachedHits = results;
                 showLocal(results, q);
             });
@@ -792,30 +863,27 @@ public class HomePage extends PageView {
     }
 
     private void renderEmpty() {
-        listRoot.addView(Widgets.emptyState(getContext(), Icons.TAB_HOME,
-                "暂无内容", "在「我的」导入聚合源后，这里会汇总你的最近使用"));
-        LinearLayout buttons = new LinearLayout(getContext());
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView importBook = Widgets.primaryButton(getContext(), "去书架");
-        importBook.setOnClickListener(v -> showPage(PageKeys.BOOKS));
-        buttons.addView(importBook);
-        TextView addMusic = Widgets.ghostButton(getContext(), "去音乐");
-        addMusic.setOnClickListener(v -> showPage(PageKeys.MUSIC));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
-        buttons.addView(addMusic, lp);
-        TextView importVideo = Widgets.ghostButton(getContext(), "导入影视源");
-        importVideo.setOnClickListener(v -> getContext().startActivity(
-                new Intent(getContext(), VideoSourcesActivity.class)));
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp2.leftMargin = Dimen.dp(getContext(), Design.SPACE_ITEM);
-        buttons.addView(importVideo, lp2);
-        listRoot.addView(buttons);
+        Context ctx = getContext();
+        LinearLayout empty = Widgets.emptyState(ctx, Icons.TAB_HOME, "暂无内容", null);
+        int inset = Dimen.dp(ctx, Design.SPACE_PAGE);
+        empty.setPadding(inset, inset, inset, inset);
+        listRoot.addView(empty);
+        ActionRows buttons = new ActionRows(ctx);
+        buttons.balancePairs();
+        buttons.setPadding(inset, 0, inset, 0);
+        TextView aggregate = Widgets.primaryButton(ctx, "聚合源导入");
+        aggregate.setOnClickListener(v -> MinePage.startAggregateImport(ctx));
+        buttons.addView(aggregate);
+        TextView books = Widgets.ghostButton(ctx, "去书架");
+        books.setOnClickListener(v -> showPage(PageKeys.BOOKS));
+        buttons.addView(books);
+        TextView video = Widgets.ghostButton(ctx, "导入影视源");
+        video.setOnClickListener(v -> ctx.startActivity(new Intent(ctx, VideoSourcesActivity.class)));
+        buttons.addView(video);
+        TextView music = Widgets.ghostButton(ctx, "去音乐");
+        music.setOnClickListener(v -> showPage(PageKeys.MUSIC));
+        buttons.addView(music);
+        listRoot.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void showPage(String key) {

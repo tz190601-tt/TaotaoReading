@@ -44,9 +44,10 @@
 ## 构建
 
 - 环境：JDK 17+、Android SDK Build-Tools 35、compileSdk 35；minSdk 26 / targetSdk 35
-- Windows 下运行 `.\build.ps1`：先跑 JVM 自测，再生成 `TaotaoReading.apk`；`-SkipTests` 只构建，`-SkipBuild` 只自测
+- Windows 下用 PowerShell 运行 `.\build.ps1`，通过项目的 Gradle Wrapper 执行 JVM 自测并生成 `TaotaoReading.apk`。发布构建需要在本机 `local.properties` 配好原有签名。
+- `.\build.ps1 -SkipBuild` 只跑自测，`.\build.ps1 -SkipTests -DebugApk` 只生成调试包，输出到 `app/build/outputs/apk/debug/`。依赖已缓存时可加 `-Offline`。
 - Linux 下运行 `./build-manual.sh`：需 `ANDROID_HOME` 与 `TAOTAO_STORE_FILE/TAOTAO_STORE_PASSWORD/TAOTAO_KEY_ALIAS/TAOTAO_KEY_PASSWORD`，版本号从 AndroidManifest 读取，先跑 JVM 自测，再生成发布签名 `TaotaoWanxiang-v<版本>.apk`
-- 依赖由构建脚本从 Maven Central 下载固定版本到 `.build/cache/` 并做 SHA-256 校验，不向仓库提交 jar
+- Windows 构建使用 `app/build.gradle` 中声明的依赖。Linux 手动脚本把依赖缓存在 `.build/cache/`，并校验 SHA-256。
 - Android Studio 可直接使用仓库内 Gradle Wrapper（`.\gradlew.bat :app:assembleDebug`）
 
 ## 文档

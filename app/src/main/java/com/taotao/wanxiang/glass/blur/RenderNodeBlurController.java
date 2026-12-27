@@ -1,7 +1,7 @@
 /* Adapted from Dimezis/BlurView under Apache-2.0. Package and integration changed for TaotaoReading. */
 package com.taotao.wanxiang.glass.blur;
 
-import android.annotation.TargetApi;
+import androidx.annotation.RequiresApi;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,7 +16,7 @@ import android.view.ViewTreeObserver;
 
 import com.taotao.wanxiang.glass.blur.SizeScaler.Size;
 
-@TargetApi(Build.VERSION_CODES.S)
+@RequiresApi(Build.VERSION_CODES.S)
 public class RenderNodeBlurController implements BlurController {
     private final int[] targetLocation = new int[2];
     private final int[] blurViewLocation = new int[2];

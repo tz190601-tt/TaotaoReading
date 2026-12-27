@@ -299,7 +299,7 @@ public final class AggregateImporter {
                 row.url = s.bookSourceUrl;
                 row.name = s.bookSourceName;
                 row.group = s.bookSourceGroup;
-                row.enabled = s.enabled;
+                row.enabled = true;
                 row.rawJson = s.rawJson;
                 rows.add(row);
                 if (s.isComic()) comics++;

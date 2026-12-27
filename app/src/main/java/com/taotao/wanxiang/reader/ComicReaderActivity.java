@@ -74,7 +74,7 @@ public class ComicReaderActivity extends Activity {
     private volatile int preloadedChapter = -1;
 
     private final ProgressCoalescer progressSaver =
-            new ProgressCoalescer(r -> App.io().execute(r));
+            new ProgressCoalescer(App::persist);
     private GlassDialog.Handle tocDialog;
 
     private boolean chapterFromDownload;
@@ -192,7 +192,28 @@ public class ComicReaderActivity extends Activity {
         blurTarget = new BlurTarget(this);
         root.addView(blurTarget, new FrameLayout.LayoutParams(-1, -1));
 
-        scrollView = new ScrollView(this);
+        final android.view.GestureDetector tapDetector = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onSingleTapUp(MotionEvent e) {
+                        float x = e.getX();
+                        int width = scrollView.getWidth();
+                        if (x > width / 3f && x < width * 2f / 3f) {
+                            scrollView.performClick();
+                        }
+                        return false;
+                    }
+                });
+        scrollView = new ScrollView(this) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                tapDetector.onTouchEvent(event);
+                if (event.getActionMasked() == MotionEvent.ACTION_MOVE) userScrolled = true;
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        scrollView.setContentDescription(getString(com.taotao.wanxiang.R.string.reader_menu));
+        scrollView.setOnClickListener(v -> toggleMenu());
         scrollView.setFillViewport(true);
         pageList = new LinearLayout(this);
         pageList.setOrientation(LinearLayout.VERTICAL);
@@ -205,37 +226,8 @@ public class ComicReaderActivity extends Activity {
             }
         });
 
-        final android.view.GestureDetector tapDetector = new android.view.GestureDetector(this,
-                new android.view.GestureDetector.SimpleOnGestureListener() {
-                    @Override
-                    public boolean onSingleTapUp(MotionEvent e) {
-                        float x = e.getX();
-                        int width = scrollView.getWidth();
-                        if (x > width / 3f && x < width * 2f / 3f) {
-                            toggleMenu();
-                        }
-                        return false;
-                    }
-                });
-        scrollView.setOnTouchListener((v, e) -> {
-            tapDetector.onTouchEvent(e);
-            if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                userScrolled = true;
-            }
-            return false;
-        });
         blurTarget.addView(scrollView, new FrameLayout.LayoutParams(-1, -1));
 
-        pageBox = new LinearLayout(this);
-        pageBox.setOrientation(LinearLayout.HORIZONTAL);
-        pageBox.setBackgroundColor(Color.BLACK);
-        pageImage = new ImageView(this);
-        pageImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        pageBox.addView(pageImage, new LinearLayout.LayoutParams(0, -1, 1f));
-        pageImage2 = new ImageView(this);
-        pageImage2.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        pageImage2.setVisibility(View.GONE);
-        pageBox.addView(pageImage2, new LinearLayout.LayoutParams(0, -1, 1f));
         final android.view.GestureDetector pageGesture = new android.view.GestureDetector(this,
                 new android.view.GestureDetector.SimpleOnGestureListener() {
                     @Override
@@ -253,7 +245,7 @@ public class ComicReaderActivity extends Activity {
                         } else if (x > width * 2f / 3f) {
                             turnPage(1);
                         } else {
-                            toggleMenu();
+                            pageBox.performClick();
                         }
                         return true;
                     }
@@ -272,7 +264,23 @@ public class ComicReaderActivity extends Activity {
                         return false;
                     }
                 });
-        pageBox.setOnTouchListener((v, e) -> pageGesture.onTouchEvent(e));
+        pageBox = new LinearLayout(this) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                return pageGesture.onTouchEvent(event);
+            }
+        };
+        pageBox.setContentDescription(getString(com.taotao.wanxiang.R.string.reader_menu));
+        pageBox.setOnClickListener(v -> toggleMenu());
+        pageBox.setOrientation(LinearLayout.HORIZONTAL);
+        pageBox.setBackgroundColor(Color.BLACK);
+        pageImage = new ImageView(this);
+        pageImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pageBox.addView(pageImage, new LinearLayout.LayoutParams(0, -1, 1f));
+        pageImage2 = new ImageView(this);
+        pageImage2.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pageImage2.setVisibility(View.GONE);
+        pageBox.addView(pageImage2, new LinearLayout.LayoutParams(0, -1, 1f));
         pageBox.setVisibility(View.GONE);
         blurTarget.addView(pageBox, new FrameLayout.LayoutParams(-1, -1));
 

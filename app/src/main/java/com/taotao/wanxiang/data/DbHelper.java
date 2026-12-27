@@ -413,6 +413,15 @@ public class DbHelper extends SQLiteOpenHelper {
     }
 
     @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_music_playlist_order"
+                    + " ON music_playlist_items(playlist_id, sort_order, track_id)");
+        }
+    }
+
+    @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL(SQL_BOOKS);
         db.execSQL(SQL_CHAPTERS);

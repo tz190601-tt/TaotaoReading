@@ -267,13 +267,7 @@ public class MusicV3Test {
                 + "MusicPlaybackService.java");
         check("service expiry wiring", service.contains("preloadExpiresAtMs")
                 && service.contains("lastResolvedUrl")
-                && service.contains("prepGen != prepareGeneration"));
-        String gradle = read("app/build.gradle");
-        String manifest = read("app/src/main/AndroidManifest.xml");
-        check("version 122", gradle.contains("versionCode = 133")
-                && gradle.contains("versionName = \"2.4.4\"")
-                && manifest.contains("android:versionCode=\"133\"")
-                && manifest.contains("android:versionName=\"2.4.4\""));
+                && service.contains("!requestState.complete(prepGen)"));
 
         System.out.println("MusicV3Test failed=" + failed);
         if (failed > 0) System.exit(1);

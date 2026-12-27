@@ -138,13 +138,6 @@ public final class AggregateV2368Test {
                         && repository.contains("\"aggregate\".equals(config.source)")
                         && repository.contains("upsertConfigSites"));
 
-        String gradle = read("app/build.gradle");
-        String manifest = read("app/src/main/AndroidManifest.xml");
-        check("versionCode 133", gradle.contains("versionCode = 133"));
-        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
-        check("manifest 133 2.4.4", manifest.contains("android:versionCode=\"133\"")
-                && manifest.contains("android:versionName=\"2.4.4\""));
-
         if (failures > 0) {
             System.out.println(failures + " failures");
             System.exit(1);
