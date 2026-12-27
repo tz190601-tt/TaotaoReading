@@ -140,20 +140,39 @@ public final class BackupStore {
     }
 
     public static String exportJson(Context ctx, String appVersion) {
+        return Json.stringify(exportDocument(ctx, appVersion));
+    }
+
+    private static Map<String, Object> exportDocument(Context ctx, String appVersion) {
         Map<String, Object> mainPrefs = new LinkedHashMap<String, Object>(
                 Prefs.sp(ctx).getAll());
         Map<String, Object> readerPrefs = new LinkedHashMap<String, Object>(
                 ctx.getSharedPreferences("reader_settings", Context.MODE_PRIVATE)
                         .getAll());
         String shelfGroups = Prefs.getString(ctx, BackupLogic.SHELF_GROUPS_KEY, "");
-        Map<String, Object> doc = BackupLogic.buildDocument(readAll(ctx),
+        return BackupLogic.buildDocument(readAll(ctx),
                 mainPrefs, readerPrefs, shelfGroups, System.currentTimeMillis(),
                 appVersion, DbHelper.DB_VERSION);
-        return Json.stringify(doc);
+    }
+
+    public static void exportTo(Context ctx, String version, android.net.Uri destination)
+            throws java.io.IOException {
+        java.nio.file.Path temp = java.nio.file.Files.createTempFile(ctx.getCacheDir().toPath(), "backup-", ".tmp");
+        try {
+            try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(temp)) {
+                BackupStreams.write(exportDocument(ctx, version), out, BackupLogic.MAX_BYTES);
+            }
+            try (java.io.OutputStream out = ctx.getContentResolver().openOutputStream(destination, "wt")) {
+                if (out == null) throw new java.io.IOException("无法写入所选文件");
+                java.nio.file.Files.copy(temp, out);
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp);
+        }
     }
 
     public static final class Preview {
-        public BackupLogic.Plan plan;
+        private Map<String, Object> document;
         public String summary;
         public long exportedAt;
         public String appVersion;
@@ -162,8 +181,8 @@ public final class BackupStore {
     public static Preview preview(Context ctx, String json) {
         Map<String, Object> doc = BackupLogic.validate(Json.parse(json));
         Preview p = new Preview();
-        p.plan = BackupLogic.plan(readAll(ctx), doc);
-        p.summary = BackupLogic.summaryLine(p.plan, doc);
+        p.document = doc;
+        p.summary = BackupLogic.summaryLine(BackupLogic.plan(readAll(ctx), doc), doc);
         p.exportedAt = BackupLogic.num(doc, "exported_at");
         p.appVersion = Json.asString(doc.get("app_version"), "");
         return p;
@@ -202,10 +221,19 @@ public final class BackupStore {
     }
 
     public static Result apply(Context ctx, String json) {
-        Map<String, Object> doc = BackupLogic.validate(Json.parse(json));
+        return applyDocument(ctx, BackupLogic.validate(Json.parse(json)));
+    }
+
+    public static Result applyPreview(Context ctx, Preview preview) {
+        return applyDocument(ctx, preview.document);
+    }
+
+    private static Result applyDocument(Context ctx, Map<String, Object> doc) {
         Result result = new Result();
         SQLiteDatabase d = db(ctx);
         Map<String, Long> bookIds;
+        Map<String, String> positions;
+        Set<Long> changedBooks = new HashSet<>();
         d.beginTransaction();
         try {
             Map<String, List<Map<String, Object>>> existing = readSnapshot(d);
@@ -258,7 +286,15 @@ public final class BackupStore {
                     if (changed != 1) throw new IllegalStateException(t.label + "更新失败，已取消导入");
                     result.update++;
                 }
+                if ("books".equals(t.name)) changedBooks.add(bookIds.get(BackupLogic.bookIdentity(action.row)));
             }
+            Map<String, Long> positionIds = new LinkedHashMap<>(bookIds);
+            Set<String> seenBooks = new HashSet<>();
+            for (Map<String, Object> row : existing.get("books")) {
+                String key = BackupLogic.bookIdentity(row);
+                if (!seenBooks.add(key)) positionIds.remove(key);
+            }
+            positions = ComicPositionBackup.remap(doc, positionIds);
             d.setTransactionSuccessful();
         } finally {
             d.endTransaction();
@@ -267,6 +303,19 @@ public final class BackupStore {
         Map<String, Object> settings = Json.asObject(doc.get("settings"));
         result.recordSettings("应用设置", () -> applyPrefs(Prefs.sp(ctx),
                 Json.asObject(settings.get("main"))));
+        if (!positions.isEmpty()) result.recordSettings("漫画进度", () -> {
+            SharedPreferences prefs = Prefs.sp(ctx);
+            SharedPreferences.Editor editor = prefs.edit();
+            int count = 0;
+            for (Map.Entry<String, String> e : positions.entrySet()) {
+                String key = e.getKey();
+                long id = Long.parseLong(key.substring(ComicPositionBackup.PREFIX.length(), key.lastIndexOf('_')));
+                if (prefs.contains(key) && !changedBooks.contains(id)) continue;
+                editor.putString(key, e.getValue());
+                count++;
+            }
+            return count == 0 || editor.commit() ? count : -1;
+        });
         result.recordSettings("阅读设置", () -> applyPrefs(ctx.getSharedPreferences(
                 "reader_settings", Context.MODE_PRIVATE), Json.asObject(settings.get("reader"))));
         Map<String, Object> groups = Json.asObject(doc.get("shelf_groups"));
@@ -349,7 +398,6 @@ public final class BackupStore {
         SharedPreferences.Editor editor = sp.edit();
         int count = 0;
         for (Map.Entry<String, Object> e : encoded.entrySet()) {
-            if (count >= BackupLogic.MAX_PREFS) break;
             if (!BackupLogic.prefKeyAllowed(e.getKey())) continue;
             Map<String, Object> item = Json.asObject(e.getValue());
             String type = Json.asString(item.get("t"), "");

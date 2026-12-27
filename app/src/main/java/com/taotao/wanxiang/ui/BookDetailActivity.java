@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -76,7 +75,7 @@ public class BookDetailActivity extends Activity {
         Design.apply(this);
         setTheme(Design.dark ? R.style.AppTheme_Dark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
-        setupEdgeToEdge();
+        SystemBars.edgeToEdge(getWindow());
 
         Intent i = getIntent();
         sourceUrl = i.getStringExtra("sourceUrl");
@@ -96,28 +95,6 @@ public class BookDetailActivity extends Activity {
     }
 
     private static String nn(String s) { return s == null ? "" : s; }
-
-    private void setupEdgeToEdge() {
-        Window w = getWindow();
-        if (Build.VERSION.SDK_INT >= 30) {
-            w.setDecorFitsSystemWindows(false);
-
-            w.getDecorView();
-            if (w.getInsetsController() != null) {
-                int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                w.getInsetsController().setSystemBarsAppearance(Design.dark ? 0 : light, light);
-            }
-        } else {
-            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (!Design.dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            w.getDecorView().setSystemUiVisibility(flags);
-        }
-        w.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-        w.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
-    }
 
     private void buildUi() {
         FrameLayout root = new FrameLayout(this);
@@ -308,8 +285,8 @@ public class BookDetailActivity extends Activity {
                 top = insets.getInsets(WindowInsets.Type.statusBars()).top;
                 bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
             } else {
-                top = insets.getSystemWindowInsetTop();
-                bottom = insets.getSystemWindowInsetBottom();
+                top = SystemBars.top(insets);
+                bottom = SystemBars.bottom(insets);
             }
             topLp.topMargin = top + Dimen.dp(this, Design.SPACE_SM);
             topBar.setLayoutParams(topLp);

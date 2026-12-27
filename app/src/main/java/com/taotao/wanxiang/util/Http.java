@@ -309,6 +309,7 @@ public final class Http {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(curUrl).openConnection();
+                GuardedFetch.register(conn);
                 conn.setConnectTimeout(hopTimeout);
                 conn.setReadTimeout(hopTimeout);
 

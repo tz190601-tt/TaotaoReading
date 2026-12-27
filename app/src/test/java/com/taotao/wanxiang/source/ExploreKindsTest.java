@@ -44,7 +44,7 @@ public class ExploreKindsTest {
         testJsonNullUrl();
         testRuleFallback();
         testKindUrlHandling();
-        testRealData();
+        testExploreSamples();
 
         System.out.println("==================================");
         System.out.println("PASS: " + passed + "  FAIL: " + failed);
@@ -248,12 +248,14 @@ public class ExploreKindsTest {
         checkEq("相对+后缀全链路方法", "GET", spec2.method);
     }
 
-    private static void testRealData() throws Exception {
+    private static void testExploreSamples() throws Exception {
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
         Path booksPath = dir.resolve("books.json");
-        if (!Files.exists(booksPath)) {
-            System.out.println("[SKIP] 真实数据不存在: " + booksPath.toAbsolutePath());
-            return;
+        boolean original = Files.isRegularFile(booksPath);
+        if (!original) {
+            System.out.println("[OFFLINE] books.json 缺失，使用四种发现规则和两种列表结构");
+            dir = dir.resolve("reader");
+            booksPath = dir.resolve("explore.json");
         }
         String json = new String(Files.readAllBytes(booksPath), StandardCharsets.UTF_8);
         List<BookSource> all = BookSource.parseArray(json);
@@ -301,7 +303,7 @@ public class ExploreKindsTest {
                 totalKinds += kinds.size();
             }
         }
-        System.out.println("---- exploreKinds 全量统计（books.json） ----");
+        System.out.println("---- exploreKinds " + booksPath.getFileName() + " ----");
         System.out.println("书源总数: " + all.size());
         System.out.println("有 exploreUrl: " + withExploreUrl);
         System.out.println("形态分布: JSON数组=" + formJson + " JS=" + formJs
@@ -312,16 +314,22 @@ public class ExploreKindsTest {
         System.out.println("有 exploreUrl 但 ruleExplore.bookList 缺失: " + noExploreRule
                 + "，其中回退 ruleSearch 后有 bookList: " + fallbackHasList);
         System.out.println("------------------------------------------");
-        check("全量统计：解析出分类的源数 > 800", withKinds > 800);
+        if (original) {
+            check("全量统计：解析出分类的源数 > 800", withKinds > 800);
+        } else {
+            check("四种发现入口各一个", formJson == 1 && formJs == 1 && formText == 1 && formPlain == 1);
+            check("离线分类全部命中", withKinds == 4 && totalKinds == 6 && jsNetworkSkipped == 0);
+            check("两种缺失规则均回退到搜索列表", noExploreRule == 2 && fallbackHasList == 2);
+        }
 
-        fixtureCheck(all, dir, "store-ul", "explore_shuqi.html", true);
-        fixtureCheck(all, dir, "book-large", "explore_qq.html", false);
+        fixtureCheck(all, dir, "store-ul", "explore_shuqi.html", true, original);
+        fixtureCheck(all, dir, "book-large", "explore_qq.html", !original, original);
     }
 
     private static void fixtureCheck(List<BookSource> all, Path dir, String bookListMark,
-                                       String fileName, boolean checkName) throws Exception {
+                                       String fileName, boolean checkName, boolean original) throws Exception {
         Path htmlPath = dir.resolve(fileName);
-        if (!Files.exists(htmlPath)) {
+        if (original && !Files.exists(htmlPath)) {
             System.out.println("[SKIP] 夹具不存在: " + htmlPath.toAbsolutePath());
             return;
         }
@@ -350,6 +358,10 @@ public class ExploreKindsTest {
             String name = AnalyzeRule.getString(ctx, items.get(0), rule.get("name"));
             System.out.println("[INFO] " + fileName + " 首条书名: " + name);
             check(fileName + " 首条书名非空", !name.isEmpty());
+            if (!original) {
+                checkEq(fileName + " 首条书名", "雨后", name);
+                check(fileName + " 排除列表外的链接", items.size() == 5);
+            }
         }
     }
 

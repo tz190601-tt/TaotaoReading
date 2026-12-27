@@ -45,6 +45,7 @@ public final class SelfTestRunner {
         }
         List<String> failed = new ArrayList<String>();
         List<String> skipped = new ArrayList<>();
+        int offlineScenarios = 0;
         int skippedScenarios = 0;
         long started = System.currentTimeMillis();
         String osName = System.getProperty("os.name", "").toLowerCase();
@@ -70,6 +71,7 @@ public final class SelfTestRunner {
                     String line;
                     while ((line = output.readLine()) != null) {
                         System.out.println(line);
+                        if (line.startsWith("[OFFLINE] ")) offlineScenarios++;
                         if (line.startsWith("[SKIP] ") || line.startsWith("SKIP - ")) {
                             skippedHere++;
                         }
@@ -93,6 +95,7 @@ public final class SelfTestRunner {
             }
         }
         long elapsed = System.currentTimeMillis() - started;
+        System.out.println("JVM offline sample substitutions: " + offlineScenarios);
         System.out.println("JVM skipped scenarios: " + skippedScenarios + " " + skipped);
         System.out.println("JVM self-tests: " + (names.size() - failed.size()) + "/" + names.size()
                 + " passed in " + elapsed + "ms");

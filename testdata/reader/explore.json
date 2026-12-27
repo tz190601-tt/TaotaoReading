@@ -1,0 +1,27 @@
+[
+  {
+    "bookSourceUrl": "https://list.example.org",
+    "bookSourceName": "分类数组",
+    "exploreUrl": "[{\"title\":\"分组\",\"url\":null},{\"title\":\"新书\",\"url\":\"/new\"},{\"title\":\"完结\",\"url\":\"/end\"}]",
+    "ruleExplore": {"bookList": "class.store-ul@tag.li", "name": "tag.a@text"}
+  },
+  {
+    "bookSourceUrl": "https://grid.example.org",
+    "bookSourceName": "分类文本",
+    "exploreUrl": "全部::/books/{{page}}\n排行::/rank/{{page}}",
+    "ruleExplore": {"bookList": "class.book-large", "name": "tag.h2@text"}
+  },
+  {
+    "bookSourceUrl": "https://script.example.org",
+    "bookSourceName": "脚本分类",
+    "exploreUrl": "@js:JSON.stringify([{title:'更新',url:source.key+'/new'}])",
+    "ruleExplore": {"bookList": ""},
+    "ruleSearch": {"bookList": "tag.article"}
+  },
+  {
+    "bookSourceUrl": "https://one.example.org",
+    "bookSourceName": "单一分类",
+    "exploreUrl": "https://one.example.org/recent",
+    "ruleSearch": {"bookList": "tag.li"}
+  }
+]

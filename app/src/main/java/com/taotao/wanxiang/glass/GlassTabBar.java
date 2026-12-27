@@ -260,7 +260,7 @@ public class GlassTabBar extends FrameLayout {
                     info.setClassName("android.widget.Button");
                     info.setClickable(true);
                     info.setSelected(selectedIndex == tabIndex);
-                    info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
                 }
 
                 @Override public boolean performAccessibilityAction(

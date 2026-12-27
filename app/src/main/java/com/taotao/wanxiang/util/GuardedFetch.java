@@ -19,12 +19,14 @@ public final class GuardedFetch {
         private volatile HttpURLConnection active;
 
         public void run(Runnable task) {
+            RequestScope previous = current.get();
             current.set(this);
             try {
                 if (!cancelled) task.run();
             } finally {
                 active = null;
-                current.remove();
+                if (previous == null) current.remove();
+                else current.set(previous);
             }
         }
 
@@ -35,7 +37,12 @@ public final class GuardedFetch {
         }
     }
 
-    private static void register(HttpURLConnection connection) throws java.io.InterruptedIOException {
+    public static boolean cancelled() {
+        RequestScope scope = current.get();
+        return scope != null && scope.cancelled;
+    }
+
+    static void register(HttpURLConnection connection) throws java.io.InterruptedIOException {
         RequestScope scope = current.get();
         if (scope != null) {
             scope.active = connection;

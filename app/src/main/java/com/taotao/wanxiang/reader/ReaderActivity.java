@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.reader;
 
+import com.taotao.wanxiang.ui.SystemBars;
 import com.taotao.wanxiang.R;
 import android.app.Activity;
 import android.content.Context;
@@ -66,6 +67,7 @@ import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.Prefs;
 import com.taotao.wanxiang.util.ReplaceRules;
+import com.taotao.wanxiang.util.GuardedFetch;
 
 import fi.harism.curl.CurlPage;
 import fi.harism.curl.CurlView;
@@ -85,6 +87,9 @@ public class ReaderActivity extends Activity {
     private String myThemeStamp = "";
 
     private volatile int chapterLoadSeq = 0;
+    private final ReplaceRules chapterRules = ReplaceRules.forReader();
+    private GuardedFetch.RequestScope chapterRequest;
+    private boolean chapterReady;
 
     private volatile int changeSourceSeq = 0;
 
@@ -240,10 +245,7 @@ public class ReaderActivity extends Activity {
 
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(Color.TRANSPARENT);
-        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        SystemBars.fullscreen(w, false);
         Design.apply(this);
         myThemeStamp = Design.currentStamp(this);
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
@@ -447,7 +449,7 @@ public class ReaderActivity extends Activity {
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int top = Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(WindowInsets.Type.statusBars()).top
-                    : insets.getSystemWindowInsetTop();
+                    : SystemBars.top(insets);
             readerView.setTopInset(top);
             FrameLayout.LayoutParams params =
                     (FrameLayout.LayoutParams) topBar.getLayoutParams();
@@ -495,23 +497,11 @@ public class ReaderActivity extends Activity {
     }
 
     private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars());
-                getWindow().setDecorFitsSystemWindows(false);
-            } catch (Exception ignored) {}
-        }
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        SystemBars.fullscreen(getWindow(), true);
     }
+
     private void showSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try { getWindow().getInsetsController().show(android.view.WindowInsets.Type.systemBars()); } catch (Exception ignored) {}
-        }
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        SystemBars.fullscreen(getWindow(), false);
     }
     private void toggleMenu() { setMenuVisible(!menuVisible); }
     private void setMenuVisible(boolean vis) {
@@ -558,16 +548,21 @@ public class ReaderActivity extends Activity {
     }
 
     private void loadBook() {
+        chapterReady = false;
+        final int seq = ++chapterLoadSeq;
+        final GuardedFetch.RequestScope request = beginRequest();
         chapterIndex = Math.max(0, book.lastChapterIndex);
         final int resumeChapter = chapterIndex;
         final int resumeOffset = Math.max(0, book.lastReadOffset);
         pendingResumeAnchor = book.lastReadAnchor;
         pendingResumeChapter = resumeChapter;
         setLoading(true);
-        App.io().execute(new Runnable() {
+        App.interactive(this::showBusy).execute(() -> request.run(new Runnable() {
             @Override public void run() {
                 try {
                     List<Chapter> list = bookDao.chapters(bookId);
+                    if (seq != chapterLoadSeq) return;
+                    LocalTextStore store = null;
                     if (book.type == 0) {
 
                         if (list == null || list.isEmpty()) {
@@ -580,21 +575,25 @@ public class ReaderActivity extends Activity {
                                 c.startOffset = parts.get(i).start; c.endOffset = parts.get(i).end;
                                 list.add(c);
                             }
+                            if (seq != chapterLoadSeq) return;
                             if (!list.isEmpty()) bookDao.saveChapters(bookId, list);
                         }
-                        localText = indexLocalText(book.localPath, list);
+                        store = indexLocalText(book.localPath, list);
                     } else {
                         if (list == null || list.isEmpty()) {
                             list = fetchOnlineToc();
+                            if (seq != chapterLoadSeq) return;
                             if (!list.isEmpty()) {
                                 bookDao.saveChaptersIfSource(bookId, list, book.sourceUrl, book.bookUrl);
                             }
                         }
                     }
+                    final LocalTextStore currentStore = store;
                     final List<Chapter> fl = list == null ? new ArrayList<Chapter>() : list;
                     App.onMain(new Runnable() {
                         @Override public void run() {
-                            if (!alive()) return;
+                            if (!alive() || seq != chapterLoadSeq) return;
+                            localText = currentStore;
                             chapters = fl;
                             if (chapters.isEmpty()) { showError("没有可读章节"); return; }
                             chapterIndex = Math.min(resumeChapter, chapters.size() - 1);
@@ -607,10 +606,12 @@ public class ReaderActivity extends Activity {
                         }
                     });
                 } catch (final Exception e) {
-                    App.onMain(new Runnable() { @Override public void run() { if (alive()) showError("加载失败：" + errMsg(e)); } });
+                    App.onMain(() -> {
+                        if (alive() && seq == chapterLoadSeq) showError("加载失败：" + errMsg(e));
+                    });
                 }
             }
-        });
+        }));
     }
 
     private List<Chapter> fetchOnlineToc() throws Exception {
@@ -665,6 +666,16 @@ public class ReaderActivity extends Activity {
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
+    private void showBusy() {
+        showError("任务繁忙，请稍后重试");
+    }
+
+    private GuardedFetch.RequestScope beginRequest() {
+        if (chapterRequest != null) chapterRequest.cancel(App::disconnect);
+        chapterRequest = new GuardedFetch.RequestScope();
+        return chapterRequest;
+    }
+
     private void loadChapter(final int idx, final int startOffset) {
         if (chapters.isEmpty() || idx < 0 || idx >= chapters.size()) return;
 
@@ -672,19 +683,23 @@ public class ReaderActivity extends Activity {
             try { ttsPlayer.stop(); } catch (Exception ignored) {}
             pendingTts = true;
         }
+        chapterReady = false;
         chapterIndex = idx;
         final int seq = ++chapterLoadSeq;
+        final GuardedFetch.RequestScope request = beginRequest();
         final Chapter ch = chapters.get(idx);
         if (chapterTv != null) chapterTv.setText(ch.title == null ? "" : ch.title);
         if (book.type == 0) {
             if (localText == null) { loadBook(); return; }
             setLoading(true);
             final LocalTextStore store = localText;
-            App.io().execute(new Runnable() {
+            App.interactive(this::showBusy).execute(new Runnable() {
                 @Override public void run() {
                     try {
 
-                        final String txt = purify(store.readSlice(ch.startOffset, ch.endOffset));
+                        if (seq != chapterLoadSeq) return;
+                        final String txt = purify(store.readSlice(ch.startOffset, ch.endOffset), seq);
+                        if (seq != chapterLoadSeq) return;
                         App.onMain(new Runnable() {
                             @Override public void run() {
                                 if (alive() && seq == chapterLoadSeq) {
@@ -709,10 +724,12 @@ public class ReaderActivity extends Activity {
         final String cacheKey = ch.url == null ? null : ContentCache.key(
                 ContentCache.scope("text", bookId, book.sourceUrl), ch.url);
         final Book bookSnap = book;
-        App.io().execute(new Runnable() {
+        final List<Chapter> chapterList = chapters;
+        App.interactive(this::showBusy).execute(() -> request.run(new Runnable() {
             @Override public void run() {
                 try {
 
+                    if (seq != chapterLoadSeq) return;
                     String dl = downloadedStore.get(bookId, idx);
                     String cc = null;
                     if ((dl == null || dl.isEmpty()) && cacheKey != null) {
@@ -730,9 +747,10 @@ public class ReaderActivity extends Activity {
                             break;
                         default:
                             SourceDao dao = new SourceDao(ReaderActivity.this);
-                            SourceDao.SourceRow row = book.sourceUrl == null ? null : dao.getByUrl(book.sourceUrl);
+                            SourceDao.SourceRow row = bookSnap.sourceUrl == null ? null : dao.getByUrl(bookSnap.sourceUrl);
                             if (row == null || row.rawJson == null) throw new Exception("书源不存在");
                             BookSource src = BookSource.parse(row.rawJson);
+                            if (seq != chapterLoadSeq) return;
                             txt = SourceEngine.fetchContent(src, bookSnap.bookUrl, ch.url);
 
                             if (txt != null && !txt.trim().isEmpty() && cacheKey != null
@@ -742,6 +760,7 @@ public class ReaderActivity extends Activity {
                             break;
                     }
 
+                    if (seq != chapterLoadSeq) return;
                     if (srcKind != DownloadLogic.Source.DOWNLOADED
                             && txt != null && !txt.isEmpty()) {
                         boolean fbOn = Prefs.getBool(ReaderActivity.this,
@@ -750,7 +769,7 @@ public class ReaderActivity extends Activity {
                             String backupTxt = null;
                             try {
                                 backupTxt = OnlineFallbackFetcher.fetchBackupText(
-                                        ReaderActivity.this, bookSnap, chapters, idx);
+                                        ReaderActivity.this, bookSnap, chapterList, idx);
                             } catch (Throwable ignored) {
                                 backupTxt = null;
                             }
@@ -770,7 +789,8 @@ public class ReaderActivity extends Activity {
                         throw new Exception("正文为空（源站未返回内容）");
                     }
 
-                    final String ft = purify(txt);
+                    final String ft = purify(txt, seq);
+                    if (seq != chapterLoadSeq) return;
                     App.onMain(new Runnable() {
                         @Override public void run() {
 
@@ -790,7 +810,7 @@ public class ReaderActivity extends Activity {
                     });
                 }
             }
-        });
+        }));
     }
 
     private void showChapter(String txt, Chapter ch, int startOffset) {
@@ -809,6 +829,7 @@ public class ReaderActivity extends Activity {
         readerView.setChapterTitle(ch.title == null ? "" : ch.title);
         readerView.setContent(txt, settings, Math.max(0, startOffset));
         asyncPaginatePending = readerView.isPaginating();
+        chapterReady = true;
         setLoading(false);
         updateProgressUi();
         saveProgress();
@@ -962,12 +983,13 @@ public class ReaderActivity extends Activity {
         }
     }
 
-    private String purify(String txt) {
+    private String purify(String txt, int seq) {
         if (txt == null || txt.isEmpty()) return txt == null ? "" : txt;
+        if (seq != chapterLoadSeq) return txt;
         try {
             List<ReplaceRules.Rule> rules = new ReplaceDao(this).enabledRules();
             if (rules == null || rules.isEmpty()) return txt;
-            String out = ReplaceRules.apply(txt, rules);
+            String out = chapterRules.applyChapter(txt, rules, () -> seq != chapterLoadSeq);
             return out == null ? txt : out;
         } catch (Throwable e) {
             return txt;
@@ -1000,7 +1022,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void saveProgress() {
-        if (book == null || chapters.isEmpty()) return;
+        if (!chapterReady || book == null || chapters.isEmpty()) return;
 
         if (loading) return;
 
@@ -1081,6 +1103,8 @@ public class ReaderActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        chapterLoadSeq++;
+        if (chapterRequest != null) chapterRequest.cancel(App::disconnect);
         if (readingTracker != null) readingTracker.onBackground();
         if (ttsTracker != null) ttsTracker.onBackground();
         stopGlPolling();
@@ -1121,7 +1145,7 @@ public class ReaderActivity extends Activity {
     private void startReading() {
         if (ttsActive) return;
         if (autoReadOn) setAutoRead(false);
-        if (currentChapterText == null || currentChapterText.trim().isEmpty()) {
+        if (!chapterReady || currentChapterText == null || currentChapterText.trim().isEmpty()) {
             Widgets.toast(this, "本章暂无内容可朗读");
             return;
         }
@@ -1354,7 +1378,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void addBookmarkHere() {
-        if (chapters.isEmpty() || currentChapterText.isEmpty()) {
+        if (!chapterReady || chapters.isEmpty() || currentChapterText.isEmpty()) {
             Widgets.toast(this, "正文未加载");
             return;
         }
@@ -1368,7 +1392,7 @@ public class ReaderActivity extends Activity {
         b.excerpt = BookmarkLogic.excerptOf(currentChapterText, b.charOffset);
         b.note = "";
         b.anchor = PositionAnchor.extract(currentChapterText, b.charOffset);
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 BookmarkDao dao = bookmarkDao();
                 final boolean dup = dao.exists(b.bookId, b.kind,
@@ -1387,7 +1411,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showHighlightPicker() {
-        if (chapters.isEmpty() || currentChapterText.isEmpty()) {
+        if (!chapterReady || chapters.isEmpty() || currentChapterText.isEmpty()) {
             Widgets.toast(this, "正文未加载");
             return;
         }
@@ -1405,11 +1429,12 @@ public class ReaderActivity extends Activity {
         }
         lv.setAdapter(bookmarkListAdapter(lines));
         final GlassDialog.Handle[] dlg = new GlassDialog.Handle[1];
+        final int selectionSeq = chapterLoadSeq;
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> p, View v,
                                               int pos, long id) {
                 if (dlg[0] != null) dlg[0].dismiss();
-                showNoteEditor(segs.get(pos), null);
+                if (selectionSeq == chapterLoadSeq) showNoteEditor(segs.get(pos), null);
             }
         });
         dlg[0] = trackDialog(new GlassDialog.Builder(this)
@@ -1441,6 +1466,7 @@ public class ReaderActivity extends Activity {
 
     private void showNoteEditor(final BookmarkLogic.Segment seg,
                                 final Bookmark existing) {
+        final int editorSeq = chapterLoadSeq;
         final EditText input = new EditText(this);
         input.setHint("备注");
         input.setText(existing == null || existing.note == null
@@ -1464,7 +1490,7 @@ public class ReaderActivity extends Activity {
                                 : input.getText().toString();
                         if (existing != null) {
                             saveNote(existing, note);
-                        } else {
+                        } else if (editorSeq == chapterLoadSeq) {
                             saveHighlight(seg, note);
                         }
                     }
@@ -1475,6 +1501,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void saveHighlight(BookmarkLogic.Segment seg, String note) {
+        if (!chapterReady || seg.start < 0 || seg.end > currentChapterText.length()) return;
         final Bookmark b = new Bookmark();
         b.bookId = bookId;
         b.chapterIndex = chapterIndex;
@@ -1485,7 +1512,7 @@ public class ReaderActivity extends Activity {
         b.excerpt = seg.text;
         b.note = note;
         b.anchor = PositionAnchor.extract(currentChapterText, seg.start);
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 BookmarkDao dao = bookmarkDao();
                 final boolean dup = dao.exists(b.bookId, b.kind,
@@ -1506,7 +1533,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void saveNote(final Bookmark existing, final String note) {
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 final boolean ok = bookmarkDao().updateNote(existing.id, note);
                 App.onMain(new Runnable() {
@@ -1522,7 +1549,7 @@ public class ReaderActivity extends Activity {
     }
 
     private void showBookmarks() {
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 final List<Bookmark> items = bookmarkDao().listByBook(bookId);
                 App.onMain(new Runnable() {
@@ -1636,7 +1663,7 @@ public class ReaderActivity extends Activity {
 
     private void deleteBookmark(final Bookmark b,
                                 final GlassDialog.Handle listDlg) {
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 final boolean ok = bookmarkDao().delete(b.id);
                 App.onMain(new Runnable() {
@@ -1708,7 +1735,7 @@ public class ReaderActivity extends Activity {
 
     private void writeBookmarkExport(final android.net.Uri uri,
                                      final boolean markdown) {
-        App.io().execute(new Runnable() {
+        App.interactive(() -> Widgets.toast(this, "任务繁忙，请稍后重试")).execute(new Runnable() {
             @Override public void run() {
                 try {
                     List<Bookmark> items = bookmarkDao().listByBook(bookId);
@@ -1815,16 +1842,33 @@ public class ReaderActivity extends Activity {
         return d;
     }
 
+    private java.util.concurrent.Executor sourceTask(GlassDialog.Handle dialog) {
+        return App.interactive(() -> {
+            dialog.dismiss();
+            if (alive()) Widgets.toast(this, "任务繁忙，请稍后重试");
+        });
+    }
+
     private void showChangeSource() {
         final int token = ++changeSourceSeq;
         final GlassDialog.Handle loading = loadingDialog("换源", "正在搜索其他书源…");
         final String name = book.name == null ? "" : book.name;
         final String author = book.author == null ? "" : book.author;
         final String exclude = book.sourceUrl;
-        App.io().execute(new Runnable() {
+        sourceTask(loading).execute(new Runnable() {
             @Override public void run() {
-                final List<SourceChanger.Scored> ranked =
-                        SourceSwitchHelper.searchCandidates(ReaderActivity.this, name, author, exclude);
+                final List<SourceChanger.Scored> ranked;
+                try {
+                    ranked = SourceSwitchHelper.searchCandidates(ReaderActivity.this, name, author, exclude);
+                } catch (Exception e) {
+                    App.onMain(() -> {
+                        loading.dismiss();
+                        if (alive() && token == changeSourceSeq) {
+                            Widgets.toast(ReaderActivity.this, "换源失败：" + errMsg(e));
+                        }
+                    });
+                    return;
+                }
                 App.onMain(new Runnable() {
                     @Override public void run() {
                         loading.dismiss();
@@ -1891,7 +1935,7 @@ public class ReaderActivity extends Activity {
                 switchOffset);
         final double switchFraction = PositionAnchor.fractionOf(
                 currentChapterText, switchOffset);
-        App.io().execute(new Runnable() {
+        sourceTask(loading).execute(new Runnable() {
             @Override public void run() {
                 try {
                     final SourceSwitchHelper.Result r = SourceSwitchHelper.switchBook(

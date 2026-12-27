@@ -45,7 +45,11 @@ android {
 }
 
 dependencies {
-    compileOnly 'androidx.annotation:annotation:1.6.0'
+    implementation 'androidx.annotation:annotation:1.6.0'
+    implementation 'androidx.core:core:1.8.0'
+    constraints {
+        implementation 'androidx.collection:collection:1.2.0'
+    }
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'cn.wanghaomiao:JsoupXpath:2.5.3'
     implementation 'org.mozilla:rhino:1.7.15.1'

@@ -122,6 +122,7 @@ public final class Icons {
         @Override
         public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); invalidateSelf(); }
 
+        @Deprecated
         @Override
         public int getOpacity() { return PixelFormat.TRANSLUCENT; }
 

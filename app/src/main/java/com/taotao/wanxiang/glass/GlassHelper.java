@@ -271,6 +271,7 @@ public final class GlassHelper {
             invalidateSelf();
         }
 
+        @Deprecated
         @Override
         public int getOpacity() {
             return PixelFormat.TRANSLUCENT;

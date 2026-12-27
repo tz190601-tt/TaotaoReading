@@ -1,12 +1,12 @@
 package com.taotao.wanxiang.music;
 
+import com.taotao.wanxiang.ui.SystemBars;
 import android.app.Activity;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -94,29 +94,8 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         super.onCreate(savedInstanceState);
         dao = new MusicDao(this);
         buildUi();
-        setupEdgeToEdge();
+        SystemBars.edgeToEdge(getWindow());
         MusicPlayer.ensureRestored(this);
-    }
-
-    private void setupEdgeToEdge() {
-        Window w = getWindow();
-        if (Build.VERSION.SDK_INT >= 30) {
-            w.setDecorFitsSystemWindows(false);
-            if (w.getInsetsController() != null) {
-                int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                w.getInsetsController().setSystemBarsAppearance(
-                        Design.dark ? 0 : light, light);
-            }
-        } else {
-            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-            if (!Design.dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            w.getDecorView().setSystemUiVisibility(flags);
-        }
-        w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(Color.TRANSPARENT);
     }
 
     private void buildUi() {
@@ -375,7 +354,7 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
             if (Build.VERSION.SDK_INT >= 30) {
                 top = insets.getInsets(WindowInsets.Type.statusBars()).top;
             } else {
-                top = insets.getSystemWindowInsetTop();
+                top = SystemBars.top(insets);
             }
             header.setPadding(0, top + Dimen.dp(this, Design.HEADER_TOP), 0,
                     Dimen.dp(this, Design.HEADER_BOTTOM));

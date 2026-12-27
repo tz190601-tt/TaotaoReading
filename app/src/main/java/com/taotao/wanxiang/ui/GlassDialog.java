@@ -277,7 +277,7 @@ public final class GlassDialog {
                     : android.os.Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(android.view.WindowInsets.Type.statusBars()
                             | android.view.WindowInsets.Type.displayCutout()).top
-                    : insets.getSystemWindowInsetTop();
+                    : SystemBars.top(insets);
             plp.topMargin = statusBarPx + Dimen.dp(ctx, 16);
             if (!bottomSheet) plp.bottomMargin = Dimen.dp(ctx, 16);
             handle.panelLayoutParams = plp;

@@ -1,12 +1,11 @@
 package com.taotao.wanxiang.source;
 
 import com.taotao.wanxiang.data.ReplaceRule;
+import com.taotao.wanxiang.util.BuiltinRulePack;
 import com.taotao.wanxiang.util.ReplaceRuleImport;
 import com.taotao.wanxiang.util.ReplaceRules;
+import com.taotao.wanxiang.util.RuleSamples;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -43,6 +42,11 @@ public final class ReplaceRuleJsE2ETest {
     public static void main(String[] args) throws Exception {
         JsEngine.installIntoReplaceRules();
         check("求值器已接线", ReplaceRules.jsEvaluator != null);
+        checkEquals("同规则多次求值不共享脚本变量和原型", "甲1乙1",
+                ReplaceRules.apply("甲乙", Arrays.asList(rule(".",
+                        "@js:Object.prototype.used = (Object.prototype.used || 0)+1; result + ({}).used"))));
+        checkEquals("跨规则复用不串脚本", "丙丙", ReplaceRules.apply("甲甲",
+                Arrays.asList(rule("甲", "@js:'乙'"), rule("乙", "@js:'丙'"))));
 
         String jsFanJian = "@js:\nvar r = result\n"
                 + "r=r.replace(/們/g,'们')\n"
@@ -65,12 +69,17 @@ public final class ReplaceRuleJsE2ETest {
                 ReplaceRules.apply("他們",
                         Arrays.asList(rule("他", "@js:throw new Error('x')"))));
 
-        String dir = System.getProperty("testdata.dir", "../testdata");
-        File f = new File(dir, "clean_rules.json");
-        if (!f.isFile()) {
-            System.out.println("SKIP - clean_rules.json 不存在: " + f.getPath());
-        } else {
-            String json = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        List<ReplaceRules.Rule> unicodeRules = new ArrayList<>();
+        for (ReplaceRule r : BuiltinRulePack.builtinRules()) {
+            unicodeRules.add(new ReplaceRules.Rule(r.name, "(?U)" + r.pattern, r.replacement, r.enabled));
+        }
+        String sample = "周六清晨，门外来了一位客人。\n她把书包挂在椅背上，摊开地图。\n"
+                + "“我打算下周再出发。”她说。\n大家纷纷点头。";
+        checkEquals("Unicode 字符类下内置规则保留中文段落与对话", sample,
+                new ReplaceRules().applyChapter(sample, unicodeRules, () -> false));
+
+        {
+            String json = RuleSamples.read();
             ReplaceRuleImport.Result parsed = ReplaceRuleImport.parse(json);
             List<ReplaceRules.Rule> all = new ArrayList<>();
             for (ReplaceRule rr : parsed.rules) {

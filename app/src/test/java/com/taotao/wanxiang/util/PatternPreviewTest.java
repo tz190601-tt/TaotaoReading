@@ -2,9 +2,6 @@ package com.taotao.wanxiang.util;
 
 import com.taotao.wanxiang.data.ReplaceRule;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -82,13 +79,12 @@ public final class PatternPreviewTest {
         checkEquals("\\u 后非十六进制原样", "\\uZZZZ", PatternPreview.preview("\\uZZZZ"));
         checkEquals("\\u 在末尾原样", "end\\u", PatternPreview.preview("end\\u"));
 
-        String dir = System.getProperty("testdata.dir", "../testdata");
-        File f = new File(dir, "clean_rules.json");
-        if (f.isFile()) {
-            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        {
+            String text = RuleSamples.read();
+            boolean original = RuleSamples.hasOriginal();
 
             List<Object> entries = Json.asArray(Json.parse(text));
-            checkEquals("诊断 条目总数", 1176, entries.size());
+            checkEquals("诊断 条目总数", original ? 1176 : 1160, entries.size());
             int fffdInPattern = 0;
             int literalUEntries = 0;
             int controlChars = 0;
@@ -118,7 +114,7 @@ public final class PatternPreviewTest {
                     + " 控制字符=" + controlChars
                     + " 原始U+200B=" + zwspChars);
             check("诊断 pattern 不含 U+FFFD（数据未损坏）", fffdInPattern == 0);
-            checkEquals("诊断 含字面 \\uXXXX 的条数", 47, literalUEntries);
+            checkEquals("诊断 含字面 \\uXXXX 的条数", original ? 47 : 46, literalUEntries);
             checkEquals("诊断 控制字符总数", 6, controlChars);
             check("诊断 存在原始 U+200B 不可见字符", zwspChars > 0);
 
@@ -155,8 +151,6 @@ public final class PatternPreviewTest {
             check("诊断 \\u3000 预览已解码为全角空格", u3000Decoded);
             System.out.println("诊断结论: 数据本身未损坏（U+FFFD=0），列表「乱码」是显示问题——"
                     + "字面 \\uXXXX 正则转义被原样显示 + U+200B 等不可见字符无字形。");
-        } else {
-            System.out.println("SKIP - 真实数据文件不存在: " + f.getPath());
         }
 
         if (failures == 0) {

@@ -14,7 +14,8 @@ public final class AggregateImportUi {
         if (!AggregateImporter.isAggregate(text)) {
             return false;
         }
-        App.io().execute(() -> {
+        Runnable busy = () -> App.onMain(() -> Widgets.toast(ctx, "任务繁忙，请稍后重试"));
+        App.interactive(busy).execute(() -> {
             AggregateImporter.Preview preview = AggregateImporter.preview(text);
             App.onMain(() -> {
                 if (!preview.hasValid()) {
@@ -26,7 +27,7 @@ public final class AggregateImportUi {
                 new GlassDialog.Builder(ctx)
                         .title("导入聚合源")
                         .message(preview.message())
-                        .positive("导入", () -> App.io().execute(() -> {
+                        .positive("导入", () -> App.interactive(busy).execute(() -> {
                             AggregateImporter.Report report =
                                     AggregateImporter.importAll(ctx, text);
                             App.onMain(() -> {

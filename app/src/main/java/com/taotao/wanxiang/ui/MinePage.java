@@ -424,15 +424,9 @@ public class MinePage extends PageView {
         if (uri == null) return;
         Context ctx = getContext();
         Widgets.toast(ctx, "正在导出备份…");
-        App.io().execute(() -> {
+        App.interactive(() -> Widgets.toast(ctx, "任务繁忙，请稍后重试")).execute(() -> {
             try {
-                byte[] data = BackupLogic.encodeExport(BackupStore.exportJson(ctx, versionName()));
-                try (java.io.OutputStream out =
-                             ctx.getContentResolver().openOutputStream(uri, "wt")) {
-                    if (out == null) throw new Exception("无法写入所选文件");
-                    out.write(data);
-                    out.flush();
-                }
+                BackupStore.exportTo(ctx, versionName(), uri);
                 App.onMain(() -> Widgets.toast(ctx, "备份已导出"));
             } catch (Exception e) {
                 App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导出", e)));
@@ -444,11 +438,11 @@ public class MinePage extends PageView {
         if (uri == null) return;
         Context ctx = getContext();
         Widgets.toast(ctx, "正在读取备份…");
-        App.io().execute(() -> {
+        App.interactive(() -> Widgets.toast(ctx, "任务繁忙，请稍后重试")).execute(() -> {
             try {
                 String json = readBackupText(ctx, uri);
                 BackupStore.Preview preview = BackupStore.preview(ctx, json);
-                App.onMain(() -> confirmBackupImport(json, preview));
+                App.onMain(() -> confirmBackupImport(preview));
             } catch (Exception e) {
                 App.onMain(() -> Widgets.toastLong(ctx, UiCopy.fail("导入", e)));
             }
@@ -463,17 +457,16 @@ public class MinePage extends PageView {
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-                if (out.size() > BackupLogic.MAX_BYTES) {
+                if (n > BackupLogic.MAX_BYTES - out.size()) {
                     throw new Exception("备份文件过大");
                 }
+                out.write(buf, 0, n);
             }
-            return new String(out.toByteArray(),
-                    java.nio.charset.StandardCharsets.UTF_8);
+            return out.toString("UTF-8");
         }
     }
 
-    private void confirmBackupImport(String json, BackupStore.Preview preview) {
+    private void confirmBackupImport(BackupStore.Preview preview) {
         Context ctx = getContext();
         StringBuilder sb = new StringBuilder();
         if (preview.exportedAt > 0) {
@@ -485,9 +478,9 @@ public class MinePage extends PageView {
         new GlassDialog.Builder(ctx)
                 .title("导入备份")
                 .message(sb.toString())
-                .positive("导入", () -> App.io().execute(() -> {
+                .positive("导入", () -> App.interactive(() -> Widgets.toast(ctx, "任务繁忙，请稍后重试")).execute(() -> {
                     try {
-                        BackupStore.Result result = BackupStore.apply(ctx, json);
+                        BackupStore.Result result = BackupStore.applyPreview(ctx, preview);
                         App.onMain(() -> {
                             Widgets.toastLong(ctx, result.summary());
                             if (ctx instanceof Activity) {

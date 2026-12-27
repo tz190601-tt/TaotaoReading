@@ -305,6 +305,7 @@ public final class Widgets {
             invalidateSelf();
         }
 
+        @Deprecated
         @Override public int getOpacity() {
             return android.graphics.PixelFormat.OPAQUE;
         }

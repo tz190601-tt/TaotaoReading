@@ -32,7 +32,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Test, build and lint
-        run: bash gradlew --no-daemon --max-workers=2 :app:runJvmTests :app:assembleDebug :app:lintDebug
+        run: bash gradlew --no-daemon --max-workers=2 -Pandroid.overridePathCheck=false :app:runJvmTests :app:assembleDebug :app:lintDebug
 
       - name: Upload lint report
         if: always()

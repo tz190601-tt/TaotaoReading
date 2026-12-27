@@ -2,9 +2,6 @@ package com.taotao.wanxiang.util;
 
 import com.taotao.wanxiang.data.ReplaceRule;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,19 +55,13 @@ public final class ReplaceRuleMigrationTest {
         check("删除后正文规则保留", all.size() == 1);
         check("幂等：再筛为空", ReplaceRuleMigration.filterTitleOnly(all).isEmpty());
 
-        realData();
+        migrationSample();
         System.out.println(failures == 0 ? "PASS" : "FAIL (" + failures + ")");
         System.exit(failures == 0 ? 0 : 1);
     }
 
-    private static void realData() throws Exception {
-        String dir = System.getProperty("testdata.dir", "../testdata");
-        File f = new File(dir, "clean_rules.json");
-        if (!f.exists()) {
-            System.out.println("SKIP - clean_rules.json 不存在: " + f.getPath());
-            return;
-        }
-        String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    private static void migrationSample() throws Exception {
+        String text = RuleSamples.read();
         Object root = Json.parse(text);
         @SuppressWarnings("unchecked")
         List<Object> entries = (List<Object>) root;
@@ -92,13 +83,13 @@ public final class ReplaceRuleMigrationTest {
                 expected.add(r);
             }
         }
-        check("真实数据 scopeContent=false 恰 28 条", expected.size() == 28);
+        check("scopeContent=false 恰 28 条", expected.size() == 28);
         List<ReplaceRule> doomed = ReplaceRuleMigration.filterTitleOnly(stored);
         check("迁移恰命中 28 条", doomed.size() == 28);
         check("命中集合与 scopeContent=false 集合完全一致",
                 doomed.containsAll(expected) && expected.containsAll(doomed));
         stored.removeAll(doomed);
-        check("真实数据幂等：删后再筛为空",
+        check("迁移幂等：删后再筛为空",
                 ReplaceRuleMigration.filterTitleOnly(stored).isEmpty());
     }
 }

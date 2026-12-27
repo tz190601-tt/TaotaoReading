@@ -50,7 +50,7 @@ public final class SourceSwitchHelper {
             final long deadlineMs = System.currentTimeMillis()
                     + CANDIDATE_WAIT_SECONDS * 1000L;
             for (final SourceDao.SourceRow row : targets) {
-                App.searchIo().execute(new Runnable() {
+                App.submitSearch(new Runnable() {
                     @Override public void run() {
                         try {
 
@@ -69,7 +69,7 @@ public final class SourceSwitchHelper {
                             latch.countDown();
                         }
                     }
-                });
+                }, latch::countDown);
             }
             try {
                 latch.await(CANDIDATE_WAIT_SECONDS, TimeUnit.SECONDS);

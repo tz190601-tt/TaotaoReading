@@ -159,6 +159,7 @@ public class CmsClient {
     }
 
     private void noteUpgradeFailure(VideoSite site) {
+        if (com.taotao.wanxiang.util.GuardedFetch.cancelled()) return;
         if (site.httpsState != VideoSite.HTTPS_OK || !isUpgraded(site)) {
             return;
         }

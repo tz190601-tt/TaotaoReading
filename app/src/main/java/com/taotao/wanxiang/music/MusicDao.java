@@ -42,6 +42,7 @@ public class MusicDao {
 
     public static final class QueueSnapshot {
         private List<Long> savedOrder;
+        private boolean contiguous;
         public final List<Long> entryIds = new ArrayList<>();
         public final List<Long> trackIds = new ArrayList<>();
         public long currentEntryId = -1;
@@ -655,6 +656,13 @@ public class MusicDao {
         db.update("music_playlists", v, "id=?", new String[]{String.valueOf(playlistId)});
     }
 
+    static int sharedPrefix(List<Long> oldIds, List<Long> ids) {
+        int size = Math.min(oldIds.size(), ids.size());
+        int i = 0;
+        while (i < size && oldIds.get(i).equals(ids.get(i))) i++;
+        return i;
+    }
+
     synchronized void saveQueue(List<Long> trackIds, int currentIndex,
                                 long positionMs, int mode) {
         SQLiteDatabase db = db();
@@ -665,15 +673,27 @@ public class MusicDao {
             generation = DatabaseUtils.longForQuery(db,
                     "SELECT COALESCE((SELECT generation FROM music_playback_state WHERE id=1),0)",
                     null);
-            if (order == null || generation != order.generation
+            if (order == null || !order.contiguous || generation != order.generation
                     || (order.savedOrder != trackIds && !order.trackIds.equals(trackIds))) {
-                order = new QueueSnapshot();
-                db.delete("music_queue", null, null);
-                int selected = -1;
+                int kept = order != null && order.contiguous && generation == order.generation
+                        ? sharedPrefix(order.trackIds, trackIds) : 0;
+                QueueSnapshot next = new QueueSnapshot();
+                if (kept == 0) {
+                    db.delete("music_queue", null, null);
+                } else {
+                    next.entryIds.addAll(order.entryIds.subList(0, kept));
+                    next.trackIds.addAll(order.trackIds.subList(0, kept));
+                    if (kept < order.trackIds.size()) {
+                        db.delete("music_queue", "sort_order>=?", new String[]{String.valueOf(kept)});
+                    }
+                }
+                order = next;
+                order.contiguous = true;
+                int selected = currentIndex < kept ? currentIndex : -1;
                 try (SQLiteStatement insert = db.compileStatement(
                         "INSERT INTO music_queue(track_id,sort_order)"
                                 + " SELECT id,? FROM music_tracks WHERE id=?")) {
-                    for (int i = 0; i < trackIds.size(); i++) {
+                    for (int i = kept; i < trackIds.size(); i++) {
                         insert.bindLong(1, order.trackIds.size());
                         insert.bindLong(2, trackIds.get(i));
                         long entry = insert.executeInsert();
@@ -715,10 +735,16 @@ public class MusicDao {
         SQLiteDatabase db = db();
         db.beginTransaction();
         try {
-            Cursor c = db.rawQuery("SELECT q.entry_id, q.track_id FROM music_queue q"
-                    + " JOIN music_tracks t ON t.id=q.track_id ORDER BY q.sort_order,q.entry_id", null);
+            snap.contiguous = true;
+            Cursor c = db.rawQuery("SELECT q.entry_id, q.track_id, q.sort_order, t.id FROM music_queue q"
+                    + " LEFT JOIN music_tracks t ON t.id=q.track_id ORDER BY q.sort_order,q.entry_id", null);
             try {
                 while (c.moveToNext()) {
+                    if (c.isNull(3)) {
+                        snap.contiguous = false;
+                        continue;
+                    }
+                    if (c.isNull(2) || c.getLong(2) != snap.entryIds.size()) snap.contiguous = false;
                     snap.entryIds.add(c.getLong(0));
                     snap.trackIds.add(c.getLong(1));
                 }
@@ -742,6 +768,7 @@ public class MusicDao {
             db.endTransaction();
         }
         savedQueue = new QueueSnapshot();
+        savedQueue.contiguous = snap.contiguous;
         savedQueue.generation = snap.generation;
         savedQueue.trackIds.addAll(snap.trackIds);
         savedQueue.entryIds.addAll(snap.entryIds);

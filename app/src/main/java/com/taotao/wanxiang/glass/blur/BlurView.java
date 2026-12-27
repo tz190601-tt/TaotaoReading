@@ -86,13 +86,18 @@ public class BlurView extends FrameLayout {
         return blurController;
     }
 
+    @SuppressWarnings("deprecation")
+    static BlurAlgorithm softwareBlur(android.content.Context context) {
+        return new RenderScriptBlur(context);
+    }
+
     public BlurViewFacade setupWith(BlurTarget rootView, float scaleFactor, boolean applyNoise) {
         BlurAlgorithm algorithm;
         if (BlurTarget.canUseHardwareRendering) {
 
             algorithm = null;
         } else {
-            algorithm = new RenderScriptBlur(getContext());
+            algorithm = softwareBlur(getContext());
         }
         return setupWith(rootView, algorithm, scaleFactor, applyNoise);
     }

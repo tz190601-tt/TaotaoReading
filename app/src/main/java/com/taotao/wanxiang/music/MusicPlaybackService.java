@@ -729,7 +729,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (lastStartId > 0 && !stopSelfResult(lastStartId)) return false;
         lastStartId = 0;
         if (foregroundStarted) {
-            stopForeground(true);
+            stopForeground(STOP_FOREGROUND_REMOVE);
             foregroundStarted = false;
         }
         return true;
@@ -782,7 +782,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                     App.onMain(() -> finishRestore(request));
                     return;
                 }
-                App.io().execute(() -> restoreTracks(snap, request));
+                restoreTracks(snap, request);
             } catch (Exception e) {
                 App.onMain(() -> finishRestore(request));
             }
@@ -810,7 +810,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         pendingInserts.clear();
         final long request = queueGeneration;
         queueBuildInFlight++;
-        App.io().execute(() -> {
+        QUEUE_IO.execute(() -> {
             List<MusicTrack> tracks = new ArrayList<>();
             List<Long> requested = new ArrayList<>();
             for (long[] pending : replay) requested.add(pending[0]);
@@ -911,7 +911,7 @@ public class MusicPlaybackService extends MediaBrowserService {
                                  long positionMs) {
         queueBuildInFlight++;
         final long gen = ++queueGeneration;
-        App.io().execute(() -> {
+        QUEUE_IO.execute(() -> {
             List<MusicTrack> tracks = new ArrayList<>();
             List<Long> ids = new ArrayList<>();
             int index = 0;
@@ -984,7 +984,7 @@ public class MusicPlaybackService extends MediaBrowserService {
         }
         final long request = queueGeneration;
         queueBuildInFlight++;
-        App.io().execute(() -> {
+        QUEUE_IO.execute(() -> {
             MusicTrack track = null;
             try {
                 track = dao.trackById(trackId);
@@ -1155,7 +1155,13 @@ public class MusicPlaybackService extends MediaBrowserService {
                 : lastResolvedUrl;
         MusicPlayer.state().buffering = true;
         syncState();
-        App.io().execute(() -> {
+        App.interactive(() -> {
+            if (destroyed || !requestState.complete(prepGen)) return;
+            MusicPlayer.state().buffering = false;
+            MusicPlayer.state().error = "任务繁忙，请稍后重试";
+            syncState();
+            updateNotification();
+        }).execute(() -> {
             try {
                 if (clearCache && cacheKey != null && !cacheKey.isEmpty()) {
                     try {
@@ -1704,7 +1710,9 @@ public class MusicPlaybackService extends MediaBrowserService {
             prepareAlt(track, track.uri, null);
             return;
         }
-        App.io().execute(() -> {
+        App.interactive(() -> {
+            if (!destroyed && gen == preloadGeneration) cancelCrossfade();
+        }).execute(() -> {
             try {
                 MusicSource source = dao.sourceById(track.sourceId);
                 if (source == null || !source.enabled) {
@@ -2337,9 +2345,16 @@ public class MusicPlaybackService extends MediaBrowserService {
         });
     }
 
+    @SuppressWarnings("deprecation")
+    private static KeyEvent legacyKeyEvent(Intent intent) {
+        return intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+    }
+
     private boolean handleMediaButton(Intent intent) {
         if (intent == null) return false;
-        KeyEvent event = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+        KeyEvent event = Build.VERSION.SDK_INT >= 33
+                ? intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class)
+                : legacyKeyEvent(intent);
         if (event == null || event.getAction() != KeyEvent.ACTION_DOWN
                 || event.getRepeatCount() > 0) {
             return true;
@@ -2424,16 +2439,16 @@ public class MusicPlaybackService extends MediaBrowserService {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(MusicPlayer.state().playing)
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_media_previous, "上一首",
+                        android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_previous), "上一首",
                         serviceIntent(ACTION_PREVIOUS, 1)).build())
                 .addAction(new Notification.Action.Builder(
-                        MusicPlayer.state().playing
-                                ? android.R.drawable.ic_media_pause
-                                : android.R.drawable.ic_media_play,
+                        android.graphics.drawable.Icon.createWithResource(this,
+                                MusicPlayer.state().playing ? android.R.drawable.ic_media_pause
+                                        : android.R.drawable.ic_media_play),
                         MusicPlayer.state().playing ? "暂停" : "播放",
                         serviceIntent(ACTION_TOGGLE, 2)).build())
                 .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_media_next, "下一首",
+                        android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_next), "下一首",
                         serviceIntent(ACTION_NEXT, 3)).build())
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session == null ? null : session.getSessionToken())

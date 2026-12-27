@@ -170,6 +170,23 @@ public final class JsEngine {
     }
 
     public Object eval(String code, Object result) {
+        return eval(code, result, null);
+    }
+
+    private static final class Compiled {
+        org.mozilla.javascript.Script script;
+        String code;
+
+        void install(Context cx, Scriptable scope, String source, String name) {
+            if (script == null) script = cx.compileString(source, name, 1, null);
+            script.exec(cx, scope);
+        }
+    }
+
+    private static final ThreadLocal<Compiled> JSON_PATCH = ThreadLocal.withInitial(Compiled::new);
+    private static final ThreadLocal<Compiled> STRING_PATCH = ThreadLocal.withInitial(Compiled::new);
+
+    private Object eval(String code, Object result, Compiled compiled) {
         if (code == null || code.trim().isEmpty()) {
             return null;
         }
@@ -177,7 +194,7 @@ public final class JsEngine {
             System.out.println("[TaotaoJS] eval rejected: script too long " + code.length());
             return null;
         }
-        String script = normalizeScript(code);
+        String script = compiled != null && code.equals(compiled.code) ? null : normalizeScript(code);
         synchronized (this) {
             Context cx = FACTORY.enterContext();
             Object prevResult = CURRENT_RESULT.get();
@@ -200,7 +217,16 @@ public final class JsEngine {
                 activeScope = evalScope;
                 SCOPE_HOLDER.set(evalScope);
                 bindCommon(cx, result);
-                Object raw = cx.evaluateString(evalScope, script, "rule", 1, null);
+                Object raw;
+                if (compiled == null) {
+                    raw = cx.evaluateString(evalScope, script, "rule", 1, null);
+                } else {
+                    if (script != null) {
+                        compiled.script = cx.compileString(script, "rule", 1, null);
+                        compiled.code = code;
+                    }
+                    raw = compiled.script.exec(cx, evalScope);
+                }
                 return fromJs(raw);
             } catch (Throwable t) {
 
@@ -231,25 +257,37 @@ public final class JsEngine {
 
     public static void installIntoReplaceRules() {
         if (ReplaceRules.jsEvaluator == null) {
-            ReplaceRules.jsEvaluator = new ReplaceRules.JsEvaluator() {
-                @Override public String evalReplace(String js, String matched) {
-                    return evalReplace(js, matched,
-                            com.taotao.wanxiang.util.RegexGuard.deadlineAfter(10_000L));
-                }
+            ReplaceRules.jsEvaluator = new Replacement(null);
+        }
+    }
 
-                @Override public String evalReplace(String js, String matched, long deadlineNanos) {
-                    long remainMs = (deadlineNanos - System.nanoTime() + 999_999L) / 1_000_000L;
-                    if (remainMs <= 0) {
-                        return null;
-                    }
-                    long bounded = Math.max(1L, Math.min(10_000L, remainMs));
-                    RuleContext ctx = new RuleContext(null);
-                    ctx.jsTimeoutMs = bounded;
-                    ctx.jsBudgetEndMs = System.currentTimeMillis() + bounded;
-                    Object r = ctx.js().eval(js, matched);
-                    return r == null ? null : String.valueOf(r);
-                }
-            };
+    private static final class Replacement implements ReplaceRules.JsEvaluator {
+        private final Compiled compiled;
+
+        Replacement(Compiled compiled) {
+            this.compiled = compiled;
+        }
+
+        @Override public ReplaceRules.JsEvaluator forMatches() {
+            return new Replacement(new Compiled());
+        }
+
+        @Override public String evalReplace(String js, String matched) {
+            return evalReplace(js, matched,
+                    com.taotao.wanxiang.util.RegexGuard.deadlineAfter(10_000L));
+        }
+
+        @Override public String evalReplace(String js, String matched, long deadlineNanos) {
+            long remainMs = (deadlineNanos - System.nanoTime() + 999_999L) / 1_000_000L;
+            if (remainMs <= 0) {
+                return null;
+            }
+            long bounded = Math.max(1L, Math.min(10_000L, remainMs));
+            RuleContext ctx = new RuleContext(null);
+            ctx.jsTimeoutMs = bounded;
+            ctx.jsBudgetEndMs = System.currentTimeMillis() + bounded;
+            Object r = ctx.js().eval(js, matched, compiled);
+            return r == null ? null : String.valueOf(r);
         }
     }
 
@@ -522,18 +560,18 @@ public final class JsEngine {
                     Context.javaToJS(new CookieBridge(ctx), scope));
 
             try {
-                cx.evaluateString(scope,
+                JSON_PATCH.get().install(cx, scope,
                         "(function(){ var _p = JSON.parse;"
                                 + " JSON.parse = function(t){"
                                 + " if (t !== null && typeof t === 'object') return t;"
                                 + " return _p(t); }; })();",
-                        "jsonParsePatch", 1, null);
+                        "jsonParsePatch");
             } catch (Throwable ignored) {
 
             }
 
             try {
-                cx.evaluateString(scope,
+                STRING_PATCH.get().install(cx, scope,
                         "(function(){ var MAX = " + MAX_JS_STRING_CHARS + ";"
                                 + " var rep = String.prototype.repeat;"
                                 + " if (rep) String.prototype.repeat = function(n){"
@@ -545,7 +583,7 @@ public final class JsEngine {
                                 + " if (len > MAX) throw new Error('string too large');"
                                 + " return orig.call(this, len, pad); }; });"
                                 + " })();",
-                        "stringGuardPatch", 1, null);
+                        "stringGuardPatch");
             } catch (Throwable ignored) {
 
             }

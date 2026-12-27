@@ -227,6 +227,7 @@ public class TtsPlayer {
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String utteranceId) { handleStart(utteranceId); }
                 @Override public void onDone(String utteranceId) { handleDone(utteranceId); }
+                @Deprecated
                 @Override public void onError(String utteranceId) { handleError(utteranceId); }
                 @Override public void onError(String utteranceId, int errorCode) { handleError(utteranceId); }
             });

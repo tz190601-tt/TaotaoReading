@@ -268,14 +268,14 @@ public final class BackupLogic {
                 || k.equals("apikey") || k.equals("xapikey") || k.equals("sessionid");
     }
 
-    public static final int MAX_PREFS = 500;
+    public static final int MAX_PREFS = 10_000;
     public static final int MAX_PREF_KEY_LEN = 128;
     public static final int MAX_PREF_VALUE_LEN = 100000;
 
     public static boolean prefKeyAllowed(String key) {
         if (key == null || key.isEmpty()
                 || key.length() > MAX_PREF_KEY_LEN) return false;
-        if (credentialKey(key)) return false;
+        if (credentialKey(key) || key.startsWith(ComicPositionBackup.PREFIX)) return false;
         if (key.startsWith("db_corrupt_") || key.startsWith("mig_")
                 || key.startsWith("seed_") || key.startsWith("backfill_")
                 || key.startsWith("srcstats_")) {
@@ -540,10 +540,12 @@ public final class BackupLogic {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         if (raw == null) return out;
         for (Map.Entry<String, Object> e : raw.entrySet()) {
-            if (out.size() >= MAX_PREFS) break;
             if (!prefKeyAllowed(e.getKey())) continue;
             Map<String, Object> encoded = encodePrefValue(e.getValue());
-            if (encoded != null) out.put(e.getKey(), encoded);
+            if (encoded != null) {
+                checkPrefsCount(out.size() + 1);
+                out.put(e.getKey(), encoded);
+            }
         }
         return out;
     }
@@ -705,6 +707,7 @@ public final class BackupLogic {
         settings.put("main", sanitizePrefs(mainPrefs));
         settings.put("reader", sanitizePrefs(readerPrefs));
         doc.put("settings", settings);
+        doc.put("comic_positions", ComicPositionBackup.export(mainPrefs, bookIdentityById));
         doc.put("shelf_groups",
                 shelfGroupsToBackup(shelfGroupsEncoded, bookIdentityById));
         return doc;
@@ -722,6 +725,7 @@ public final class BackupLogic {
         if (!(doc.get("tables") instanceof Map)) {
             throw new IllegalArgumentException("备份文件损坏：缺少数据区");
         }
+        ComicPositionBackup.validate(doc);
         return doc;
     }
 
@@ -988,7 +992,6 @@ public final class BackupLogic {
     private static int countAllowedPrefs(Map<String, Object> prefs) {
         int n = 0;
         for (Map.Entry<String, Object> e : prefs.entrySet()) {
-            if (n >= MAX_PREFS) break;
             if (!prefKeyAllowed(e.getKey())) continue;
             Map<String, Object> item = Json.asObject(e.getValue());
             Object v = item.get("v");
@@ -997,9 +1000,13 @@ public final class BackupLogic {
                             || hasCredentialText((String) v))) {
                 continue;
             }
-            n++;
+            checkPrefsCount(++n);
         }
         return n;
+    }
+
+    static void checkPrefsCount(int count) {
+        if (count > MAX_PREFS) throw new IllegalArgumentException("设置超过备份上限 " + MAX_PREFS + " 项");
     }
 
     static Map<String, Object> mergeRow(Table t, Map<String, Object> local,

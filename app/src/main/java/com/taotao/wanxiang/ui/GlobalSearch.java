@@ -13,6 +13,7 @@ import com.taotao.wanxiang.source.SearchBook;
 import com.taotao.wanxiang.source.SourceEngine;
 import com.taotao.wanxiang.source.SourceHealth;
 import com.taotao.wanxiang.util.App;
+import com.taotao.wanxiang.util.GuardedFetch;
 import com.taotao.wanxiang.video.CmsPages;
 import com.taotao.wanxiang.video.CmsResult;
 import com.taotao.wanxiang.video.VideoRepository;
@@ -40,6 +41,7 @@ final class GlobalSearch {
     private volatile boolean running = true;
     private int failures;
     private final List<HomeLogic.Item> results = new ArrayList<>();
+    private final List<GuardedFetch.RequestScope> scopes = new ArrayList<>();
     private int requests;
     private boolean timedOut;
 
@@ -48,12 +50,16 @@ final class GlobalSearch {
         this.query = query;
         this.refresh = refresh;
         App.mainHandler().postDelayed(timeout, 14000);
-        App.io().execute(() -> {
+        App.interactive(() -> App.mainHandler().post(() -> {
+            if (!running) return;
+            failures++;
+            finish();
+        })).execute(() -> {
             List<Request> work = new ArrayList<>();
             try {
                 prepare(new SourceOverview(ctx, filter), work);
             } catch (Exception e) {
-                App.onMain(() -> failures++);
+                App.onMain(this::recordFailure);
             }
             App.onMain(() -> start(work));
         });
@@ -138,7 +144,7 @@ final class GlobalSearch {
     }
 
     private void play(MusicTrack track) {
-        App.io().execute(() -> {
+        App.interactive(() -> Widgets.toast(ctx, "任务繁忙，请稍后重试")).execute(() -> {
             long id;
             try {
                 id = new MusicDao(ctx).upsertTrack(track);
@@ -162,13 +168,15 @@ final class GlobalSearch {
         }
         AtomicInteger pending = new AtomicInteger(requests);
         for (Request request : work) {
-            App.searchIo().execute(() -> {
+            GuardedFetch.RequestScope scope = new GuardedFetch.RequestScope();
+            scopes.add(scope);
+            App.submitSearch(() -> scope.run(() -> {
                 if (!running || System.currentTimeMillis() >= deadline) return;
                 List<HomeLogic.Item> hits = new ArrayList<>();
                 try {
                     request.search(hits);
                 } catch (Exception e) {
-                    App.onMain(() -> failures++);
+                    App.onMain(this::recordFailure);
                 }
                 App.onMain(() -> {
                     if (!running) return;
@@ -176,7 +184,11 @@ final class GlobalSearch {
                     if (pending.decrementAndGet() == 0) finish();
                     else if (!hits.isEmpty()) refresh.run();
                 });
-            });
+            }), () -> App.mainHandler().post(() -> {
+                if (!running) return;
+                failures++;
+                if (pending.decrementAndGet() == 0) finish();
+            }));
         }
     }
 
@@ -201,6 +213,10 @@ final class GlobalSearch {
         return running;
     }
 
+    private void recordFailure() {
+        if (running) failures++;
+    }
+
     private void finish() {
         cancel();
         refresh.run();
@@ -209,5 +225,7 @@ final class GlobalSearch {
     void cancel() {
         running = false;
         App.mainHandler().removeCallbacks(timeout);
+        for (GuardedFetch.RequestScope scope : scopes) scope.cancel(App::disconnect);
+        scopes.clear();
     }
 }

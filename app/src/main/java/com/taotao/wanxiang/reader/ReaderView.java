@@ -83,7 +83,8 @@ public class ReaderView extends View {
         int width;
         int height;
         float density;
-        float scaledDensity;
+        float fontPx;
+        float metaPx;
     }
 
     private RenderSnapshot snapshotLocked() {
@@ -97,7 +98,8 @@ public class ReaderView extends View {
         s.width = getWidth();
         s.height = getHeight();
         s.density = getResources().getDisplayMetrics().density;
-        s.scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+        s.fontPx = sp(s.settings.fontSizeSp);
+        s.metaPx = sp(11);
         return s;
     }
 
@@ -290,7 +292,10 @@ public class ReaderView extends View {
     }
 
     float dp(float v) { return v * getResources().getDisplayMetrics().density; }
-    private float sp(float v) { return v * getResources().getDisplayMetrics().scaledDensity; }
+    private float sp(float v) {
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                v, getResources().getDisplayMetrics());
+    }
     private int marginPx() { return (int) dp(settings.marginDp); }
     private int headerPx() { return (int) dp(34); }
     private int footerPx() { return (int) dp(30); }
@@ -394,8 +399,7 @@ public class ReaderView extends View {
                             margin,
                             (int) (AdaptiveLayout.READER_MAX_CONTENT_DP
                                     * snap.density));
-                    int lineH = Math.max(1, (int) (snap.settings.fontSizeSp
-                            * snap.scaledDensity * snap.settings.lineSpacing));
+                    int lineH = Math.max(1, (int) (snap.fontPx * snap.settings.lineSpacing));
                     int contentH = Math.max(0, snap.height - snap.topInsetPx
                             - (int) (34 * snap.density) - (int) (30 * snap.density));
                     final List<Paginator.Page> result = Paginator.paginate(
@@ -448,8 +452,7 @@ public class ReaderView extends View {
 
     private int paraGapPx(RenderSnapshot s) {
         if (!s.settings.paragraphSpacing) return 0;
-        int lineH = Math.max(1, (int) (s.settings.fontSizeSp
-                * s.scaledDensity * s.settings.lineSpacing));
+        int lineH = Math.max(1, (int) (s.fontPx * s.settings.lineSpacing));
         return Math.round(lineH * 0.5f);
     }
 
@@ -943,9 +946,8 @@ public class ReaderView extends View {
                 (int) (AdaptiveLayout.READER_MAX_CONTENT_DP * snap.density));
         float x = AdaptiveLayout.readerContentLeftPx(snap.width, contentW);
         float y = snap.topInsetPx + (int) (34 * snap.density)
-                + snap.settings.fontSizeSp * snap.scaledDensity;
-        float lh = Math.max(1, (int) (snap.settings.fontSizeSp
-                * snap.scaledDensity * snap.settings.lineSpacing));
+                + snap.fontPx;
+        float lh = Math.max(1, (int) (snap.fontPx * snap.settings.lineSpacing));
         int gap = paraGapPx(snap);
         for (Paginator.Line ln : p.lines) {
             if (ln.end > ln.start) {
@@ -968,7 +970,7 @@ public class ReaderView extends View {
         }
         textPaint.setLetterSpacing(0f);
 
-        metaPaint.setTextSize(11 * snap.scaledDensity);
+        metaPaint.setTextSize(snap.metaPx);
         metaPaint.setAlpha(120);
         if (!snap.chapterTitle.isEmpty()) {
             canvas.drawText(snap.chapterTitle, x,

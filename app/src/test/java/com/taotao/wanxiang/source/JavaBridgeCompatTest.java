@@ -112,9 +112,10 @@ public final class JavaBridgeCompatTest {
 
         Path dir = Paths.get(System.getProperty("testdata.dir", "../testdata"));
         Path detailPath = dir.resolve("baozi-naruto.html");
-        if (Files.isRegularFile(detailPath)) {
-            String detailHtml = new String(Files.readAllBytes(detailPath),
-                    StandardCharsets.UTF_8);
+        {
+            boolean original = Files.isRegularFile(detailPath);
+            String detailHtml = original
+                    ? new String(Files.readAllBytes(detailPath), StandardCharsets.UTF_8) : sampleToc();
             Document detailDoc = Jsoup.parse(detailHtml, ctx.baseUrl);
             List<TocItem> toc = new ArrayList<>();
             Method parseToc = SourceEngine.class.getDeclaredMethod("parseTocPage",
@@ -128,6 +129,11 @@ public final class JavaBridgeCompatTest {
             check("包子首章名/址非空", !toc.isEmpty()
                     && toc.get(0).title != null && !toc.get(0).title.isEmpty()
                     && toc.get(0).url.contains("huoyingrenzhe-anbenqishi"));
+            if (!original && toc.size() == 360) {
+                check("目录末章顺序与繁简转换", "第360话".equals(toc.get(359).title));
+                check("目录首章相对路径转绝对路径", toc.get(0).url.equals(
+                        "https://cn.bzmanga.com/comic/chapter/huoyingrenzhe-anbenqishi/0_0.html"));
+            }
             System.out.println("首章: " + (toc.isEmpty()
                     ? "<空>" : toc.get(0).title + " -> " + toc.get(0).url));
 
@@ -139,17 +145,16 @@ public final class JavaBridgeCompatTest {
                     "var e = java.getElement('class.comics-detail__title'); e ? e.text() : ''",
                     detailDoc);
             check("JS java.getElement 取标题元素", r != null && String.valueOf(r).contains("火影"));
-        } else {
-            System.out.println("[SKIP] 真实数据不存在: " + detailPath);
         }
 
         Method extract = SourceEngine.class.getDeclaredMethod("extractComicImages",
                 RuleContext.class, String.class, String.class, String.class);
         extract.setAccessible(true);
         Path chapterPath = dir.resolve("baozi-chapter1.html");
-        if (Files.isRegularFile(chapterPath)) {
-            String chapterHtml = new String(Files.readAllBytes(chapterPath),
-                    StandardCharsets.UTF_8);
+        {
+            boolean original = Files.isRegularFile(chapterPath);
+            String chapterHtml = original
+                    ? new String(Files.readAllBytes(chapterPath), StandardCharsets.UTF_8) : sampleChapter();
             String chapterBase =
                     "https://cn.bzmanga.com/comic/chapter/huoyingrenzhe-anbenqishi/0_0.html";
             RuleContext ctx3 = new RuleContext(src);
@@ -172,8 +177,10 @@ public final class JavaBridgeCompatTest {
             System.out.println("包子正文图片数 = " + images.size());
             check("包子原规则正文出图(>0)", !images.isEmpty());
             check("包子首图为 http 地址", !images.isEmpty() && images.get(0).startsWith("http"));
-        } else {
-            System.out.println("[SKIP] 真实数据不存在: " + chapterPath);
+            if (!original) {
+                check("按原顺序读取 data-src，排除正文外图片", images.equals(List.of(
+                        "https://img.example.org/01.jpg", "https://img.example.org/02.jpg")));
+            }
         }
 
         RuleContext ctx5 = new RuleContext(src);
@@ -199,5 +206,24 @@ public final class JavaBridgeCompatTest {
             throw new AssertionError(failures + " 项失败");
         }
         System.out.println("JavaBridgeCompatTest 全部通过");
+    }
+
+    private static String sampleToc() {
+        System.out.println("[OFFLINE] baozi-naruto.html 缺失，使用合成的 360 章目录");
+        StringBuilder html = new StringBuilder("<h1 class='comics-detail__title'>火影目录样本</h1>");
+        for (int i = 0; i < 360; i++) {
+            html.append("<div class='pure-u-1-1 pure-u-sm-1-2 pure-u-md-1-3 pure-u-lg-1-4 comics-chapters'>")
+                    .append("<a href='/comic/chapter/huoyingrenzhe-anbenqishi/0_").append(i)
+                    .append(".html'><span>第").append(i + 1).append("話</span></a></div>");
+        }
+        return html.toString();
+    }
+
+    private static String sampleChapter() {
+        System.out.println("[OFFLINE] baozi-chapter1.html 缺失，使用合成的懒加载图片页");
+        return "<amp-img data-src='https://img.example.org/banner.jpg'></amp-img>"
+                + "<div class='comic-contain'>"
+                + "<amp-img src='placeholder.jpg' data-src='https://img.example.org/01.jpg'></amp-img>"
+                + "<amp-img data-src='https://img.example.org/02.jpg'></amp-img></div>";
     }
 }

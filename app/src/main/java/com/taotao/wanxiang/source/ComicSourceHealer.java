@@ -28,6 +28,12 @@ public final class ComicSourceHealer {
 
     public static Result heal(Context ctx, Book book, List<Chapter> oldChapters,
                               int oldIndex) throws Exception {
+        return heal(ctx, book, oldChapters, oldIndex, () -> true);
+    }
+
+    public static Result heal(Context ctx, Book book, List<Chapter> oldChapters,
+                              int oldIndex, java.util.function.BooleanSupplier active) throws Exception {
+        if (!active.getAsBoolean()) return null;
         if (ctx == null || book == null) {
             throw new Exception("自动换源参数无效");
         }
@@ -61,11 +67,12 @@ public final class ComicSourceHealer {
         StringBuilder tried = new StringBuilder();
         int attempts = Math.min(ComicHealPolicy.MAX_CANDIDATES, cands.size());
         for (int i = 0; i < attempts; i++) {
+            if (!active.getAsBoolean()) return null;
             SearchBook target = cands.get(i).book;
             String label = target.sourceName != null && !target.sourceName.isEmpty()
                     ? target.sourceName : target.sourceUrl;
             try {
-                Result r = tryCandidate(ctx, book, oldTitles, oldIndex, target);
+                Result r = tryCandidate(ctx, book, oldTitles, oldIndex, target, active);
                 if (r != null) {
                     return r;
                 }
@@ -82,7 +89,8 @@ public final class ComicSourceHealer {
     }
 
     private static Result tryCandidate(Context ctx, Book book, List<String> oldTitles,
-                                       int oldIndex, SearchBook target) throws Exception {
+                                       int oldIndex, SearchBook target,
+                                       java.util.function.BooleanSupplier active) throws Exception {
         SourceDao.SourceRow row = new SourceDao(ctx).getByUrl(target.sourceUrl);
         if (row == null || row.rawJson == null) {
             throw new Exception("目标书源不存在");
@@ -93,6 +101,7 @@ public final class ComicSourceHealer {
         }
 
         BookDetail detail = SourceEngine.fetchDetail(src, target);
+        if (!active.getAsBoolean()) return null;
         String newBookUrl = detail.bookUrl != null && !detail.bookUrl.isEmpty()
                 ? detail.bookUrl : target.bookUrl;
         String newTocUrl = detail.tocUrl != null && !detail.tocUrl.isEmpty()
@@ -116,6 +125,7 @@ public final class ComicSourceHealer {
         int mapped = map.index < 0 ? 0 : map.index;
         Chapter mappedChapter = newChapters.get(mapped);
 
+        if (!active.getAsBoolean()) return null;
         List<String> images = SourceEngine.fetchComicImages(src, newBookUrl, mappedChapter.url);
         if (images == null || images.isEmpty()) {
             throw new Exception("新书源本章没有图片");
@@ -134,19 +144,19 @@ public final class ComicSourceHealer {
         updated.lastChapterIndex = mapped;
         updated.lastReadOffset = 0;
         BookDao dao = new BookDao(ctx);
+        if (!active.getAsBoolean()) return null;
         SourceSwitchHelper.ensurePersisted(
                 dao.applySourceSwitch(updated, newChapters, mapped, 0));
-        SourceSwitchHelper.copyInto(updated, book);
 
         if (mappedChapter.url != null) {
             new ContentCache(ctx).put(
                     ContentCache.key(
-                            ContentCache.scope("comic", book.id, book.sourceUrl),
+                            ContentCache.scope("comic", updated.id, updated.sourceUrl),
                             mappedChapter.url),
                     ComicPages.joinImages(images));
         }
         Result r = new Result();
-        r.book = book;
+        r.book = updated;
         r.chapters = newChapters;
         r.chapterIndex = mapped;
         r.sourceName = target.sourceName != null && !target.sourceName.isEmpty()

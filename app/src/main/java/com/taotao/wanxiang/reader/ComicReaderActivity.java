@@ -1,5 +1,6 @@
 package com.taotao.wanxiang.reader;
 
+import com.taotao.wanxiang.ui.SystemBars;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -44,6 +45,7 @@ import com.taotao.wanxiang.ui.GlassDialog;
 import com.taotao.wanxiang.ui.Widgets;
 import com.taotao.wanxiang.util.App;
 import com.taotao.wanxiang.util.FriendlyError;
+import com.taotao.wanxiang.util.GuardedFetch;
 import com.taotao.wanxiang.util.Prefs;
 
 import java.util.ArrayList;
@@ -70,7 +72,7 @@ public class ComicReaderActivity extends Activity {
     private volatile int loadSeq;
 
     private Object imageOwner = new Object();
-    private final Object preloadOwner = new Object();
+    private GuardedFetch.RequestScope preloadRequest;
     private volatile int preloadedChapter = -1;
 
     private final ProgressCoalescer progressSaver =
@@ -105,6 +107,14 @@ public class ComicReaderActivity extends Activity {
     private TextView errorTv;
 
     private final List<PageSlot> slots = new ArrayList<>();
+    private ComicPageIndex pageIndex = new ComicPageIndex(0);
+    private int windowStart;
+    private int windowEnd;
+    private int visibleSeq = -1;
+    private int resolvedImages;
+    private int failedImages;
+    private final Runnable delayedProgress = this::saveProgress;
+    private GuardedFetch.RequestScope chapterRequest;
 
     private static class PageSlot {
         FrameLayout box;
@@ -117,7 +127,8 @@ public class ComicReaderActivity extends Activity {
         int rawHeight;
         boolean sizeKnown;
         boolean loaded;
-        boolean loadRequested;
+        int index;
+        Object request;
 
         boolean failed;
     }
@@ -127,10 +138,7 @@ public class ComicReaderActivity extends Activity {
         super.onCreate(savedInstanceState);
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(Color.TRANSPARENT);
-        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        SystemBars.fullscreen(w, false);
         Design.apply(this);
         bookId = getIntent() != null ? getIntent().getLongExtra("bookId", -1) : -1;
         if (bookId < 0) {
@@ -371,7 +379,7 @@ public class ComicReaderActivity extends Activity {
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int top = Build.VERSION.SDK_INT >= 30
                     ? insets.getInsets(WindowInsets.Type.statusBars()).top
-                    : insets.getSystemWindowInsetTop();
+                    : SystemBars.top(insets);
             FrameLayout.LayoutParams params =
                     (FrameLayout.LayoutParams) topBar.getLayoutParams();
             params.topMargin = top + dp(Design.SPACE_SM);
@@ -382,33 +390,11 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void hideSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                getWindow().getInsetsController().hide(android.view.WindowInsets.Type.systemBars());
-                getWindow().setDecorFitsSystemWindows(false);
-            } catch (Exception ignored) {
-            }
-        }
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        SystemBars.fullscreen(getWindow(), true);
     }
 
     private void showSystemBars() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                getWindow().getInsetsController().show(android.view.WindowInsets.Type.systemBars());
-            } catch (Exception ignored) {
-            }
-        }
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        SystemBars.fullscreen(getWindow(), false);
     }
 
     private void toggleMenu() {
@@ -440,24 +426,41 @@ public class ComicReaderActivity extends Activity {
         errorBox.setVisibility(View.VISIBLE);
     }
 
+    private GuardedFetch.RequestScope beginRequest() {
+        if (chapterRequest != null) chapterRequest.cancel(App::disconnect);
+        stopPreload();
+        chapterRequest = new GuardedFetch.RequestScope();
+        return chapterRequest;
+    }
+
+    private void stopPreload() {
+        if (preloadRequest == null) return;
+        preloadRequest.cancel(App::disconnect);
+        ComicImageLoader.cancelOwner(preloadRequest);
+        preloadRequest = null;
+        preloadedChapter = -1;
+    }
+
     private void loadBook() {
+        final int seq = ++loadSeq;
+        final GuardedFetch.RequestScope request = beginRequest();
         chapterIndex = Math.max(0, book.lastChapterIndex);
         final int resumeChapter = chapterIndex;
         setLoading(true);
-        App.io().execute(() -> {
+        App.interactive(() -> showError("任务繁忙，请稍后重试")).execute(() -> request.run(() -> {
             try {
                 List<Chapter> list = bookDao.chapters(bookId);
+                if (seq != loadSeq) return;
                 if (list == null || list.isEmpty()) {
                     list = fetchOnlineToc();
+                    if (seq != loadSeq) return;
                     if (!list.isEmpty()) {
                         bookDao.saveChaptersIfSource(bookId, list, book.sourceUrl, book.bookUrl);
                     }
                 }
                 final List<Chapter> fl = list == null ? new ArrayList<>() : list;
                 App.onMain(() -> {
-                    if (!alive()) {
-                        return;
-                    }
+                    if (!alive() || seq != loadSeq) return;
                     chapters = fl;
                     if (chapters.isEmpty()) {
                         showError("没有可读章节");
@@ -468,12 +471,12 @@ public class ComicReaderActivity extends Activity {
                 });
             } catch (final Exception e) {
                 App.onMain(() -> {
-                    if (alive()) {
+                    if (alive() && seq == loadSeq) {
                         showError("加载失败：" + FriendlyError.of(e));
                     }
                 });
             }
-        });
+        }));
     }
 
     private List<Chapter> fetchOnlineToc() throws Exception {
@@ -515,8 +518,13 @@ public class ComicReaderActivity extends Activity {
         if (chapters.isEmpty() || idx < 0 || idx >= chapters.size()) {
             return;
         }
+        if (idx != chapterIndex) saveProgress();
         chapterIndex = idx;
         final int seq = ++loadSeq;
+        final GuardedFetch.RequestScope request = beginRequest();
+        final Book sourceBook = book;
+        scrollView.removeCallbacks(delayedProgress);
+        releaseWindow();
         ComicImageLoader.cancelOwner(imageOwner);
         imageOwner = new Object();
         final Chapter ch = chapters.get(idx);
@@ -532,23 +540,24 @@ public class ComicReaderActivity extends Activity {
         userScrolled = false;
         healTriedForChapter = false;
         setLoading(true);
-        App.io().execute(() -> {
+        App.interactive(() -> showError("任务繁忙，请稍后重试")).execute(() -> request.run(() -> {
             try {
-
+                if (seq != loadSeq) return;
                 String dlText = downloadedStore.get(bookId, idx);
                 final boolean fromDownload = dlText != null && !dlText.isEmpty();
                 String listText = fromDownload ? dlText
                         : (cacheKey == null ? null : contentCache.get(cacheKey));
                 List<String> urls = ComicPages.splitImages(listText);
                 if (urls.isEmpty()) {
-                    SourceDao.SourceRow row = book.sourceUrl == null
+                    SourceDao.SourceRow row = sourceBook.sourceUrl == null
                             ? null : new SourceDao(ComicReaderActivity.this)
-                            .getByUrl(book.sourceUrl);
+                            .getByUrl(sourceBook.sourceUrl);
                     if (row == null || row.rawJson == null) {
                         throw new Exception("书源不存在");
                     }
                     BookSource src = BookSource.parse(row.rawJson);
-                    urls = SourceEngine.fetchComicImages(src, book.bookUrl, ch.url);
+                    if (seq != loadSeq) return;
+                    urls = SourceEngine.fetchComicImages(src, sourceBook.bookUrl, ch.url);
 
                     if (cacheKey != null && seq == loadSeq) {
                         contentCache.put(cacheKey, ComicPages.joinImages(urls));
@@ -576,7 +585,7 @@ public class ComicReaderActivity extends Activity {
                     }
                 });
             }
-        });
+        }));
     }
 
     private ComicSourceHealer.Result tryHeal(int idx, int seq) {
@@ -586,13 +595,14 @@ public class ComicReaderActivity extends Activity {
         }
         healTriedForChapter = true;
         try {
-            return ComicSourceHealer.heal(this, book, chapters, idx);
+            return ComicSourceHealer.heal(this, book, chapters, idx, () -> seq == loadSeq);
         } catch (Exception healErr) {
             return null;
         }
     }
 
     private void applyHealResult(ComicSourceHealer.Result r) {
+        loadSeq++;
         book = r.book;
         chapters = r.chapters;
         chapterIndex = r.chapterIndex;
@@ -623,10 +633,11 @@ public class ComicReaderActivity extends Activity {
         final com.taotao.wanxiang.data.Book bookSnap = book;
         final java.util.List<com.taotao.wanxiang.data.Chapter> chaptersSnap = chapters;
         setLoading(true);
-        App.io().execute(() -> {
+        final GuardedFetch.RequestScope request = beginRequest();
+        App.interactive(() -> showError("任务繁忙，请稍后重试")).execute(() -> request.run(() -> {
             ComicSourceHealer.Result healed = null;
             try {
-                healed = ComicSourceHealer.heal(this, bookSnap, chaptersSnap, idx);
+                healed = ComicSourceHealer.heal(this, bookSnap, chaptersSnap, idx, () -> seq == loadSeq);
             } catch (Exception ignored) {
 
             }
@@ -634,7 +645,6 @@ public class ComicReaderActivity extends Activity {
             App.onMain(() -> {
 
                 if (!alive() || seq != loadSeq) {
-                    if (alive()) setLoading(false);
                     return;
                 }
                 setLoading(false);
@@ -644,30 +654,18 @@ public class ComicReaderActivity extends Activity {
                     Widgets.toast(this, "本话多张图片加载失败，自动换源也没找到可用的源");
                 }
             });
-        });
+        }));
     }
 
-    private void evaluateChapterImageHealth() {
-        if (healTriedForChapter || chapterFromDownload || slots.isEmpty()) {
-            return;
-        }
-        int resolved = 0;
-        int failed = 0;
-        for (PageSlot s : slots) {
-            if (s.loaded) {
-                resolved++;
-            } else if (s.failed) {
-                resolved++;
-                failed++;
-            }
-        }
-
-        if (resolved >= slots.size()) {
-            if (ComicHealPolicy.shouldHealChapter(slots.size(), failed)) {
-                triggerImageHeal();
-            }
-        } else if (resolved >= 6 && failed >= 3
-                && ComicHealPolicy.shouldHealChapter(resolved, failed)) {
+    private void recordImageResult(PageSlot slot, boolean success) {
+        if (!slot.loaded && !slot.failed) resolvedImages++;
+        if (slot.failed) failedImages--;
+        slot.loaded = success;
+        slot.failed = !success;
+        if (slot.failed) failedImages++;
+        if (healTriedForChapter || chapterFromDownload || slots.isEmpty()) return;
+        if ((resolvedImages >= slots.size() || (resolvedImages >= 6 && failedImages >= 3))
+                && ComicHealPolicy.shouldHealChapter(resolvedImages, failedImages)) {
             triggerImageHeal();
         }
     }
@@ -685,6 +683,7 @@ public class ComicReaderActivity extends Activity {
         }
         errorBox.setVisibility(View.GONE);
         pagedFailedPages.clear();
+        visibleSeq = loadSeq;
         pageUrls = urls == null ? new ArrayList<>() : urls;
         currentPage = restorePos != null ? Math.min(restorePos.page,
                 Math.max(0, pageUrls.size() - 1)) : 0;
@@ -698,8 +697,8 @@ public class ComicReaderActivity extends Activity {
             showPagedImage(currentPage);
         } else {
 
+            final int seq = loadSeq;
             if (currentPage > 0 && currentPage < pageUrls.size()) {
-                final int seq = loadSeq;
                 ComicImageLoader.loadSize(this, pageUrls.get(currentPage), imageOwner,
                         (url, wdt, hgt) -> {
                             if (alive() && seq == loadSeq && restorePending && !userScrolled) {
@@ -708,7 +707,7 @@ public class ComicReaderActivity extends Activity {
                         });
             }
             scrollView.post(() -> {
-                if (alive() && restorePending && !userScrolled) {
+                if (alive() && seq == loadSeq && restorePending && !userScrolled) {
                     scrollToRestorePos();
                 }
             });
@@ -719,7 +718,7 @@ public class ComicReaderActivity extends Activity {
                         public void onGlobalLayout() {
                             scrollView.getViewTreeObserver()
                                     .removeOnGlobalLayoutListener(this);
-                            if (alive() && restorePending && !userScrolled) {
+                            if (alive() && seq == loadSeq && restorePending && !userScrolled) {
                                 scrollToRestorePos();
                             }
                         }
@@ -731,13 +730,16 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void buildPageViews() {
+        releaseWindow();
         pageList.removeAllViews();
         slots.clear();
+        resolvedImages = failedImages = 0;
+        pageIndex = new ComicPageIndex(pageUrls.size());
         int width = contentWidth();
         for (int i = 0; i < pageUrls.size(); i++) {
-            final int pageIdx = i;
             final String url = pageUrls.get(i);
             PageSlot slot = new PageSlot();
+            slot.index = i;
             slot.url = url;
             slot.width = width;
             slot.height = width * 4 / 3;
@@ -763,6 +765,7 @@ public class ComicReaderActivity extends Activity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, slot.height);
             pageList.addView(slot.box, lp);
             slots.add(slot);
+            pageIndex.changeHeight(i, slot.height);
         }
 
         ensureSlotWindow(currentPage);
@@ -777,30 +780,57 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void ensureSlotWindow(int center) {
-        if (mode != MODE_SCROLL) return;
+        if (mode != MODE_SCROLL || visibleSeq != loadSeq || slots.isEmpty()) return;
         int from = Math.max(0, center - 2);
-        int to = Math.min(slots.size() - 1, center + 6);
-        for (int i = from; i <= to; i++) {
+        int to = Math.min(slots.size(), center + 7);
+        int first = pageIndex.pageAt(scrollView.getScrollY());
+        int last = pageIndex.pageAt((long) scrollView.getScrollY() + scrollView.getHeight());
+        if (center >= first && center <= last) {
+            from = Math.min(first, from);
+            to = Math.max(last + 1, to);
+        }
+        if (from == windowStart && to == windowEnd) return;
+        for (int i = windowStart; i < windowEnd; i++) {
+            if (i < from || i >= to) releaseSlot(slots.get(i));
+        }
+        windowStart = from;
+        windowEnd = to;
+        for (int i = from; i < to; i++) {
             ensureSlot(slots.get(i));
         }
     }
 
+    private void releaseWindow() {
+        for (int i = windowStart; i < windowEnd; i++) releaseSlot(slots.get(i));
+        windowStart = windowEnd = 0;
+    }
+
+    private void releaseSlot(PageSlot slot) {
+        if (slot.request != null) ComicImageLoader.cancelOwner(slot.request);
+        slot.request = null;
+        slot.image.setImageDrawable(null);
+        slot.label.setVisibility(View.VISIBLE);
+    }
+
     private void ensureSlot(final PageSlot slot) {
-        if (slot.loaded || slot.loadRequested) return;
-        slot.loadRequested = true;
+        if (slot.request != null || slot.image.getDrawable() != null
+                || slot.index < windowStart || slot.index >= windowEnd) return;
+        final Object token = new Object();
+        slot.request = token;
         final int seq = loadSeq;
         if (slot.sizeKnown) {
-            loadSlotBitmap(slot, seq);
+            loadSlotBitmap(slot, seq, token);
             return;
         }
-        ComicImageLoader.loadSize(this, slot.url, imageOwner, (u, wdt, hgt) -> {
-            if (!alive() || seq != loadSeq) return;
+        ComicImageLoader.loadSize(this, slot.url, token, (u, wdt, hgt) -> {
+            if (!alive() || seq != loadSeq || token != slot.request) return;
             if (wdt > 0 && hgt > 0) {
                 slot.sizeKnown = true;
                 slot.rawWidth = wdt;
                 slot.rawHeight = hgt;
                 int h = clampSlotHeight((long) slot.width * hgt / wdt);
                 if (h != slot.height) {
+                    pageIndex.changeHeight(slot.index, h - slot.height);
                     slot.height = h;
                     LinearLayout.LayoutParams p =
                             (LinearLayout.LayoutParams) slot.box.getLayoutParams();
@@ -810,29 +840,30 @@ public class ComicReaderActivity extends Activity {
                     }
                 }
             }
-            loadSlotBitmap(slot, seq);
+            loadSlotBitmap(slot, seq, token);
         });
     }
 
-    private void loadSlotBitmap(final PageSlot slot, final int seq) {
-        ComicImageLoader.load(this, slot.url, slot.width, imageOwner, new ComicImageLoader.Callback() {
+    private void loadSlotBitmap(final PageSlot slot, final int seq, Object token) {
+        ComicImageLoader.load(this, slot.url, slot.width, token, new ComicImageLoader.Callback() {
             @Override
             public void onLoaded(String url, Bitmap bitmap) {
-                if (!alive() || bitmap == null || seq != loadSeq) {
+                if (!alive() || bitmap == null || seq != loadSeq || token != slot.request) {
                     return;
                 }
+                slot.request = null;
                 slot.rawWidth = bitmap.getWidth();
                 slot.rawHeight = bitmap.getHeight();
-                slot.loaded = true;
-                slot.failed = false;
-
-                evaluateChapterImageHealth();
+                recordImageResult(slot, true);
+                slot.box.setOnClickListener(null);
+                slot.box.setClickable(false);
                 slot.image.setImageBitmap(bitmap);
                 slot.label.setVisibility(View.GONE);
 
                 int h = clampSlotHeight((long) slot.width * bitmap.getHeight()
                         / Math.max(1, bitmap.getWidth()));
                 if (Math.abs(h - slot.height) > 2) {
+                    pageIndex.changeHeight(slot.index, h - slot.height);
                     slot.height = h;
                     LinearLayout.LayoutParams p =
                             (LinearLayout.LayoutParams) slot.box.getLayoutParams();
@@ -845,18 +876,17 @@ public class ComicReaderActivity extends Activity {
 
             @Override
             public void onFailed(String url) {
-                if (!alive() || seq != loadSeq) {
+                if (!alive() || seq != loadSeq || token != slot.request) {
                     return;
                 }
-                slot.failed = true;
-                slot.loadRequested = false;
+                slot.request = null;
                 slot.label.setText("加载失败，点击重试");
                 slot.box.setOnClickListener(v -> {
                     slot.label.setText("…");
                     ensureSlot(slot);
                 });
 
-                evaluateChapterImageHealth();
+                recordImageResult(slot, false);
             }
         });
     }
@@ -872,6 +902,11 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void applyModeVisibility() {
+        if (mode != MODE_SCROLL) releaseWindow();
+        else {
+            pageImage.setImageDrawable(null);
+            if (pageImage2 != null) pageImage2.setImageDrawable(null);
+        }
         scrollView.setVisibility(mode == MODE_SCROLL ? View.VISIBLE : View.GONE);
         pageBox.setVisibility(mode == MODE_SCROLL ? View.GONE : View.VISIBLE);
         if (pageImage2 != null) {
@@ -898,7 +933,7 @@ public class ComicReaderActivity extends Activity {
             showPagedImage(currentPage);
         } else {
             ensureSlotWindow(currentPage);
-            scrollView.post(() -> scrollToPage(currentPage, 0f));
+            postScroll(currentPage, 0f);
         }
         updateIndicator();
         saveProgress();
@@ -985,21 +1020,11 @@ public class ComicReaderActivity extends Activity {
     }
 
     private int computeCurrentPage(int scrollY) {
-        if (slots.isEmpty()) {
-            return 0;
-        }
-        int mid = scrollY + scrollView.getHeight() / 2;
-        int acc = 0;
-        for (int i = 0; i < slots.size(); i++) {
-            acc += slots.get(i).height;
-            if (mid < acc) {
-                return i;
-            }
-        }
-        return slots.size() - 1;
+        return pageIndex.pageAt((long) scrollY + scrollView.getHeight() / 2);
     }
 
     private void onScrollSettled(int scrollY, boolean fromUser) {
+        if (visibleSeq != loadSeq || slots.isEmpty()) return;
         int p = computeCurrentPage(scrollY);
         if (p != currentPage) {
             currentPage = p;
@@ -1007,17 +1032,25 @@ public class ComicReaderActivity extends Activity {
             updateIndicator();
         }
         ensureSlotWindow(p);
-        saveProgress();
+        scrollView.removeCallbacks(delayedProgress);
+        scrollView.postDelayed(delayedProgress, 180);
+    }
+
+    private void postScroll(int page, float ratio) {
+        int seq = loadSeq;
+        userScrolled = false;
+        scrollView.post(() -> {
+            if (alive() && seq == loadSeq && visibleSeq == seq && mode == MODE_SCROLL && !userScrolled) {
+                scrollToPage(page, ratio);
+            }
+        });
     }
 
     private void scrollToPage(int page, float ratio) {
         if (page < 0 || page >= slots.size()) {
             return;
         }
-        int acc = 0;
-        for (int i = 0; i < page; i++) {
-            acc += slots.get(i).height;
-        }
+        int acc = pageIndex.top(page);
         acc += (int) (slots.get(page).height * ratio);
         scrollView.scrollTo(0, acc);
     }
@@ -1031,10 +1064,7 @@ public class ComicReaderActivity extends Activity {
                 restorePos.ratio);
 
         if (restorePos.page > 0 && scrollView.getScrollY() == 0) {
-            int total = 0;
-            for (PageSlot s : slots) {
-                total += s.height;
-            }
+            int total = pageIndex.top(slots.size());
             if (total > scrollView.getHeight()) {
                 return;
             }
@@ -1053,7 +1083,9 @@ public class ComicReaderActivity extends Activity {
         final List<Chapter> chaptersSnap = chapters;
         if (bookSnap == null || nextIdx >= chaptersSnap.size()) return;
         final Chapter next = chaptersSnap.get(nextIdx);
-        App.io().execute(() -> {
+        final GuardedFetch.RequestScope request = new GuardedFetch.RequestScope();
+        preloadRequest = request;
+        App.interactive(this::stopPreload).execute(() -> request.run(() -> {
             try {
                 String dlText = downloadedStore.get(bookId, nextIdx);
                 String listText = dlText != null && !dlText.isEmpty() ? dlText
@@ -1067,8 +1099,10 @@ public class ComicReaderActivity extends Activity {
                             .getByUrl(bookSnap.sourceUrl);
                     if (row == null || row.rawJson == null) return;
                     BookSource src = BookSource.parse(row.rawJson);
+                    if (GuardedFetch.cancelled()) return;
                     urls = SourceEngine.fetchComicImages(
                             src, bookSnap.bookUrl, next.url);
+                    if (GuardedFetch.cancelled()) return;
                     if (next.url != null && urls != null && !urls.isEmpty()) {
                         contentCache.put(ContentCache.key(ContentCache.scope(
                                 "comic", bookId, bookSnap.sourceUrl), next.url),
@@ -1076,13 +1110,12 @@ public class ComicReaderActivity extends Activity {
                     }
                 }
                 String first = ComicPreloadPolicy.firstImageOnly(urls);
-                if (first != null && !destroyed) {
-                    ComicImageLoader.prefetch(
-                            ComicReaderActivity.this, first, preloadOwner);
+                if (first != null && !destroyed && !GuardedFetch.cancelled()) {
+                    ComicImageLoader.prefetch(ComicReaderActivity.this, first, request);
                 }
             } catch (Exception ignored) {
             }
-        });
+        }));
     }
 
     private void prefetchAround(int page) {
@@ -1103,16 +1136,14 @@ public class ComicReaderActivity extends Activity {
     }
 
     private void saveProgress() {
-        if (chapters.isEmpty() || restorePending) {
+        if (scrollView != null) scrollView.removeCallbacks(delayedProgress);
+        if (visibleSeq != loadSeq || chapters.isEmpty() || restorePending) {
 
             return;
         }
         float ratio = 0f;
         if (mode == MODE_SCROLL && currentPage >= 0 && currentPage < slots.size()) {
-            int acc = 0;
-            for (int i = 0; i < currentPage; i++) {
-                acc += slots.get(i).height;
-            }
+            int acc = pageIndex.top(currentPage);
             int h = slots.get(currentPage).height;
             if (h > 0) {
                 ratio = Math.max(0f, Math.min(1f,
@@ -1188,15 +1219,15 @@ public class ComicReaderActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (slots.isEmpty()) return;
-        loadSeq++;
+        if (slots.isEmpty() || visibleSeq != loadSeq) return;
+        visibleSeq = ++loadSeq;
+        releaseWindow();
         ComicImageLoader.cancelOwner(imageOwner);
         imageOwner = new Object();
         final int page = currentPage;
         float ratio = 0f;
         if (mode == MODE_SCROLL && page >= 0 && page < slots.size()) {
-            int acc = 0;
-            for (int i = 0; i < page; i++) acc += slots.get(i).height;
+            int acc = pageIndex.top(page);
             int h = slots.get(page).height;
             if (h > 0) {
                 ratio = Math.max(0f, Math.min(1f,
@@ -1205,6 +1236,7 @@ public class ComicReaderActivity extends Activity {
         }
         final float keepRatio = ratio;
         int width = contentWidth();
+        pageIndex = new ComicPageIndex(slots.size());
         for (PageSlot slot : slots) {
             slot.width = width;
             if (slot.rawWidth > 0 && slot.rawHeight > 0) {
@@ -1220,13 +1252,13 @@ public class ComicReaderActivity extends Activity {
                 slot.box.setLayoutParams(p);
             }
             slot.loaded = false;
-            slot.loadRequested = false;
+            pageIndex.changeHeight(slot.index, slot.height);
         }
         if (mode != MODE_SCROLL) {
             showPagedImage(mode == MODE_DUAL ? ComicPageMode.pairStart(page) : page);
         } else {
             ensureSlotWindow(page);
-            scrollView.post(() -> scrollToPage(page, keepRatio));
+            postScroll(page, keepRatio);
         }
     }
 
@@ -1256,8 +1288,11 @@ public class ComicReaderActivity extends Activity {
         destroyed = true;
         saveProgress();
         progressSaver.flush();
+        loadSeq++;
+        if (chapterRequest != null) chapterRequest.cancel(App::disconnect);
+        releaseWindow();
         ComicImageLoader.cancelOwner(imageOwner);
-        ComicImageLoader.cancelOwner(preloadOwner);
+        stopPreload();
 
         if (tocDialog != null) {
             try { tocDialog.dismiss(); } catch (Exception ignored) {}

@@ -32,13 +32,19 @@ public class ReplaceDao {
     }
 
     public List<ReplaceRules.Rule> enabledRules() {
-        List<ReplaceRules.Rule> out = new ArrayList<ReplaceRules.Rule>();
-        for (ReplaceRule r : listAll()) {
-            if (r.enabled) {
-                out.add(new ReplaceRules.Rule(r.name, r.pattern, r.replacement, true));
+        synchronized (BookDao.lock()) {
+            try (Cursor c = BookDao.db().query("replace_rules",
+                    new String[]{"name", "pattern", "replacement"}, "enabled <> 0",
+                    null, null, null, "id ASC")) {
+                List<ReplaceRules.Rule> out = new ArrayList<>(c.getCount());
+                while (c.moveToNext()) {
+                    out.add(new ReplaceRules.Rule(c.getString(0), c.getString(1), c.getString(2), true));
+                }
+                return out;
+            } catch (Exception e) {
+                return new ArrayList<>();
             }
         }
-        return out;
     }
 
     public List<ReplaceRule> listAll() {

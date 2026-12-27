@@ -322,11 +322,19 @@ public final class Json {
 
     public static String stringify(Object o) {
         StringBuilder sb = new StringBuilder();
-        writeValue(sb, o, 0);
+        try {
+            writeTo(sb, o);
+        } catch (java.io.IOException impossible) {
+            throw new AssertionError(impossible);
+        }
         return sb.toString();
     }
 
-    private static void writeValue(StringBuilder sb, Object o, int depth) {
+    public static void writeTo(Appendable out, Object value) throws java.io.IOException {
+        writeValue(out, value, 0);
+    }
+
+    private static void writeValue(Appendable sb, Object o, int depth) throws java.io.IOException {
         if (depth > 256) {
 
             throw new IllegalArgumentException("JSON structure too deep (cyclic?)");
@@ -380,7 +388,7 @@ public final class Json {
         return false;
     }
 
-    private static void writeString(StringBuilder sb, String str) {
+    private static void writeString(Appendable sb, String str) throws java.io.IOException {
         sb.append('"');
         for (int i = 0; i < str.length(); i++) {
             char c = str.charAt(i);

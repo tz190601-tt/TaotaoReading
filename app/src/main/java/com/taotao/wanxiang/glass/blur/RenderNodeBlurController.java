@@ -33,7 +33,7 @@ public class RenderNodeBlurController implements BlurController {
     private boolean enabled = true;
 
         private Bitmap cachedBitmap;
-        private RenderScriptBlur fallbackBlur;
+        private BlurAlgorithm fallbackBlur;
 
     private final ViewTreeObserver.OnPreDrawListener drawListener = () -> {
         saveOnScreenLocation();
@@ -137,7 +137,7 @@ public class RenderNodeBlurController implements BlurController {
         softwareCanvas.restore();
 
         if (fallbackBlur == null) {
-            fallbackBlur = new RenderScriptBlur(blurView.getContext());
+            fallbackBlur = BlurView.softwareBlur(blurView.getContext());
         }
         fallbackBlur.blur(cachedBitmap, blurRadius);
         canvas.save();

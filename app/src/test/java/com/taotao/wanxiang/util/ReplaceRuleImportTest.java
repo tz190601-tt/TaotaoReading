@@ -2,9 +2,6 @@ package com.taotao.wanxiang.util;
 
 import com.taotao.wanxiang.data.ReplaceRule;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -134,18 +131,20 @@ public final class ReplaceRuleImportTest {
         checkEquals("往返 enabled=false", false, rt.rules.get(1).enabled);
         checkEquals("空列表导出为 []", "[]", ReplaceRuleImport.toLegadoJson(null));
 
-        String dir = System.getProperty("testdata.dir", "../testdata");
-        File f = new File(dir, "clean_rules.json");
-        if (f.isFile()) {
-            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        {
+            String text = RuleSamples.read();
             ReplaceRuleImport.Result real = ReplaceRuleImport.parse(text);
-            System.out.println("real data: rules=" + real.rules.size()
+            System.out.println("rules=" + real.rules.size()
                     + " skippedInvalid=" + real.skippedInvalid
                     + " skippedScoped=" + real.skippedScoped);
-            check("真实数据 成功 >1100 条", real.rules.size() > 1100);
-            check("真实数据 skippedScoped >=10", real.skippedScoped >= 10);
-        } else {
-            System.out.println("SKIP - 真实数据文件不存在: " + f.getPath());
+            check("导入成功 >1100 条", real.rules.size() > 1100);
+            check("skippedScoped >=10", real.skippedScoped >= 10);
+            if (!RuleSamples.hasOriginal()) {
+                checkEquals("完整内置包导入", 1132, real.rules.size());
+                checkEquals("仅排除标题规则", 28, real.skippedScoped);
+                check("内置规则按原顺序无损往返", ReplaceRuleImport.toLegadoJson(BuiltinRulePack.builtinRules())
+                        .equals(ReplaceRuleImport.toLegadoJson(real.rules)));
+            }
         }
 
         {

@@ -147,6 +147,7 @@ public class SourceLoginActivity extends Activity {
         super.onPause();
     }
 
+    @Deprecated
     @Override
     public void onBackPressed() {
         syncCookies();

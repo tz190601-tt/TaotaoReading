@@ -40,6 +40,11 @@ public final class ProgressPersistenceTest {
             int dropped = App.droppedTaskCount();
             io.execute(() -> {});
             if (App.droppedTaskCount() != dropped + 1) throw new AssertionError("IO not saturated");
+            AtomicInteger rejected = new AtomicInteger();
+            App.interactive(rejected::incrementAndGet).execute(() -> { throw new AssertionError("inline"); });
+            if (rejected.get() != 1 || !io.submit(() -> {}).isCancelled()) {
+                throw new AssertionError("rejection must finish interactive jobs and futures");
+            }
             saver.submit(() -> {
                 if (Thread.currentThread() == submitter) throw new AssertionError("main thread");
                 first.countDown();
