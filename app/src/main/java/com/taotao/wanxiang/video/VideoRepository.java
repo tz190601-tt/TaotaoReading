@@ -84,6 +84,27 @@ public class VideoRepository {
         return report;
     }
 
+    public static List<ParseService> mergeParses(List<ParseService> existing,
+                                                 List<ParseService> incoming) {
+        java.util.LinkedHashMap<String, ParseService> byUrl =
+                new java.util.LinkedHashMap<>();
+        if (existing != null) {
+            for (ParseService p : existing) {
+                if (p != null && p.url != null && !p.url.trim().isEmpty()) {
+                    byUrl.put(p.url.trim(), p);
+                }
+            }
+        }
+        if (incoming != null) {
+            for (ParseService p : incoming) {
+                if (p != null && p.url != null && !p.url.trim().isEmpty()) {
+                    byUrl.put(p.url.trim(), p);
+                }
+            }
+        }
+        return new ArrayList<>(byUrl.values());
+    }
+
     public ImportReport importAggregate(String name, String json)
             throws VideoException {
         VideoConfigParser.Result parsed = VideoConfigParser.parse(json);
@@ -94,16 +115,19 @@ public class VideoRepository {
         String configName = name == null || name.trim().isEmpty()
                 ? "涛涛万象聚合源" : name.trim();
         long configId = -1;
+        java.util.List<ParseService> existingParses = null;
         for (VideoConfig config : dao.listConfigs()) {
             if ("aggregate".equals(config.source)) {
                 configId = config.id;
+                existingParses = config.parses;
                 break;
             }
         }
         try {
             if (configId > 0) {
                 dao.upsertConfigSites(configId, parsed.sites);
-                dao.updateConfigRaw(configId, configName, json, parsed.parses);
+                dao.updateConfigRaw(configId, configName, json,
+                        mergeParses(existingParses, parsed.parses));
             } else {
                 configId = dao.insertConfigWithSites(
                         configName, "aggregate", json, parsed.parses, parsed.sites);

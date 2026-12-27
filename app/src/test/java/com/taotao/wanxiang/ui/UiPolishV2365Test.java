@@ -78,15 +78,15 @@ public final class UiPolishV2365Test {
                 && music.contains("Widgets.headerAction(ctx, Icons.LIST")
                 && mine.contains("Design.HEADER_ACTION")
                 && design.contains("HEADER_ACTION = 44"));
-        check("versionCode 132", gradle.contains("versionCode = 132"));
-        check("versionName 2.4.3", gradle.contains("versionName = \"2.4.3\""));
-        check("manifest 132 2.4.3", manifest.contains("android:versionCode=\"132\"")
-                && manifest.contains("android:versionName=\"2.4.3\""));
-        check("readme version", readme.contains("`2.4.3`（versionCode 132）"));
-        check("readme recent three", readme.contains("- v2.4.3 ")
+        check("versionCode 133", gradle.contains("versionCode = 133"));
+        check("versionName 2.4.4", gradle.contains("versionName = \"2.4.4\""));
+        check("manifest 133 2.4.4", manifest.contains("android:versionCode=\"133\"")
+                && manifest.contains("android:versionName=\"2.4.4\""));
+        check("readme version", readme.contains("`2.4.4`（versionCode 133）"));
+        check("readme recent three", readme.contains("- v2.4.4 ")
+                && readme.contains("- v2.4.3 ")
                 && readme.contains("- v2.4.2 ")
-                && readme.contains("- v2.4.1 ")
-                && !readme.contains("- v2.3.72："));
+                && !readme.contains("- v2.4.1 "));
         check("changelog version", changelog.contains("## v2.3.67（versionCode 123）"));
         if (failures > 0) {
             System.out.println("UiPolishV2365Test failed=" + failures);

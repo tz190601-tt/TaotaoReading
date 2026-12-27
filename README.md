@@ -10,7 +10,7 @@
 [下载安装包](https://github.com/tz190601-tt/TaotaoReading/releases) · [版本记录](CHANGELOG.md) · [反馈问题](https://github.com/tz190601-tt/TaotaoReading/issues) · [开源许可](LICENSE)
 
 - 包名：`com.taotao.wanxiang`（v2.3.36 起改名换包，与旧版涛涛阅读并存、数据不迁移）
-- 当前版本：`2.4.3`（versionCode 132），主线分支 `main`
+- 当前版本：`2.4.4`（versionCode 133），主线分支 `main`
 
 ## 下载
 
@@ -35,9 +35,9 @@
 
 ## 最近更新
 
+- v2.4.4 夜间打磨第四轮：音乐域名端口收紧（声明端口保留）、暂停曲尾不跳歌、解析期播放意图、封面重试与歌词倍速；快速切页空白、聚合部分失败如实报、影视签名/解析保留、发现页重复分页与 enabledExplore 修复
 - v2.4.3 夜间打磨第三轮：音乐缓存/地址刷新/失败标记/缓冲抢声/seek/POST重定向修复，影视搜索成人屏蔽与聚合计数修正
 - v2.4.2 音乐队列与源健康修复：冷启动插播不吞恢复队列、随机上一首与空态残留修复、抽查直链失效自动刷新、聚合试听源防复活
-- v2.4.1 移除音乐试听：聚合导入清理 iTunes/Deezer 试听源，搜索过滤试听结果
 
 全部版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 

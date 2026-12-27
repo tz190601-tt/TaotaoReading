@@ -1014,8 +1014,9 @@ public class MusicPlayerActivity extends Activity implements MusicPlayer.Listene
         long nowElapsed = android.os.SystemClock.elapsedRealtime();
         if (state.playing && lyricAnchorElapsed > 0
                 && Math.abs(positionMs - lyricAnchorPos) < 1500) {
-            positionMs = Math.max(positionMs,
-                    lyricAnchorPos + nowElapsed - lyricAnchorElapsed);
+            positionMs = Math.max(positionMs, MusicLogic.lyricExtrapolate(
+                    lyricAnchorPos, nowElapsed - lyricAnchorElapsed,
+                    state.speedRate));
         } else {
             lyricAnchorPos = positionMs;
             lyricAnchorElapsed = nowElapsed;

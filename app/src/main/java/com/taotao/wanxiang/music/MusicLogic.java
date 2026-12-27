@@ -82,13 +82,31 @@ public final class MusicLogic {
         if (trimmed.substring(8, authorityEnd).contains("@")) return false;
         String host = normalizeHost(hostOf(url));
         if (host.isEmpty()) return false;
+        int port = effectivePort(url);
+        if (port < 1 || port > 65535) return false;
         String baseHost = normalizeHost(hostOf(baseUrl));
-        if (!baseHost.isEmpty() && host.equals(baseHost)) return true;
+        if (!baseHost.isEmpty() && host.equals(baseHost)
+                && (port == 443 || port == effectivePort(baseUrl))) return true;
         if (mediaHosts != null) {
             for (String h : mediaHosts) {
                 if (h == null) continue;
                 String entry = h.trim().toLowerCase(Locale.ROOT);
-                if (entry.equals("*")) return true;
+                int entryPort = 443;
+                int colon = entry.lastIndexOf(':');
+                if (colon > 0) {
+                    try {
+                        entryPort = Integer.parseInt(entry.substring(colon + 1));
+                    } catch (NumberFormatException e) {
+                        continue;
+                    }
+                    if (entryPort < 1 || entryPort > 65535) continue;
+                    entry = entry.substring(0, colon);
+                }
+                if (port != entryPort) continue;
+                if (entry.equals("*")) {
+                    if (colon < 0 && port != 443) continue;
+                    return true;
+                }
                 if (entry.startsWith("*.")) {
                     String suffixHost = normalizeHost(entry.substring(2));
                     if (suffixHost.isEmpty()) continue;
@@ -115,12 +133,35 @@ public final class MusicLogic {
         return h;
     }
 
+    public static int effectivePort(String url) {
+        if (url == null) return 443;
+        try {
+            int port = new URI(url.trim()).getPort();
+            return port < 0 ? 443 : port;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     public static boolean validMediaHost(String entry) {
         if (entry == null) return false;
         String h = entry.trim().toLowerCase(Locale.ROOT);
+        int colon = h.lastIndexOf(':');
+        if (colon > 0) {
+            String portText = h.substring(colon + 1);
+            if (!portText.matches("[0-9]{1,5}")) return false;
+            int port = Integer.parseInt(portText);
+            if (port < 1 || port > 65535) return false;
+            h = h.substring(0, colon);
+        }
         if (h.equals("*")) return true;
         if (h.startsWith("*.")) h = h.substring(2);
         return h.matches("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+");
+    }
+
+    public static long lyricExtrapolate(long anchorPos, long elapsedMs, float speed) {
+        float rate = speed > 0f && speed < 10f ? speed : 1f;
+        return anchorPos + Math.round(Math.max(0L, elapsedMs) * rate);
     }
 
     public static String buildSearchUrl(MusicSource source, String query, int page) {

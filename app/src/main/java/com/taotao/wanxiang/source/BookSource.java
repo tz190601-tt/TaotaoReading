@@ -93,7 +93,7 @@ public class BookSource {
     public String rawJson = "";
 
     public boolean enabled = true;
-    public boolean enabledExplore = false;
+    public boolean enabledExplore = true;
 
     public Map<String, String> ruleSearch = new LinkedHashMap<>();
     public Map<String, String> ruleExplore = new LinkedHashMap<>();
@@ -193,7 +193,7 @@ public class BookSource {
         src.jsLib = Json.getString(map, "jsLib", "");
         src.rawJson = rawJson == null ? "" : rawJson;
         src.enabled = Json.getBool(map, "enabled", true);
-        src.enabledExplore = Json.getBool(map, "enabledExplore", false);
+        src.enabledExplore = Json.getBool(map, "enabledExplore", true);
         src.ruleSearch = flatten(map.get("ruleSearch"));
         src.ruleExplore = flatten(map.get("ruleExplore"));
         src.ruleBookInfo = flatten(map.get("ruleBookInfo"));

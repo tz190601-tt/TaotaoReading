@@ -149,6 +149,8 @@ public class MusicPlaybackService extends MediaBrowserService {
     private boolean foregroundStarted;
     private volatile boolean destroyed;
     private int resolveRetry;
+    private String preloadLastUrl = "";
+    private boolean preloadRetryClearCache;
     private boolean resolving;
     private long requestedPosition;
     private long pendingSeekMs = -1;
@@ -606,9 +608,9 @@ public class MusicPlaybackService extends MediaBrowserService {
                 break;
             }
             case ACTION_TOGGLE:
-                if (player.getPlayWhenReady()
-                        && player.getPlaybackState() != Player.STATE_ENDED
-                        && player.getPlaybackState() != Player.STATE_IDLE) {
+                if (!userPaused && (resolving
+                        || (player.getPlayWhenReady()
+                        && player.getPlaybackState() != Player.STATE_ENDED))) {
                     pauseInternal(true);
                 } else {
                     playInternal();
@@ -995,7 +997,8 @@ public class MusicPlaybackService extends MediaBrowserService {
         if (index < 0 || index >= queueTracks.size()) return;
         if (crossfade.isFading()) finishFade();
         if (index >= queueTracks.size()) return;
-        boolean wasPlaying = player != null && player.isPlaying();
+        boolean wasPlaying = !userPaused && (resolving
+                || (player != null && player.getPlayWhenReady()));
         boolean changed;
         int removed = -1;
         if (op == 1) {
@@ -1449,6 +1452,11 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void onTrackEnded() {
+        if (userPaused) {
+            syncState();
+            updateNotification();
+            return;
+        }
         if (sleepAtTrackEnd) {
             sleepAtTrackEnd = false;
             MusicPlayer.state().sleepAtTrackEnd = false;
@@ -1626,6 +1634,10 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void resolvePreload(boolean forceRefresh) {
+        if (!forceRefresh) {
+            preloadLastUrl = "";
+            preloadRetryClearCache = false;
+        }
         MusicTrack track = preloadTrack;
         if (track == null) return;
         final long gen = ++preloadGeneration;
@@ -1640,8 +1652,17 @@ public class MusicPlaybackService extends MediaBrowserService {
                 if (source == null || !source.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
                 }
-                MusicSourceParser.PlayResult result =
-                        MusicProvider.resolve(source, track, forceRefresh);
+                if (forceRefresh && preloadRetryClearCache
+                        && track.sourceKey != null
+                        && !track.sourceKey.isEmpty()) {
+                    try {
+                        MusicCache.get(this).removeResource(track.sourceKey);
+                    } catch (Exception ignored) {
+                    }
+                }
+                MusicSourceParser.PlayResult result = MusicProvider.resolve(
+                        source, track, forceRefresh,
+                        forceRefresh ? preloadLastUrl : "");
                 MusicSource fresh = dao.sourceById(track.sourceId);
                 if (fresh == null || !fresh.enabled) {
                     throw new IllegalStateException("音乐源已禁用或删除");
@@ -1670,6 +1691,7 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void prepareAlt(MusicTrack track, String uri, MusicSource source) {
+        preloadLastUrl = uri == null ? "" : uri;
         if (uri == null || uri.isEmpty() || altPlayer == null) {
             preloadFailed();
             return;
@@ -1698,6 +1720,7 @@ public class MusicPlaybackService extends MediaBrowserService {
 
     private void preloadFailed() {
         if (crossfade.onPreloadFailed()) {
+            preloadRetryClearCache = true;
             resolvePreload(true);
             return;
         }
@@ -1891,9 +1914,11 @@ public class MusicPlaybackService extends MediaBrowserService {
             state.queueTracks = new ArrayList<>(queueTracks);
         }
         if (player != null) {
-            state.playing = player.getPlayWhenReady()
+            state.speedRate = speedRate;
+            state.playing = !userPaused && (resolving
+                    || (player.getPlayWhenReady()
                     && player.getPlaybackState() != Player.STATE_ENDED
-                    && player.getPlaybackState() != Player.STATE_IDLE;
+                    && player.getPlaybackState() != Player.STATE_IDLE));
             state.buffering = resolving
                     || player.getPlaybackState() == Player.STATE_BUFFERING;
             state.positionMs = resolving ? requestedPosition : Math.max(0, player.getCurrentPosition());
@@ -2003,7 +2028,9 @@ public class MusicPlaybackService extends MediaBrowserService {
     }
 
     private void loadCover(MusicTrack track) {
-        String key = track.sourceKey;
+        String key = (track.sourceKey == null ? "" : track.sourceKey) + "|"
+                + (track.isOnline() ? (track.coverUrl == null ? "" : track.coverUrl)
+                        : (track.uri == null ? "" : track.uri));
         if (key.equals(coverKey)) return;
         coverKey = key;
         coverBitmap = null;
@@ -2016,7 +2043,9 @@ public class MusicPlaybackService extends MediaBrowserService {
                         if (source != null && MusicLogic.hostAllowed(
                                 track.coverUrl, source.baseUrl, source.mediaHosts)) {
                             byte[] bytes = GuardedFetch.fetch(track.coverUrl, null,
-                                    true, false, 4 * 1024 * 1024, 6000, 8000);
+                                    true, false, 4 * 1024 * 1024, 6000, 8000,
+                                    u -> MusicLogic.hostAllowed(u, source.baseUrl,
+                                            source.mediaHosts));
                             if (bytes != null) {
                                 bitmap = MusicUi.decodeBounded(bytes, 512);
                             }
@@ -2039,10 +2068,13 @@ public class MusicPlaybackService extends MediaBrowserService {
             final Bitmap result = bitmap;
             App.onMain(() -> {
                 MusicTrack current = currentTrack();
-                if (current != null && key != null && !key.isEmpty()
-                        && key.equals(coverKey)
-                        && key.equals(current.sourceKey)) {
+                if (current != null && key.equals(coverKey)
+                        && key.startsWith((current.sourceKey == null ? ""
+                                : current.sourceKey) + "|")) {
                     coverBitmap = result;
+                    if (result == null) {
+                        coverKey = "";
+                    }
                     updateSession();
                     updateNotification();
                 }

@@ -24,6 +24,21 @@ return name + "\u0001\u0001" + origin;
 return name + "\u0001" + author;
 }
 
+public static String pageFingerprint(List<SearchBook> batch) {
+if (batch == null || batch.isEmpty()) {
+return "";
+}
+StringBuilder sb = new StringBuilder();
+for (SearchBook b : batch) {
+if (b == null) {
+continue;
+}
+sb.append(dedupKey(b)).append('\u0002')
+.append(b.bookUrl == null ? "" : b.bookUrl.trim()).append('\u0003');
+}
+return sb.toString();
+}
+
 static String normalize(String s) {
 if (s == null) {
 return "";

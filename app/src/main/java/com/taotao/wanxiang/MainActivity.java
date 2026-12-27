@@ -478,11 +478,12 @@ public class MainActivity extends Activity {
         }
         pageSlots[index].setVisibility(View.VISIBLE);
         applyFog(index);
+        int enterDirection = Integer.compare(index, currentPage);
+        currentPage = index;
         next.animate().cancel();
         next.setEnabled(true);
         next.setVisibility(View.VISIBLE);
-        com.taotao.wanxiang.ui.GlassMotion.enter(next, Integer.compare(index, currentPage));
-        currentPage = index;
+        com.taotao.wanxiang.ui.GlassMotion.enter(next, enterDirection);
         refreshBadges();
         if (tabBar != null && tabBar.getSelected() != index) tabBar.setSelected(index, true);
         if (!resumed) shownBeforeResume = true;

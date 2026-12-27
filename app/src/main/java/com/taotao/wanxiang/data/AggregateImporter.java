@@ -46,6 +46,7 @@ public final class AggregateImporter {
         public int videoValid;
         public int videoSkipped;
         public final List<MusicSource> musicSources = new ArrayList<>();
+        public int musicErrors;
         public final List<String> errors = new ArrayList<>();
 
         public boolean hasValid() {
@@ -259,6 +260,7 @@ public final class AggregateImporter {
                 }
             }
             preview.errors.addAll(parsed.errors);
+            preview.musicErrors += parsed.errors.size();
         }
         preview.musicSources.addAll(musicById.values());
         return preview;
@@ -303,6 +305,11 @@ public final class AggregateImporter {
                 if (s.isComic()) comics++;
             }
             boolean bookFailed = false;
+            if (rows.isEmpty()) {
+                bookFailed = true;
+                report.failedSections++;
+                report.notes.add("书源段没有有效书源");
+            }
             try {
                 report.bookSaved = new SourceDao(ctx).upsertAll(rows);
             } catch (RuntimeException e) {
@@ -347,6 +354,12 @@ public final class AggregateImporter {
                 report.musicAdded = outcome.added;
                 report.musicUpdated = outcome.updated;
                 report.notes.addAll(outcome.conflicts);
+                if (!outcome.conflicts.isEmpty()) {
+                    report.failedSections++;
+                }
+            }
+            if (preview.musicErrors > 0) {
+                report.failedSections++;
             }
         } catch (RuntimeException e) {
             report.failedSections++;

@@ -26,6 +26,7 @@ public final class MusicPlayer {
         public String error = "";
         public long sleepRemainingMs = -1;
         public boolean sleepAtTrackEnd;
+        public float speedRate = 1f;
         public List<MusicTrack> queueTracks = new ArrayList<>();
         public String lyricsUrl = "";
         public boolean eqSupported;

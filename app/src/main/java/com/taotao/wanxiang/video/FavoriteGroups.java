@@ -90,6 +90,19 @@ public final class FavoriteGroups {
         return out;
     }
 
+    public static Map<String, String> prune(Map<String, String> map,
+                                            java.util.Set<String> liveKeys) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        if (map != null && liveKeys != null) {
+            for (Map.Entry<String, String> e : map.entrySet()) {
+                if (liveKeys.contains(e.getKey())) {
+                    out.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        return out;
+    }
+
     public static boolean canAddGroup(Map<String, String> map, String name) {
         String cleaned = cleanName(name);
         if (cleaned.isEmpty()) {

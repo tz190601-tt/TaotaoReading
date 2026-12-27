@@ -169,6 +169,9 @@ public class DiscoverPage extends PageView {
     private int explorePage;
     private boolean exploreLoading;
     private boolean exploreEnded;
+    private String lastExploreFingerprint = "";
+    private final java.util.Map<Integer, String> aggFingerprints =
+            new java.util.HashMap<>();
 
     private ExploreCategories.Category aggCategory;
     private ExploreAggregate.Pager aggPager;
@@ -607,7 +610,8 @@ public class DiscoverPage extends PageView {
                     if (!row.enabled) continue;
                     try {
                         BookSource src = BookSource.parse(row.rawJson);
-                        if (src.exploreUrl != null && !src.exploreUrl.trim().isEmpty()) {
+                        if (src.enabledExplore && src.exploreUrl != null
+                                && !src.exploreUrl.trim().isEmpty()) {
                             withExplore.add(src);
                         }
                     } catch (Exception ignored) {
@@ -1108,6 +1112,7 @@ public class DiscoverPage extends PageView {
         exploreKind = kind;
         explorePage = 0;
         exploreEnded = false;
+        lastExploreFingerprint = "";
         exploreLoading = false;
         searchToken++;
         clearResults();
@@ -1150,6 +1155,16 @@ public class DiscoverPage extends PageView {
                             : "已加载全部 " + results.size() + " 本");
                     return;
                 }
+                String fingerprint =
+                        com.taotao.wanxiang.source.ExploreAggregate
+                                .pageFingerprint(f);
+                if (!fingerprint.isEmpty()
+                        && fingerprint.equals(lastExploreFingerprint)) {
+                    exploreEnded = true;
+                    statusText.setText("已加载全部 " + results.size() + " 本");
+                    return;
+                }
+                lastExploreFingerprint = fingerprint;
                 int added = addUniqueResults(f);
                 if (added > 0) notifyResultsChanged();
                 explorePage = page;
@@ -1167,6 +1182,7 @@ public class DiscoverPage extends PageView {
         exploreLoading = false;
         aggCategory = category;
         aggPager = new ExploreAggregate.Pager(category.entries);
+        aggFingerprints.clear();
         aggEnded = false;
         aggLoading = false;
         aggStats = null;
@@ -1249,7 +1265,14 @@ public class DiscoverPage extends PageView {
                     if (aggRoundDoneFlags[entryIndex]) return;
                     aggRoundDoneFlags[entryIndex] = true;
                     aggRoundDone++;
-                    aggPager.mark(entryIndex, f == null ? 0 : f.size(), err);
+                    String fingerprint = ExploreAggregate.pageFingerprint(f);
+                    boolean repeated = !fingerprint.isEmpty() && fingerprint
+                            .equals(aggFingerprints.get(entryIndex));
+                    if (!fingerprint.isEmpty()) {
+                        aggFingerprints.put(entryIndex, fingerprint);
+                    }
+                    aggPager.mark(entryIndex,
+                            repeated ? 0 : (f == null ? 0 : f.size()), err);
                     if (f != null && !f.isEmpty()) {
                         ExploreAggregate.merge(results, aggIndex, f, aggStats);
 

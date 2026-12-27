@@ -272,7 +272,7 @@ public class GuardedHttpDataSource extends BaseDataSource {
             if (skipped <= 0) {
                 int r = in.read(scratch, 0, (int) Math.min(scratch.length, remaining));
                 if (r == -1) {
-                    break;
+                    throw new IOException("流截断：跳过字节不足");
                 }
                 skipped = r;
             }

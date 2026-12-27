@@ -256,13 +256,13 @@ public final class BookmarkV2359Test {
         check("backup store remaps bookmark book",
                 store.contains("\"bookmarks\".equals(t.name)"));
         String gradle = read("app/build.gradle");
-        check("versionCode 132", gradle.contains("versionCode = 132"));
-        check("versionName 2.4.3",
-                gradle.contains("versionName = \"2.4.3\""));
+        check("versionCode 133", gradle.contains("versionCode = 133"));
+        check("versionName 2.4.4",
+                gradle.contains("versionName = \"2.4.4\""));
         String manifest = read("src/main/AndroidManifest.xml");
-        check("manifest 132 2.4.3",
-                manifest.contains("android:versionCode=\"132\"")
-                        && manifest.contains("android:versionName=\"2.4.3\""));
+        check("manifest 133 2.4.4",
+                manifest.contains("android:versionCode=\"133\"")
+                        && manifest.contains("android:versionName=\"2.4.4\""));
 
         System.out.println("BookmarkV2359Test failures=" + failures);
         if (failures > 0) System.exit(1);

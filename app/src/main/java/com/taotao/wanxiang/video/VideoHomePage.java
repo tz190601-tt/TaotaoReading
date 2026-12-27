@@ -64,6 +64,7 @@ public class VideoHomePage extends PageView {
     private int page = 1;
     private int pageCount = 1;
     private boolean loading;
+    private boolean homeLoadedOnce;
     private int loadGeneration;
     private boolean categoriesLoaded;
     private boolean sitesLoaded;
@@ -489,7 +490,8 @@ public class VideoHomePage extends PageView {
                 if (BuiltinRemovalLogic.shouldReloadSites(loadedSiteSignature, fresh,
                         currentSite == null)) {
                     reloadSites(fresh);
-                } else if (currentSite != null && items.isEmpty() && !loading) {
+                } else if (currentSite != null && items.isEmpty() && !loading
+                        && mode != MODE_SEARCH && !homeLoadedOnce) {
                     loadHome();
                 }
             });
@@ -563,6 +565,7 @@ public class VideoHomePage extends PageView {
         if (currentSite == null) {
             return;
         }
+        homeLoadedOnce = true;
         mode = MODE_CATEGORY;
         currentLeafId = "";
         page = 1;
@@ -862,10 +865,21 @@ public class VideoHomePage extends PageView {
             List<WatchEntry> favorites = repository.dao().listFavorites();
             java.util.Map<String, String> groups = FavoriteGroups.parse(
                     Prefs.getString(getContext(), FavoriteGroups.PREF_KEY, ""));
+            java.util.Set<String> liveKeys = new java.util.HashSet<>();
+            for (WatchEntry e : favorites) {
+                liveKeys.add(FavoriteGroups.keyOf(e.siteKey, e.vodId));
+            }
+            java.util.Map<String, String> pruned =
+                    FavoriteGroups.prune(groups, liveKeys);
+            if (pruned.size() != groups.size()) {
+                Prefs.putString(getContext(), FavoriteGroups.PREF_KEY,
+                        FavoriteGroups.encode(pruned));
+            }
+            final java.util.Map<String, String> finalGroups = pruned;
             App.onMain(() -> {
                 allFavorites.clear();
                 allFavorites.addAll(favorites);
-                favoriteGroups = groups;
+                favoriteGroups = finalGroups;
                 renderFavorites();
             });
         });
@@ -916,7 +930,7 @@ public class VideoHomePage extends PageView {
             }
         }
         fillStrip(favoriteSection, favoriteRow, shown, false);
-        if (!allFavorites.isEmpty()) {
+        if (!shown.isEmpty()) {
             favoriteSection.setVisibility(VISIBLE);
         }
     }

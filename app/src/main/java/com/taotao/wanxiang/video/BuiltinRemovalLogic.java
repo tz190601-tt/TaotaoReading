@@ -50,7 +50,25 @@ public final class BuiltinRemovalLogic {
                 continue;
             }
             sb.append(site.siteKey()).append('|').append(norm(site.api)).append('|')
-                    .append(norm(site.name)).append(site.enabled ? '1' : '0').append(';');
+                    .append(norm(site.name)).append(site.enabled ? '1' : '0')
+                    .append('|').append(site.type)
+                    .append(site.searchable ? '1' : '0')
+                    .append(site.filterable ? '1' : '0')
+                    .append('|').append(site.timeoutMs)
+                    .append('|').append(norm(site.ext))
+                    .append('|').append(site.categories == null ? ""
+                            : String.join(",", site.categories))
+                    .append('|');
+            if (site.header != null) {
+                java.util.List<String> keys =
+                        new java.util.ArrayList<>(site.header.keySet());
+                java.util.Collections.sort(keys);
+                for (String k : keys) {
+                    sb.append(norm(k)).append('=')
+                            .append(norm(site.header.get(k))).append(',');
+                }
+            }
+            sb.append(';');
         }
         return sb.toString();
     }
