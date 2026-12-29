@@ -5,13 +5,10 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
@@ -88,7 +85,6 @@ public class VideoHomePage extends PageView {
     private PosterAdapter adapter;
     private FrameLayout stateView;
     private LinearLayout contentRoot;
-    private int imeBottomPx;
     private PaneLayout paneLayout;
     private LinearLayout paneRoot;
     private VideoPosterView panePoster;
@@ -252,17 +248,6 @@ public class VideoHomePage extends PageView {
         body.addView(stateView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        setOnApplyWindowInsetsListener((v, insets) -> {
-            int ime = 0;
-            if (Build.VERSION.SDK_INT >= 30) {
-                ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            }
-            if (ime != imeBottomPx) {
-                imeBottomPx = ime;
-                applyContentPadding();
-            }
-            return insets;
-        });
         paneLayout = new PaneLayout(ctx, contentRoot, buildDetailPane(ctx));
         paneLayout.setOnTwoPaneChanged(() -> {
             if (paneLayout.isTwoPane() && paneItem != null
@@ -509,17 +494,13 @@ public class VideoHomePage extends PageView {
     @Override
     public void onInsetsChanged(int topInsetPx, int bottomSpacePx) {
         super.onInsetsChanged(topInsetPx, bottomSpacePx);
-        applyContentPadding();
-    }
-
-    private void applyContentPadding() {
-        contentRoot.setPadding(0, topInset, 0, bottomSpace + imeBottomPx
+        contentRoot.setPadding(0, topInset, 0, bottomSpace
                 + Dimen.dp(getContext(), Design.BOTTOM_CLEARANCE));
         if (paneRoot != null) {
             paneRoot.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE),
                     topInset + Dimen.dp(getContext(), Design.HEADER_TOP),
                     Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    bottomSpace + imeBottomPx);
+                    bottomSpace);
         }
     }
 
@@ -771,18 +752,13 @@ public class VideoHomePage extends PageView {
     }
 
     private void toggleSearch(boolean show) {
-        searchBar.setVisibility(show ? VISIBLE : GONE);
         if (show) {
-            searchInput.requestFocus();
-            searchInput.post(() -> {
-                InputMethodManager imm = (InputMethodManager) getContext()
-                        .getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
-                }
-            });
-        } else if (mode == MODE_SEARCH) {
-            loadCategory(currentLeafId, 1, false);
+            searchBar.setVisibility(VISIBLE);
+            showSearchKeyboard(searchInput);
+        } else {
+            dismissSearchKeyboard(searchInput);
+            searchBar.setVisibility(GONE);
+            if (mode == MODE_SEARCH) loadCategory(currentLeafId, 1, false);
         }
     }
 
@@ -800,6 +776,7 @@ public class VideoHomePage extends PageView {
             Widgets.toast(getContext(), "该站不支持搜索");
             return;
         }
+        dismissSearchKeyboard(searchInput);
         searchKeyword = keyword;
         runSearchPage(1, false);
     }

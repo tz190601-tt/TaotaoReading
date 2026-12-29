@@ -4,14 +4,11 @@ import com.taotao.wanxiang.R;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -71,7 +68,6 @@ public class DiscoverPage extends PageView {
     private Runnable exitListener;
     private int fogIndex = 1;
     private TextView exitChip;
-    private int imeBottomPx;
 
     private static volatile long sCachedExploreFingerprint;
     private static volatile List<ExploreCategories.Category> sCachedCategories;
@@ -206,17 +202,7 @@ public class DiscoverPage extends PageView {
     }
 
     public void focusSearch() {
-        if (searchInput == null) return;
-        searchInput.requestFocus();
-        searchInput.post(() -> {
-            android.view.inputmethod.InputMethodManager imm =
-                    (android.view.inputmethod.InputMethodManager) getContext()
-                            .getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(searchInput,
-                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
+        showSearchKeyboard(searchInput);
     }
 
     private void buildUi(Context ctx) {
@@ -242,6 +228,7 @@ public class DiscoverPage extends PageView {
         exitChip.setFocusable(true);
         exitChip.setVisibility(GONE);
         exitChip.setOnClickListener(v -> {
+            dismissSearchKeyboard(searchInput);
             if (exitListener != null) exitListener.run();
         });
         header.addView(exitChip);
@@ -381,31 +368,6 @@ public class DiscoverPage extends PageView {
         resultList.setVisibility(GONE);
         contentArea.addView(resultList, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        setOnApplyWindowInsetsListener((v, insets) -> {
-            int ime = 0;
-            if (Build.VERSION.SDK_INT >= 30) {
-                ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            }
-            if (ime != imeBottomPx) {
-                imeBottomPx = ime;
-                applyBottomPaddings();
-            }
-            return insets;
-        });
-    }
-
-    private void applyBottomPaddings() {
-        int extra = imeBottomPx;
-        if (resultList != null) {
-            resultList.setPadding(Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM),
-                    Dimen.dp(getContext(), Design.SPACE_PAGE),
-                    bottomSpace + extra + Dimen.dp(getContext(), Design.SPACE_ITEM));
-        }
-        if (exploreScroll != null) {
-            exploreScroll.setPadding(0, 0, 0,
-                    bottomSpace + extra + Dimen.dp(getContext(), Design.SPACE_SECTION));
-        }
     }
 
     private void showResultMode() {
@@ -553,7 +515,11 @@ public class DiscoverPage extends PageView {
                     topInsetPx + Dimen.dp(getContext(), Design.HEADER_TOP),
                     Dimen.dp(getContext(), Design.SPACE_PAGE), Dimen.dp(getContext(), Design.HEADER_BOTTOM));
         }
-        applyBottomPaddings();
+        int padH = Dimen.dp(getContext(), Design.SPACE_PAGE);
+        resultList.setPadding(padH, Dimen.dp(getContext(), Design.HEADER_BOTTOM), padH,
+                bottomSpace + Dimen.dp(getContext(), Design.SPACE_ITEM));
+        exploreScroll.setPadding(0, 0, 0,
+                bottomSpace + Dimen.dp(getContext(), Design.SPACE_SECTION));
     }
 
     @Override
@@ -1352,8 +1318,7 @@ public class DiscoverPage extends PageView {
             Widgets.toast(ctx, "先输入书名或作者");
             return;
         }
-        InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        dismissSearchKeyboard(searchInput);
 
         final int token = ++searchToken;
         progress.setVisibility(VISIBLE);

@@ -71,6 +71,13 @@ public class IaInvariantTest {
         String discover = read("src/main/java/com/taotao/wanxiang/ui/DiscoverPage.java");
         check("discover no header counts", !discover.contains("按源浏览（")
                 && !discover.contains("+ h.count"));
+        check("activity reserves the keyboard for all pages",
+                main.contains("imeBottomInset + Dimen.dp(")
+                        && main.contains("p.onInsetsChanged(lastTopInset, lastBottomSpace)"));
+        check("shelf forwards the same space to discovery",
+                shelf.contains("searchPage.onInsetsChanged(topInsetPx, bottomSpacePx)"));
+        check("video uses the host keyboard inset only", !videoHome.contains("Type.ime()"));
+        check("discovery uses the host keyboard inset only", !discover.contains("Type.ime()"));
 
         String sources = read("src/main/java/com/taotao/wanxiang/ui/SourcesPage.java");
         check("sources single empty copy", !sources.contains("countText")
